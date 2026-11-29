@@ -2906,7 +2906,7 @@
    "release": "desktop"
   },
   "776856245": {
-   "count": 188,
+   "count": 194,
    "name": "releases.win.json",
    "release": "desktop"
   },
@@ -2916,7 +2916,7 @@
    "release": "desktop"
   },
   "776856412": {
-   "count": 19,
+   "count": 20,
    "name": "releases.win-arm64.json",
    "release": "desktop"
   },
@@ -2931,11 +2931,11 @@
    "release": "mac-v0.17.0"
   },
   "776874008": {
-   "count": 7,
+   "count": 11,
    "name": "Tokalot-v1.63.apk",
    "release": "v1.63"
   }
  },
- "total": 1922,
- "updated": "2026-11-29T01:16:49Z"
+ "total": 1933,
+ "updated": "2026-11-29T08:51:40Z"
 }
