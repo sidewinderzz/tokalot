@@ -1,7 +1,7 @@
 {
  "assets": {
   "601906187": {
-   "count": 2,
+   "count": 6,
    "name": "Tokalot-v1.2.apk",
    "release": "v1.2"
   },
@@ -901,12 +901,12 @@
    "release": "mac-v0.3.3"
   },
   "628783896": {
-   "count": 18,
+   "count": 20,
    "name": "Tokalot-v1.30.apk",
    "release": "v1.30"
   },
   "644446180": {
-   "count": 2,
+   "count": 4,
    "name": "Tokalot-v1.31.apk",
    "release": "v1.31"
   },
@@ -946,7 +946,7 @@
    "release": "desktop-v1.11.0"
   },
   "645875489": {
-   "count": 12,
+   "count": 14,
    "name": "Tokalot-v1.32.apk",
    "release": "v1.32"
   },
@@ -991,7 +991,7 @@
    "release": "desktop-v1.12.0"
   },
   "651080184": {
-   "count": 8,
+   "count": 11,
    "name": "Tokalot-v1.33.apk",
    "release": "v1.33"
   },
@@ -2586,7 +2586,7 @@
    "release": "desktop"
   },
   "712042328": {
-   "count": 6,
+   "count": 8,
    "name": "Tokalot-v1.55.apk",
    "release": "v1.55"
   },
@@ -2711,7 +2711,7 @@
    "release": "desktop"
   },
   "712190409": {
-   "count": 12,
+   "count": 15,
    "name": "Tokalot-v1.56.apk",
    "release": "v1.56"
   },
@@ -2886,7 +2886,7 @@
    "release": "desktop"
   },
   "776855913": {
-   "count": 1,
+   "count": 4,
    "name": "Tokalot-v1.57.apk",
    "release": "v1.57"
   },
@@ -2906,7 +2906,7 @@
    "release": "desktop"
   },
   "776856245": {
-   "count": 194,
+   "count": 204,
    "name": "releases.win.json",
    "release": "desktop"
   },
@@ -2931,11 +2931,11 @@
    "release": "mac-v0.17.0"
   },
   "776874008": {
-   "count": 11,
+   "count": 15,
    "name": "Tokalot-v1.63.apk",
    "release": "v1.63"
   }
  },
- "total": 1933,
- "updated": "2026-11-29T08:51:40Z"
+ "total": 1968,
+ "updated": "2026-11-29T17:53:21Z"
 }
