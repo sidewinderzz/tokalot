@@ -2711,7 +2711,7 @@
    "release": "desktop"
   },
   "712190409": {
-   "count": 15,
+   "count": 16,
    "name": "Tokalot-v1.56.apk",
    "release": "v1.56"
   },
@@ -2816,7 +2816,7 @@
    "release": "desktop-v1.25.0"
   },
   "776854631": {
-   "count": 1,
+   "count": 2,
    "name": "Tokalot-win-Portable.zip",
    "release": "desktop-v1.25.0"
   },
@@ -2826,17 +2826,17 @@
    "release": "desktop-v1.25.0"
   },
   "776854647": {
-   "count": 1,
+   "count": 2,
    "name": "Tokalot-win-arm64-Portable.zip",
    "release": "desktop-v1.25.0"
   },
   "776854648": {
-   "count": 1,
+   "count": 2,
    "name": "TokalotSetup-arm64.exe",
    "release": "desktop-v1.25.0"
   },
   "776854725": {
-   "count": 1,
+   "count": 2,
    "name": "TokalotSetup.exe",
    "release": "desktop-v1.25.0"
   },
@@ -2886,7 +2886,7 @@
    "release": "desktop"
   },
   "776855913": {
-   "count": 4,
+   "count": 5,
    "name": "Tokalot-v1.57.apk",
    "release": "v1.57"
   },
@@ -2906,7 +2906,7 @@
    "release": "desktop"
   },
   "776856245": {
-   "count": 250,
+   "count": 274,
    "name": "releases.win.json",
    "release": "desktop"
   },
@@ -2931,11 +2931,11 @@
    "release": "mac-v0.17.0"
   },
   "776874008": {
-   "count": 19,
+   "count": 22,
    "name": "Tokalot-v1.63.apk",
    "release": "v1.63"
   }
  },
- "total": 2022,
- "updated": "2026-12-01T16:07:29Z"
+ "total": 2055,
+ "updated": "2026-12-02T13:53:27Z"
 }
