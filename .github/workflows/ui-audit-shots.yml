@@ -7,6 +7,9 @@ on:
     paths: ['tools/ui-audit/**', '.github/workflows/ui-audit-shots.yml']
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 concurrency:
   group: ui-audit
   cancel-in-progress: true
@@ -20,8 +23,20 @@ jobs:
         with: { dotnet-version: 10.0.x }
       - run: dotnet publish linux/Tokalot.Linux -c Release -r linux-x64 --self-contained -o publish/Tokalot
       - run: publish/Tokalot/Tokalot --screenshots "$RUNNER_TEMP/desk"
-      - uses: actions/upload-artifact@v4
-        with: { name: desktop-ui-shots, path: "${{ runner.temp }}/desk", retention-days: 5 }
+      - name: Commit screenshots to this branch
+        if: always()
+        run: |
+          for i in 1 2 3 4 5; do
+            git fetch -q origin "$GITHUB_REF_NAME" && git checkout -q -B shots FETCH_HEAD
+            mkdir -p ui-audit-shots/desktop && cp -r "$SRC"/. ui-audit-shots/desktop/ || true
+            git add ui-audit-shots && git -c user.name=ui-audit -c user.email=ui-audit@users.noreply.github.com commit -qm "UI audit screenshots (desktop) [skip ci]" || exit 0
+            git push -q origin HEAD:"$GITHUB_REF_NAME" && exit 0
+            sleep 5
+          done
+          exit 1
+        env:
+          SRC: ${{ runner.temp }}/desk
+
 
   shots:
     runs-on: ubuntu-latest
@@ -52,9 +67,16 @@ jobs:
           script: bash tools/ui-audit/android-shots.sh
         env:
           OUT: ${{ runner.temp }}/shots
-      - uses: actions/upload-artifact@v4
+      - name: Commit screenshots to this branch
         if: always()
-        with:
-          name: android-ui-shots
-          path: ${{ runner.temp }}/shots
-          retention-days: 5
+        run: |
+          for i in 1 2 3 4 5; do
+            git fetch -q origin "$GITHUB_REF_NAME" && git checkout -q -B shots FETCH_HEAD
+            mkdir -p ui-audit-shots/android && cp -r "$SRC"/. ui-audit-shots/android/ || true
+            git add ui-audit-shots && git -c user.name=ui-audit -c user.email=ui-audit@users.noreply.github.com commit -qm "UI audit screenshots (android) [skip ci]" || exit 0
+            git push -q origin HEAD:"$GITHUB_REF_NAME" && exit 0
+            sleep 5
+          done
+          exit 1
+        env:
+          SRC: ${{ runner.temp }}/shots
