@@ -7,7 +7,22 @@ on:
     paths: ['tools/ui-audit/**', '.github/workflows/ui-audit-shots.yml']
   workflow_dispatch:
 
+concurrency:
+  group: ui-audit
+  cancel-in-progress: true
+
 jobs:
+  desktop:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - run: dotnet publish linux/Tokalot.Linux -c Release -r linux-x64 --self-contained -o publish/Tokalot
+      - run: publish/Tokalot/Tokalot --screenshots "$RUNNER_TEMP/desk"
+      - uses: actions/upload-artifact@v4
+        with: { name: desktop-ui-shots, path: "${{ runner.temp }}/desk", retention-days: 5 }
+
   shots:
     runs-on: ubuntu-latest
     timeout-minutes: 60
