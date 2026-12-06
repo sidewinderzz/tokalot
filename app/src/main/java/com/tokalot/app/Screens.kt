@@ -21,27 +21,61 @@ private fun EditText.onChange(block: (String) -> Unit) = addTextChangedListener(
 })
 
 /**
- * A title/subtitle row with an on/off switch. Keep [sub] to one short line; a longer explanation goes in [more],
- * behind an info button that opens it in a pop-up, so a page of switches doesn't turn into a page of paragraphs.
+ * A title/subtitle row with an on/off switch. The line under the title stays one line: a longer [sub] is cut to one
+ * line, and [more] (or the rest of [sub]) opens under it with the small expand arrow, so a page of switches doesn't
+ * turn into a page of paragraphs. Expanded rows are remembered while the app runs, by title.
  */
 internal fun MainActivity.switchRow(title: String, sub: String, on: Boolean, more: String? = null, onChange: (Boolean) -> Unit): View {
     val sw = themedSwitch(on, prefs.accent)
+    val long = more != null || sub.length > ONE_LINE
+    var open = title in openRows
+    val subView = text(sub, 14f, C.SUB)
+    val moreView = more?.let { text(it, 14f, C.SUB).apply { setPadding(0, dp(4), 0, 0) } }
+    fun show() {
+        if (moreView != null) moreView.visibility = if (open) View.VISIBLE else View.GONE
+        else if (long) {
+            subView.maxLines = if (open) Int.MAX_VALUE else 1
+            subView.ellipsize = if (open) null else android.text.TextUtils.TruncateAt.END
+        }
+    }
     val texts = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         addView(text(title, 17f))
-        if (sub.isNotEmpty()) addView(text(sub, 14f, C.SUB))
+        if (sub.isNotEmpty()) addView(subView)
+        moreView?.let { addView(it) }
     }
+    show()
     return LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         setPadding(dp(20), dp(14), dp(16), dp(14))
         addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        if (more != null) addView(iconButton(R.drawable.ic_info, "More about $title", 20, C.SUB) { info(title, more) })
+        if (long) {
+            val arrow = icon(R.drawable.ic_expand, 20, C.SUB).apply { rotation = if (open) 180f else 0f }
+            addView(FrameLayout(this@switchRow).apply {
+                addView(arrow, FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
+                contentDescription = "More about $title"
+                background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(C.RIPPLE), null, null)
+                setOnClickListener {
+                    open = !open
+                    if (open) openRows += title else openRows -= title
+                    show()
+                    arrow.animate().rotation(if (open) 180f else 0f).setDuration(160).start()
+                    contentDescription = if (open) "Less about $title" else "More about $title"
+                }
+            }, LinearLayout.LayoutParams(dp(TOUCH_DP), dp(TOUCH_DP)))
+        }
         addView(sw)
         sw.setOnCheckedChangeListener { _, v -> onChange(v) }
         setOnClickListener { sw.toggle() }
     }
 }
+
+/** About one line of 14sp text on a phone: a [switchRow] line longer than this gets the expand arrow. */
+private const val ONE_LINE = 48
+
+/** Switch rows opened with their expand arrow, by title, so they stay open when the page is redrawn. */
+private val openRows = HashSet<String>()
 
 /** A tappable row with a round selection dot, used for picking providers and styles. */
 internal fun MainActivity.choiceRow(title: String, sub: String, selected: Boolean, onPick: () -> Unit): View {
@@ -227,6 +261,8 @@ class SnippetsScreen(private val a: MainActivity) {
 class StyleScreen(private val a: MainActivity) {
     companion object {
         var selected = AppCategory.MESSAGING
+        /** Whether Advanced (terminal commands) is open. Kept while the app runs. */
+        var advancedOpen = false
     }
 
     fun build(): View = with(a) {
@@ -239,26 +275,6 @@ class StyleScreen(private val a: MainActivity) {
                 setOnClickListener { openSettings(SettingsScreen.SPEECH) }
             }, lp().margins(this, b = 16))
         }
-
-        col.addView(card().apply {
-            addView(switchRow("Polish my wording", "Let the AI tighten what you said", prefs.polish,
-                "Off: your own words are kept, with fillers removed and punctuation and formatting fixed. On: the AI may also tighten and clarify what you said, and for a few seconds after each dictation you can tap My wording to put your own words back.") {
-                prefs.polish = it
-            })
-            addView(divider())
-            addView(switchRow("Fit into the sentence", "No capital or period mid-sentence", prefs.fitSentence,
-                "Dictating into the middle of a sentence: no capital at the start, and no period when the sentence carries on. Tokalot only looks at the characters right next to the cursor; the AI is just told \"mid-sentence\", never your text.") {
-                prefs.fitSentence = it
-            })
-            addView(divider())
-            addView(switchRow("Terminal commands (beta)", "In Termux, what you say becomes a shell command: say what you want (\"show the ten biggest files here\") or speak a command (\"git commit dash m quote fix quote\"). It is only typed, never run, so you read it and press Enter yourself. Needs AI cleanup.", prefs.shellCommands) {
-                prefs.shellCommands = it
-            })
-            addView(divider())
-            addView(switchRow("Start commands with \"shell\"", "On: in Termux only a dictation that starts with \"shell\" becomes a command (\"shell, show me the ten biggest files\"); anything else is dictated normally, so prompts for Claude Code or another AI tool stay as you said them. Off: everything you say in Termux becomes a command.", prefs.shellCue) {
-                prefs.shellCue = it
-            })
-        }, lp().margins(this, b = 16))
 
         // Category tabs
         val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -290,6 +306,19 @@ class StyleScreen(private val a: MainActivity) {
         if (selected == AppCategory.EMAIL) {
             col.addView(text("In email apps a spoken greeting and sign-off go on their own lines, with blank lines between paragraphs.", 13f, C.SUB), lp().margins(this, t = 8, l = 4))
         }
+
+        // How much the AI may change, then the extras most people never touch, folded at the bottom.
+        col.addView(card().apply {
+            addView(switchRow("Polish my wording", "Let the AI tighten what you said", prefs.polish,
+                "Off: your own words are kept, with fillers removed and punctuation and formatting fixed. On: the AI may also tighten and clarify what you said, and for a few seconds after each dictation you can tap My wording to put your own words back.") {
+                prefs.polish = it
+            })
+            addView(divider())
+            addView(switchRow("Fit into the sentence", "No capital or period mid-sentence", prefs.fitSentence,
+                "Dictating into the middle of a sentence: no capital at the start, and no period when the sentence carries on. Tokalot only looks at the characters right next to the cursor; the AI is just told \"mid-sentence\", never your text.") {
+                prefs.fitSentence = it
+            })
+        }, lp().margins(this, t = 16))
 
         // Apps you've dictated into, with their category (tap to move)
         val apps = History.all(this).map { it.app }.filter { it.isNotEmpty() }.distinct().take(30)
@@ -323,6 +352,40 @@ class StyleScreen(private val a: MainActivity) {
         val custom = field("Optional", prefs.customInstructions, multiLine = true)
         custom.onChange { prefs.customInstructions = it }
         col.addView(custom)
+
+        // Advanced: Termux commands, for the few who dictate into a terminal.
+        val advanced = card()
+        val advBody = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = if (advancedOpen) View.VISIBLE else View.GONE }
+        val advArrow = icon(R.drawable.ic_expand, 20, C.SUB).apply { rotation = if (advancedOpen) 180f else 0f }
+        advanced.addView(row(
+            LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(text("Advanced", 17f))
+                addView(text("Terminal commands (beta)", 14f, C.SUB))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }, advArrow
+        ).apply {
+            setPadding(dp(20), dp(14), dp(16), dp(14))
+            minimumHeight = dp(TOUCH_DP + 8)
+            contentDescription = "Advanced"
+            setOnClickListener {
+                advancedOpen = !advancedOpen
+                advBody.visibility = if (advancedOpen) View.VISIBLE else View.GONE
+                advArrow.animate().rotation(if (advancedOpen) 180f else 0f).setDuration(160).start()
+            }
+        })
+        advBody.addView(divider())
+        advBody.addView(switchRow("Terminal commands (beta)", "In Termux, what you say becomes a command", prefs.shellCommands,
+            "Say what you want (\"show the ten biggest files here\") or speak a command (\"git commit dash m quote fix quote\"). It is only typed, never run, so you read it and press Enter yourself. Needs AI cleanup.") {
+            prefs.shellCommands = it
+        })
+        advBody.addView(divider())
+        advBody.addView(switchRow("Start commands with \"shell\"", "Only \"shell, …\" becomes a command", prefs.shellCue,
+            "On: in Termux only a dictation that starts with \"shell\" becomes a command (\"shell, show me the ten biggest files\"); anything else is dictated normally, so prompts for Claude Code or another AI tool stay as you said them. Off: everything you say in Termux becomes a command.") {
+            prefs.shellCue = it
+        })
+        advanced.addView(advBody)
+        col.addView(advanced, lp().margins(this, t = 28))
         scroll(col)
     }
 }

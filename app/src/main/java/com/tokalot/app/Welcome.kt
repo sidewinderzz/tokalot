@@ -21,6 +21,9 @@ class WelcomeScreen(private val a: MainActivity) {
         /** 0: how you'll use it, 1: pick a level, 2: setup. Kept while the app runs. */
         var step = 0
 
+        /** Whether the privacy step shows every switch, or just the levels. Kept while the app runs. */
+        var showSwitches = false
+
         /** Whether to show the welcome now. On an update it's marked done straight away, so it never shows. */
         fun due(a: MainActivity): Boolean {
             val p = a.prefs
@@ -49,6 +52,9 @@ class WelcomeScreen(private val a: MainActivity) {
         }
     }
 
+    /** Skip / Back and Next / Done, pinned under the step so they never start off screen (small phones, big text). */
+    private var bar: View? = null
+
     fun build(): View = with(a) {
         val col = column()
         when (step) {
@@ -56,7 +62,15 @@ class WelcomeScreen(private val a: MainActivity) {
             1 -> levels(col)
             else -> setup(col)
         }
-        scroll(col)
+        LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(scroll(col), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+            bar?.let { b ->
+                addView(divider())
+                addView(b.apply { setPadding(dp(20), dp(10), dp(20), dp(12)); setBackgroundColor(C.BG) },
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            }
+        }
     }
 
     private fun modes(col: LinearLayout) = with(a) {
@@ -64,14 +78,14 @@ class WelcomeScreen(private val a: MainActivity) {
         col.addView(text("How do you want to use it? Pick one to start. You can change it any time in Settings › Setup, or use more than one.", 16f, C.SUB), lp().margins(this, b = 16))
         modePicker(col)
         col.addView(text("Whichever you pick, everything you say lands on Home, where you can copy, share or play it back.", 13f, C.SUB), lp().margins(this, t = 8, l = 4))
-        col.addView(row(
+        bar = row(
             link("Skip setup", 15f) { done(this) },
             weightSpacer(),
             pill("Next", filled = true) {
                 if (prefs.useMode.isEmpty()) prefs.useMode = useMode().name // Next on the preselected one picks it
                 step = 1; render()
             },
-        ), lp().margins(this, t = 20, b = 16))
+        )
     }
 
     private fun levels(col: LinearLayout) = with(a) {
@@ -91,13 +105,27 @@ class WelcomeScreen(private val a: MainActivity) {
         }
         col.addView(lv)
 
-        col.addView(text("What's on", 14f, C.SUB), lp().margins(this, t = 20, b = 8, l = 4))
+        // Every switch the level sets, folded: most people pick a level and move on.
         val sw = card()
-        Privacy.switches.forEachIndexed { i, s ->
-            if (i > 0) sw.addView(divider())
+        val count = Privacy.switches.size
+        sw.addView(row(
+            LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(text(if (showSwitches) "Hide the $count switches" else "Show the $count switches", 17f))
+                addView(text("Fine-tune what's on, one by one", 14f, C.SUB))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            },
+            icon(R.drawable.ic_expand, 20, C.SUB).apply { rotation = if (showSwitches) 180f else 0f }
+        ).apply {
+            setPadding(dp(20), dp(14), dp(16), dp(14))
+            minimumHeight = dp(TOUCH_DP + 8)
+            setOnClickListener { showSwitches = !showSwitches; render() }
+        })
+        if (showSwitches) Privacy.switches.forEach { s ->
+            sw.addView(divider())
             sw.addView(switchRow(s.title, s.note, s.isOn(prefs)) { on -> s.set(prefs, on); render() })
         }
-        col.addView(sw)
+        col.addView(sw, lp().margins(this, t = 16))
         val keep = when (prefs.audioKeepDays) {
             0 -> "Recordings aren't saved."
             Int.MAX_VALUE -> "Recordings are kept until you delete them."
@@ -105,11 +133,11 @@ class WelcomeScreen(private val a: MainActivity) {
         }
         col.addView(text("$keep Change it in Settings › Privacy.", 13f, C.SUB), lp().margins(this, t = 8, l = 4))
         col.addView(text("Whatever you pick: no Tokalot account or server, your keys stay on this phone, and dictations go only to the services you choose.", 13f, C.SUB), lp().margins(this, t = 8, l = 4))
-        col.addView(row(
+        bar = row(
             link("Skip setup", 15f) { done(this) },
             weightSpacer(),
             pill("Next", filled = true) { step = 2; render() },
-        ), lp().margins(this, t = 20, b = 16))
+        )
     }
 
     private fun setup(col: LinearLayout) = with(a) {
@@ -207,11 +235,11 @@ class WelcomeScreen(private val a: MainActivity) {
         }
         if (mode == UseMode.APP) col.addView(text("To record, tap Record at the top of Home. To transcribe a voice message or audio file, share it from any app and pick Tokalot.", 13f, C.SUB), lp().margins(this, t = 12, l = 4))
         col.addView(text("Anything you skip stays on Home under Finish setup.", 13f, C.SUB), lp().margins(this, t = 12, l = 4))
-        col.addView(row(
+        bar = row(
             link("Back", 15f) { step = 1; render() },
             weightSpacer(),
             pill(if (setupComplete()) "Done" else "Finish later", filled = true) { done(this) },
-        ), lp().margins(this, t = 20, b = 16))
+        )
     }
 }
 

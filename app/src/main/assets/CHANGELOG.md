@@ -6,6 +6,14 @@ the text of each GitHub release. Add a "## <versionName>" section, newest first,
 versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per change.
 -->
 
+## 1.65 · 2026-12-06
+- A new install shows a Record button on Home right away, so you can try a dictation before setup is done. The month's stats card appears after your first dictation instead of showing zeros.
+- The welcome's privacy step keeps its switches folded under "Show the switches", and its Skip and Next buttons stay pinned at the bottom of the screen.
+- Long switch descriptions show one line, with a small arrow that opens the rest.
+- The ☰ button opens a short menu (Settings, Word stats, Sync & backup, Notes, Send feedback, About) instead of jumping straight to Settings.
+- On Style, the terminal command switches moved into a folded Advanced section at the bottom.
+- The "New: privacy levels" card is retired.
+
 ## 1.63 · 2026-11-21
 - Tapping the speed button under a voice note opens the speed wheel and leaves it open, instead of a row of buttons underneath. Drag anywhere on it, or tap a speed to pick it. Auto and 1× sit on top of the wheel, and a tap anywhere else closes it.
 - Dragging sideways changes speed too: right is faster, left is slower. That helps when the button is near the bottom of the screen and there's no room to drag down.
