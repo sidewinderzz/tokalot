@@ -206,7 +206,7 @@ class Prefs(ctx: Context) {
         /** The keys here whose change is a change to the sync file (see [Sync.watch]). */
         fun synced(key: String) = key in BOOLEANS.values || key in setOf(
             "stt", "cleanup", "theme", "accent", "sound_set", "note_phrases", "learned_words", "dismissed_words",
-            "note_level", "note_speed", "note_wpm", "kb_hidden", "kb_theme", "kb_style", "kb_accent", "kb_toolbar", "kb_height",
+            "note_level", "note_speed", "note_wpm", "kb_hidden", "kb_learned", "kb_theme", "kb_style", "kb_accent", "kb_toolbar", "kb_height",
         ) || key.startsWith("sttmodel_") || key.startsWith("model_") || key.startsWith("app_")
 
         /** Whether a synced setting's value from the file is one this version can use. */
@@ -230,7 +230,7 @@ class Prefs(ctx: Context) {
                 "noteSummaryLevel" -> v is Number && v.toDouble() == Math.floor(v.toDouble()) && v.toInt() in 1..5
                 "noteSpeed" -> v is Number && v.toDouble() in NoteMedia.MIN_SPEED.toDouble()..NoteMedia.MAX_SPEED.toDouble()
                 "noteTargetWpm" -> v is Number && v.toDouble() == Math.floor(v.toDouble()) && v.toInt() in 100..500
-                "learnedWords", "dismissedWords", "keyboardHidden" -> v is JSONArray && (0 until v.length()).all { v.opt(it) is String }
+                "learnedWords", "dismissedWords", "keyboardHidden", "keyboardLearned" -> v is JSONArray && (0 until v.length()).all { v.opt(it) is String }
                 else -> name in BOOLEANS && v is Boolean
             }
         }
@@ -333,6 +333,26 @@ class Prefs(ctx: Context) {
     var kbHidden: Set<String>
         get() = stringList("kb_hidden").toSet()
         set(v) = sp.edit().putString("kb_hidden", JSONArray(v.toList().sorted()).toString()).apply()
+
+    /**
+     * The dictionary words the keyboard learned from typing. Synced, so every device can tell them from words
+     * added by hand or learned from a dictation: those come first in the hint read to the speech model.
+     */
+    var kbLearned: Set<String>
+        get() = stringList("kb_learned").toSet()
+        set(v) = sp.edit().putString("kb_learned", JSONArray(v.toList().sorted()).toString()).apply()
+
+    /** When the keyboard learned each of its recent words, for the Dictionary page's "Recently learned". This phone only. */
+    var kbLearnedAt: Map<String, Long>
+        get() = runCatching {
+            val o = JSONObject(sp.safeString("kb_learned_at", "{}"))
+            o.keys().asSequence().associateWith { o.getLong(it) }
+        }.getOrDefault(emptyMap())
+        set(v) {
+            val o = JSONObject()
+            for ((w, t) in v.entries.sortedByDescending { it.value }.take(50)) o.put(w, t)
+            sp.edit().putString("kb_learned_at", o.toString()).apply()
+        }
 
     /** The dictionary words that were learned rather than typed in, so the Dictionary screen can mark them. */
     var learnedWords: Set<String>
@@ -439,6 +459,7 @@ class Prefs(ctx: Context) {
             "keyboardLearn" to kbLearn,
             "keyboardSpoken" to kbSpoken,
             "keyboardHidden" to JSONArray(kbHidden.toList().sorted()),
+            "keyboardLearned" to JSONArray(kbLearned.toList().sorted()),
             "keyboardNumberRow" to kbNumberRow,
             "keyboardSymbolHints" to kbSymbolHints,
             "keyboardSound" to kbSound,
@@ -511,6 +532,7 @@ class Prefs(ctx: Context) {
             "learnedWords" -> ed.putString("learned_words", strings(v as JSONArray))
             "dismissedWords" -> ed.putString("dismissed_words", strings(v as JSONArray))
             "keyboardHidden" -> ed.putString("kb_hidden", strings(v as JSONArray))
+            "keyboardLearned" -> ed.putString("kb_learned", strings(v as JSONArray))
             else -> BOOLEANS[name]?.let { ed.putBoolean(it, v as Boolean) }
         }
     }

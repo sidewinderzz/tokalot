@@ -36,6 +36,10 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
      * ever protects a real word from being swapped; it never talks autocorrect into swapping one (see [choose]).
      */
     var spoken: SpokenWords? = null
+    /** A word whose correction the user has undone more than once: it is left as typed (see [LearnLog.keeps]). */
+    var keep: ((String) -> Boolean)? = null
+    /** What the user keeps changing a typo into themselves, if anything (see [LearnLog.fixFor]). */
+    var ownFix: ((String) -> String?)? = null
     /** The time, for "said in the last few hours" (the tests set it). */
     var now: () -> Long = { System.currentTimeMillis() }
 
@@ -49,6 +53,11 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         val pick: Int,
         /** What was typed is a word already (any capitalisation). */
         val known: Boolean,
+        /**
+         * How far the typing is from the nearest other real word, in edits (see [EditCosts]); infinite when none is
+         * within reach. Typing one slip from a real word is more likely that slip than a new word (see [KeyboardLearn]).
+         */
+        val nearest: Float = Float.POSITIVE_INFINITY,
     ) {
         val correction: String? get() = if (pick >= 0) shown[pick] else null
     }
@@ -137,14 +146,14 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
             fun cap(w: String) = if (w.drop(1).any { it.isUpperCase() }) w else w.replaceFirstChar { it.uppercaseChar() }
             val shown = r.shown.map { cap(it) }
             // "i" to "I" is no change once the capital is back: the word is simply right.
-            if (r.pick >= 0 && shown[r.pick] == typed) return Result(shown.distinct(), -1, true)
-            return Result(shown.distinct(), if (r.pick >= 0) shown.distinct().indexOf(shown[r.pick]) else -1, r.known)
+            if (r.pick >= 0 && shown[r.pick] == typed) return Result(shown.distinct(), -1, true, r.nearest)
+            return Result(shown.distinct(), if (r.pick >= 0) shown.distinct().indexOf(shown[r.pick]) else -1, r.known, r.nearest)
         }
         // With caps lock on, a longer word is fixed like any other and stays in capitals. Short ones are left
         // alone (they're mostly abbreviations), and so is anything capitalised one letter at a time.
         if (capsLock && typed.length >= CAPS_MIN && typed.all { it.isUpperCase() || it == '\'' }) {
             val r = suggest(typed.lowercase(), prev, xs, ys, auto, prev2 = prev2)
-            return Result(r.shown.map { it.uppercase() }, r.pick, r.known)
+            return Result(r.shown.map { it.uppercase() }, r.pick, r.known, r.nearest)
         }
         val k = KeyboardWords.key(typed)
         val lowerTyped = typed.lowercase()
@@ -191,7 +200,9 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
             known -> { shown = listOfNotNull(others.getOrNull(0), typed, others.getOrNull(1)); pick = -1 }
             else -> { shown = listOf(typed) + others.take(2); pick = -1 }
         }
-        return Result(shown, if (pick >= 0 && pick < shown.size) pick else -1, known)
+        val nearest = cands.values.filter { it.whole != null && words.prob(it.id) >= KeyboardLearn.NEAR_PROB && !words.form(it.id).equals(typed, ignoreCase = true) }
+            .minOfOrNull { it.whole!! } ?: Float.POSITIVE_INFINITY
+        return Result(shown, if (pick >= 0 && pick < shown.size) pick else -1, known, nearest)
     }
 
     /**
@@ -274,8 +285,11 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
 
     /** What autocorrect would put in place of [typed], or null to leave it. */
     private fun choose(typed: String, typedForm: Int?, typedScore: Float?, cands: Collection<Cand>, prev: String?, prev2: String? = null): String? {
-        // A word the user has kept typing is theirs.
+        // A word the user has kept typing is theirs, and so is one whose correction they keep undoing.
         if ((history?.count(typed) ?: 0) >= 2) return null
+        if (keep?.invoke(typed) == true) return null
+        // A typo the user keeps fixing the same way by hand is fixed that way.
+        if (typedForm == null) ownFix?.invoke(typed)?.let { return it }
         val lowerTyped = typed.lowercase()
         val sc = words.shortcut(typed)
         if (sc != null && sc.second >= 14) {
@@ -483,8 +497,19 @@ object Qwerty {
  * added, so the dictionary stays a list of the user's own vocabulary.
  */
 object KeyboardLearn {
-    /** Typed and kept this many times, a word not in the list is learned. */
-    const val TIMES = 2
+    /** Typed and kept this many times, a word not in the list is learned... */
+    const val TIMES = 3
+    /** ...as long as that was on this many different days: one busy afternoon is not a habit. */
+    const val DAYS = 2
+    /** Shorter words than this are only learned when saved from the bar: most slips are short, and sit one key from the commonest words. */
+    const val MIN_AUTO = 4
+    /** Typing this close to a real word (one slip) doesn't count as a new word by itself. */
+    const val NEAR = 1.3f
+    /** ...when that real word is at least this common. */
+    const val NEAR_PROB = 60
+
+    /** [word], typed and left alone with [nearest] as [Autocorrect.Result.nearest], counts as a use of a new word. */
+    fun counts(word: String, nearest: Float) = word.length >= MIN_AUTO && nearest > NEAR
 
     fun worth(word: String, words: KeyboardWords): Boolean {
         if (word.length < 2 || word.length > 30) return false

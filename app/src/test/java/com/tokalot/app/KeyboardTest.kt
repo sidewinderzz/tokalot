@@ -106,9 +106,9 @@ class KeyboardTest {
 
     @Test fun aWordUsedTwiceIsNoLongerCorrected() {
         val h = TypingHistory()
-        h.used("shelbs", null); h.used("shelbs", null)
-        assertNull(fixed("shelbs", history = h))
-        assertTrue(KeyboardLearn.worth("shelbs", words))
+        h.used("zibblet", null); h.used("zibblet", null)
+        assertNull(fixed("zibblet", history = h))
+        assertTrue(KeyboardLearn.worth("zibblet", words))
         assertFalse(KeyboardLearn.worth("window", words))
         assertFalse(KeyboardLearn.worth("4wd", words))
     }
@@ -350,7 +350,7 @@ class KeyboardTest {
     }
 
     @Test fun newWordsAndTextingWordsStay() {
-        for (w in listOf("numpy", "yaml", "postgres", "airtag", "icloud", "jk", "tmrw", "ily", "gtg", "ofc", "tryna", "finna", "bruh", "sus")) assertNull(w, fixed(w))
+        for (w in listOf("numpy", "yaml", "postgres", "airtag", "icloud", "jk", "tmoro", "ily", "gtg", "ofc", "tryna", "finna", "bruh", "sus")) assertNull(w, fixed(w))
         // Rude shorthand is taken as typed but never offered.
         assertNull(fixed("idgaf"))
         assertFalse("idgaf" in ac().suggest("idga", null).shown)
@@ -434,5 +434,111 @@ class KeyboardTest {
         assertTrue(words.next("my")!!.take(3).contains("way"))
         assertTrue(words.next("I")!!.contains("can"))
         assertTrue(ac().predict("thank", 3).first() == "you")
+    }
+
+    // ---- learning: slowly, and never from a slip or an undo
+
+    @Test fun aNewWordIsLearnedAfterThreeUsesOnTwoDays() {
+        var day = 100L
+        val log = LearnLog { day }
+        assertFalse(log.used("zibblet"))
+        assertFalse(log.used("zibblet"))
+        // Three uses in one day are one busy afternoon, not a habit.
+        assertFalse(log.used("zibblet"))
+        day = 101
+        assertTrue(log.used("zibblet"))
+        // Learned, it has left the log.
+        assertEquals(0, log.uses("zibblet"))
+        // A word not typed again for a month starts over.
+        log.used("quorble"); log.used("quorble")
+        day = 101 + LearnLog.EXPIRE_DAYS + 1
+        assertFalse(log.used("quorble"))
+        assertEquals(1, log.uses("quorble"))
+    }
+
+    @Test fun theLearnLogSurvivesBeingSaved() {
+        var day = 7L
+        val log = LearnLog { day }
+        log.used("zibblet"); log.undid("thr"); log.undid("thr")
+        log.fixed("wrold", "world", LearnLog.EDIT_POINTS); log.fixed("wrold", "world", LearnLog.EDIT_POINTS)
+        val back = LearnLog.parse(log.serialize()).also { it.today = { day } }
+        assertEquals(1, back.uses("zibblet"))
+        assertTrue(back.keeps("thr"))
+        assertEquals("world", back.fixFor("wrold"))
+        assertFalse(back.changed)
+    }
+
+    @Test fun aSlipNearARealWordDoesNotCountAsANewWord() {
+        val a = ac()
+        // Autocorrect isn't sure enough to change these, but each is one slip from a real word.
+        for (typo in listOf("thyrsday", "sarurday", "ffiday")) {
+            val r = a.suggest(typo, null)
+            assertFalse("$typo counted", KeyboardLearn.counts(typo, r.nearest))
+        }
+        // Nothing is near these: new words.
+        for (word in listOf("zibblet", "quorble")) assertTrue(word, KeyboardLearn.counts(word, a.suggest(word, null).nearest))
+        // Short words are never learned by themselves, near a word or not.
+        assertFalse(KeyboardLearn.counts("zq", Float.POSITIVE_INFINITY))
+        assertFalse(KeyboardLearn.counts("zqx", Float.POSITIVE_INFINITY))
+    }
+
+    @Test fun aCorrectionUndoneTwiceIsNoLongerMade() {
+        val log = LearnLog { 1L }
+        val a = ac().also { it.keep = { t -> log.keeps(t) } }
+        assertEquals("hello", a.suggest("hwllo", null).correction)
+        log.undid("hwllo")
+        assertEquals("hello", a.suggest("hwllo", null).correction)
+        log.undid("Hwllo")
+        assertNull(a.suggest("hwllo", null).correction)
+        // Taking an undo back makes it one again.
+        log.redid("hwllo")
+        assertEquals("hello", a.suggest("hwllo", null).correction)
+    }
+
+    @Test fun theUsersOwnFixIsMadeForThem() {
+        val log = LearnLog { 1L }
+        val a = ac().also { it.ownFix = { t -> log.fixFor(t) } }
+        assertNull(a.suggest("tmoro", null).correction)
+        // Picked from the bar: three times.
+        repeat(2) { log.fixed("tmoro", "tomorrow", LearnLog.PICK_POINTS) }
+        assertNull(a.suggest("tmoro", null).correction)
+        log.fixed("tmoro", "tomorrow", LearnLog.PICK_POINTS)
+        assertEquals("tomorrow", a.suggest("tmoro", null).correction)
+        assertEquals("Tomorrow", a.suggest("Tmoro", null).correction)
+        // Changed by hand: twice. And a typo being fixed is no longer on its way to the dictionary.
+        log.used("wroldy")
+        log.fixed("wroldy", "world", LearnLog.EDIT_POINTS)
+        assertEquals(0, log.uses("wroldy"))
+        log.fixed("wroldy", "world", LearnLog.EDIT_POINTS)
+        assertEquals("world", a.suggest("wroldy", null).correction)
+        // Changing it to something else starts again.
+        log.fixed("wroldy", "wordy", LearnLog.EDIT_POINTS)
+        assertTrue(a.suggest("wroldy", null).correction != "wordy")
+        // Undoing the keyboard's fix twice stops it.
+        log.undid("tmoro"); log.undid("tmoro")
+        assertNull(log.fixFor("tmoro"))
+        // A real word is never swapped this way.
+        log.fixed("mow", "now", LearnLog.EDIT_POINTS); log.fixed("mow", "now", LearnLog.EDIT_POINTS)
+        assertNull(a.suggest("mow", null).correction)
+    }
+
+    @Test fun closeWordsAreSlipsOfEachOther() {
+        assertTrue(LearnLog.close("wrold", "world"))
+        assertTrue(LearnLog.close("Thier", "their"))
+        assertFalse(LearnLog.close("cat", "dog"))
+        assertFalse(LearnLog.close("hello", "hello"))
+        assertFalse(LearnLog.close("hi", "tomorrow"))
+    }
+
+    @Test fun typedWordsComeLastInTheSpeechHint() {
+        val words = listOf("Kowalski", "zibblet", "Nguyen", "quorble")
+        assertEquals("quorble, Nguyen, zibblet, Kowalski", Dictation.hintWords(words, emptySet()))
+        assertEquals("Nguyen, Kowalski, quorble, zibblet", Dictation.hintWords(words, setOf("zibblet", "quorble")))
+        // With no room left, it's the typed words that are dropped.
+        val many = (1..80).map { "Handword$it" } + (1..80).map { "typedword$it" }
+        val hint = Dictation.hintWords(many, many.filter { it.startsWith("typed") }.toSet())
+        assertTrue(hint.length <= 600)
+        assertTrue(hint.startsWith("Handword80, "))
+        assertFalse(hint.contains("typedword"))
     }
 }

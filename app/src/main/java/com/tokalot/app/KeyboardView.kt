@@ -101,6 +101,9 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         set(v) { field = v; invalidate() }
     var boldSlot = -1
         set(v) { field = v; invalidate() }
+    /** The first suggestion is an offer to tap ("Save …", "Learned … · undo"), not a word: wider, in the accent colour. */
+    var offer = false
+        set(v) { if (field != v) { field = v; invalidate() } }
 
     /** A message in place of the suggestions ("Listening…"), with a cancel button when [cancelable]. */
     var message: String? = null
@@ -372,8 +375,11 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
                 }
             }
             else -> {
-                val each = (to - from) / 3
-                for (i in 0 until 3) out += Part(from + i * each, from + (i + 1) * each, i)
+                // An offer needs room for its words: it takes half the bar, the two suggestions a quarter each.
+                val first = if (offer) (to - from) / 2 else (to - from) / 3
+                val each = (to - from - first) / 2
+                out += Part(from, from + first, 0)
+                for (i in 1 until 3) out += Part(from + first + (i - 1) * each, from + first + i * each, i)
             }
         }
         if (!micLeft) out += Part(w - side, w, TOOL, KeyboardToolbar.MIC)
@@ -431,6 +437,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
                         canvas.drawText(ellipsize(word.replace('\n', ' '), room), rect.left + dp(26f) + room / 2, baseline(), text)
                         continue
                     }
+                    if (offer && i == 0) { text.color = t.accentText; text.textSize = dp(14f); text.typeface = Typeface.DEFAULT }
                     canvas.drawText(ellipsize(word, p.right - p.left - dp(8f)), mid, baseline(), text)
                     if (i > 0 && suggestions.getOrNull(i - 1) != null) {
                         fill.color = t.divider
