@@ -2906,7 +2906,7 @@
    "release": "desktop"
   },
   "776856245": {
-   "count": 347,
+   "count": 353,
    "name": "releases.win.json",
    "release": "desktop"
   },
@@ -2916,7 +2916,7 @@
    "release": "desktop"
   },
   "776856412": {
-   "count": 40,
+   "count": 42,
    "name": "releases.win-arm64.json",
    "release": "desktop"
   },
@@ -2936,6 +2936,6 @@
    "release": "v1.63"
   }
  },
- "total": 2146,
- "updated": "2026-12-05T18:00:15Z"
+ "total": 2154,
+ "updated": "2026-12-06T00:06:25Z"
 }
