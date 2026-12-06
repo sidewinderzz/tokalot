@@ -28,7 +28,7 @@ jobs:
         run: |
           for i in 1 2 3 4 5; do
             git fetch -q origin "$GITHUB_REF_NAME" && git checkout -q -B shots FETCH_HEAD
-            mkdir -p ui-audit-shots/desktop && cp -r "$SRC"/. ui-audit-shots/desktop/ || true
+            mkdir -p ui-audit-shots/desktop-after && cp -r "$SRC"/. ui-audit-shots/desktop-after/ || true
             git add ui-audit-shots && git -c user.name=ui-audit -c user.email=ui-audit@users.noreply.github.com commit -qm "UI audit screenshots (desktop) [skip ci]" || exit 0
             git push -q origin HEAD:"$GITHUB_REF_NAME" && exit 0
             sleep 5
@@ -72,7 +72,7 @@ jobs:
         run: |
           for i in 1 2 3 4 5; do
             git fetch -q origin "$GITHUB_REF_NAME" && git checkout -q -B shots FETCH_HEAD
-            mkdir -p ui-audit-shots/android && cp -r "$SRC"/. ui-audit-shots/android/ || true
+            mkdir -p ui-audit-shots/android-after && cp -r "$SRC"/. ui-audit-shots/android-after/ || true
             git add ui-audit-shots && git -c user.name=ui-audit -c user.email=ui-audit@users.noreply.github.com commit -qm "UI audit screenshots (android) [skip ci]" || exit 0
             git push -q origin HEAD:"$GITHUB_REF_NAME" && exit 0
             sleep 5

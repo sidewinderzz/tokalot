@@ -26,34 +26,39 @@ seed() { # a few sample dictations on Home
   echo "$J" | adb shell "run-as $PKG sh -c 'cat > files/history.json'"
 }
 
-run() { # $1 = suffix
+run() { # $1 = suffix. A short pass over the screens the UI fixes changed.
   local s=$1
   adb shell pm clear $PKG >/dev/null; adb shell pm grant $PKG android.permission.RECORD_AUDIO 2>/dev/null
   start
   shot "welcome-1$s"
-  tap "Next" || true; shot "welcome-2$s"; down; shot "welcome-2b$s"; down; down; down; shot "welcome-2c$s"
-  tap "Next" || true; shot "welcome-3$s"; down; shot "welcome-3b$s"
+  tap "Next" || true; shot "welcome-2$s"; down; shot "welcome-2b$s"
   adb shell pm clear $PKG >/dev/null; start
-  tap "Skip setup" || true; shot "after-welcome$s"
+  tap "Skip setup" || true; shot "empty-home$s"
   seed; start
-  for t in HOME DICTIONARY STYLE SNIPPETS; do
-    start --es com.tokalot.app.TAB $t; shot "tab-${t,,}$s"; down; shot "tab-${t,,}-b$s"
-  done
-  start --ez com.tokalot.app.SETTINGS true; shot "settings$s"; down; shot "settings-b$s"
-  for p in "Setup" "Privacy" "Keyboard" "Speech & AI" "Notes" "Recording" "Shortcuts" "Appearance" "Sync & backup" "Storage & stats" "About"; do
+  start --es com.tokalot.app.TAB HOME; shot "home$s"
+  tap "Menu" && shot "menu$s"; adb shell input keyevent KEYCODE_BACK
+  start --es com.tokalot.app.TAB STYLE; down; down; down; down; shot "style-bottom$s"
+  tap "Advanced" && { sleep 1; down; down; shot "style-advanced$s"; }
+  for p in "Keyboard" "Privacy"; do
     start --ez com.tokalot.app.SETTINGS true
     tap "$p" || { down; tap "$p"; } || continue
-    local f=$(echo "$p" | tr 'A-Z &' 'a-z--')
-    shot "set-$f$s"; down; shot "set-$f-b$s"; down; shot "set-$f-c$s"
+    shot "set-${p,,}$s"; down; shot "set-${p,,}-b$s"
   done
-  start --es com.tokalot.app.TAB HOME
-  tap "words" && shot "stats$s"
+  start --ez com.tokalot.app.SETTINGS true; tap "Keyboard" && { adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; adb pull /sdcard/u.xml /tmp/u.xml >/dev/null 2>&1
+    XY=$(python3 - <<'PY'
+import re, xml.etree.ElementTree as ET
+for n in ET.parse('/tmp/u.xml').iter('node'):
+    if (n.get('content-desc') or '').startswith('More about '):
+        a,b,c,d = map(int, re.findall(r'\d+', n.get('bounds'))); print((a+c)//2, (b+d)//2); break
+PY
+)
+    [ -n "$XY" ] && adb shell input tap $XY && shot "set-keyboard-open$s"; }
 }
 
 run ""
 adb shell "cmd uimode night yes"; sleep 2; run "-dark"; adb shell "cmd uimode night no"
-adb shell settings put system font_scale 1.3; run "-bigtext"; adb shell settings put system font_scale 1.0
-adb shell wm size 720x1280; adb shell wm density 320; run "-small"; adb shell wm size reset; adb shell wm density reset
+ls "$OUT" | wc -l
+exit 0
 
 # The keyboard, on the Home search box.
 adb shell ime enable $PKG/.TokalotKeyboard; adb shell ime set $PKG/.TokalotKeyboard
