@@ -19,16 +19,23 @@ tap() { # tap the element showing this text
 down() { adb shell input swipe 540 1800 540 500 400; sleep 1; }
 start() { adb shell am start -W -S -n $ACT "$@" >/dev/null; sleep 2; }
 
+seed() { # a few sample dictations on Home
+  NOW=$(date +%s)000
+  J="[{\"id\":1,\"time\":$((NOW/1000-300))000,\"text\":\"Running about 10 minutes late, save me a seat\",\"raw\":\"running about ten minutes late save me a seat\",\"dur\":4000,\"ai\":true,\"label\":\"WhatsApp\"},{\"id\":2,\"time\":$((NOW/1000-3600))000,\"text\":\"Hi Sam,\\n\\nThanks for sending the quote. Could we move the delivery to Thursday? Friday is booked.\\n\\nThanks,\\nAlex\",\"raw\":\"hi sam thanks for sending the quote\",\"dur\":11000,\"ai\":true,\"label\":\"Gmail\"},{\"id\":3,\"time\":$((NOW/1000-90000))000,\"text\":\"Pick up milk, bread and batteries on the way home.\",\"raw\":\"pick up milk bread and batteries on the way home\",\"dur\":5000,\"ai\":true,\"label\":\"Messages\"}]"
+  adb shell am force-stop $PKG
+  echo "$J" | adb shell "run-as $PKG sh -c 'cat > files/history.json'"
+}
+
 run() { # $1 = suffix
   local s=$1
   adb shell pm clear $PKG >/dev/null; adb shell pm grant $PKG android.permission.RECORD_AUDIO 2>/dev/null
   start
-  shot "welcome-1$s"; down; shot "welcome-1b$s"
-  tap "Next" || true; shot "welcome-2$s"; down; shot "welcome-2b$s"; down; shot "welcome-2c$s"
+  shot "welcome-1$s"
+  tap "Next" || true; shot "welcome-2$s"; down; shot "welcome-2b$s"; down; down; down; shot "welcome-2c$s"
   tap "Next" || true; shot "welcome-3$s"; down; shot "welcome-3b$s"
-  adb shell input keyevent BACK; sleep 1; adb shell input keyevent BACK; sleep 1
+  adb shell pm clear $PKG >/dev/null; start
   tap "Skip setup" || true; shot "after-welcome$s"
-  adb shell input keyevent BACK; sleep 1
+  seed; start
   for t in HOME DICTIONARY STYLE SNIPPETS; do
     start --es com.tokalot.app.TAB $t; shot "tab-${t,,}$s"; down; shot "tab-${t,,}-b$s"
   done
