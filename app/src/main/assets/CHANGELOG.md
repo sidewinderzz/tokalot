@@ -6,6 +6,15 @@ the text of each GitHub release. Add a "## <versionName>" section, newest first,
 versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per change.
 -->
 
+## 1.65 · 2026-12-06
+- A new install shows a Record button on Home right away, so you can try a dictation before setup is done. The month's stats card appears after your first dictation instead of showing zeros.
+- The welcome's privacy step keeps its switches folded under "Show the switches", and its Skip and Next buttons stay pinned at the bottom of the screen.
+- Long switch descriptions show one line, with a small arrow that opens the rest.
+- The ☰ button opens a short menu (Settings, Word stats, Sync & backup, Notes, Send feedback, About) instead of jumping straight to Settings.
+- On Style, the terminal command switches moved into a folded Advanced section at the bottom.
+- Settings › Speech & AI has a "Speed and bad signal" section with Quick mode (still beta), Transcribe while I talk and Prefer on-device in weak signal together.
+- The "New: privacy levels" card is retired.
+
 ## 1.64 · 2026-12-06
 - Backspace no longer brings a deleted letter back or swallows the space before a word. Outside a word it now deletes the letter directly, instead of sending a key press and reading the text back before the app had dealt with it.
 - Backspacing to the end of a word underlines it where it stands instead of deleting and retyping it, so an @mention, a link or bold text is left as it was.

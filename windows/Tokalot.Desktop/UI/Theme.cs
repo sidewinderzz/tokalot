@@ -266,10 +266,16 @@ public static class Ui
     {
         var knob = new Border { Width = 18, Height = 18, CornerRadius = new CornerRadius(9), Background = Brushes.White };
         var track = new Border { Width = 40, Height = 24, CornerRadius = new CornerRadius(12), Padding = new Thickness(3), Child = knob, Cursor = Cursors.Hand };
+        // Same look as Android: the accent colour (amber by default) with a dark knob on light accents.
+        uint accent = Tokalot.Desktop.Core.Settings.Current.Accent;
+        Brush onTrack = !C.Dark && accent == 0xFFFFFFFF ? C.Text : C.Argb(accent);
+        uint shown = !C.Dark && accent == 0xFFFFFFFF ? 0xFF1C1C1E : accent;
+        double lum = (0.299 * ((shown >> 16) & 0xFF) + 0.587 * ((shown >> 8) & 0xFF) + 0.114 * (shown & 0xFF)) / 255.0;
+        Brush onKnob = lum > 0.6 ? C.Hex("#1C1C1E") : Brushes.White;
         void Paint()
         {
-            track.Background = on ? C.Text : C.Pill;
-            knob.Background = on ? C.Card : Brushes.White;
+            track.Background = on ? onTrack : C.Pill;
+            knob.Background = on ? onKnob : Brushes.White;
             knob.HorizontalAlignment = on ? HorizontalAlignment.Right : HorizontalAlignment.Left;
         }
         Paint();
@@ -278,6 +284,9 @@ public static class Ui
         return Keys(track, Toggle);
     }
 
+    private const int OneLine = 70;
+    private static readonly System.Collections.Generic.HashSet<string> OpenRows = new();
+
     /** Title + subtitle on the left, a control on the right. */
     public static Grid SettingRow(string title, string sub, UIElement right)
     {
@@ -285,7 +294,31 @@ public static class Ui
         g.ColumnDefinitions.Add(new ColumnDefinition());
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var texts = Stack(Text(title, 15));
-        if (sub.Length > 0) texts.Children.Add(Text(sub, 13, C.Sub));
+        if (sub.Length > OneLine)
+        {
+            // Long descriptions show one line; the small arrow opens the rest (same as Android).
+            var line = Text(sub, 13, C.Sub);
+            var arrow = new TextBlock { Text = "▾", FontSize = 14, Foreground = C.Sub, Padding = new Thickness(10, 0, 6, 4), Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Top };
+            void Show()
+            {
+                bool open = OpenRows.Contains(title);
+                line.TextWrapping = open ? TextWrapping.Wrap : TextWrapping.NoWrap;
+                line.TextTrimming = open ? TextTrimming.None : TextTrimming.CharacterEllipsis;
+                arrow.Text = open ? "▴" : "▾";
+            }
+            void Flip() { if (!OpenRows.Remove(title)) OpenRows.Add(title); Show(); }
+            Show();
+            arrow.MouseLeftButtonUp += (_, e) => { e.Handled = true; Flip(); };
+            Keys(arrow, Flip, "More about " + title);
+            var subRow = new Grid();
+            subRow.ColumnDefinitions.Add(new ColumnDefinition());
+            subRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            subRow.Children.Add(line);
+            Grid.SetColumn(arrow, 1);
+            subRow.Children.Add(arrow);
+            texts.Children.Add(subRow);
+        }
+        else if (sub.Length > 0) texts.Children.Add(Text(sub, 13, C.Sub));
         g.Children.Add(texts);
         if (right is FrameworkElement fe)
         {
