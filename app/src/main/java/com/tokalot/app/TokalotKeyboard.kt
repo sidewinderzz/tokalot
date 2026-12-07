@@ -50,6 +50,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         // Loaded once per process, off the main thread, and only used on it.
         private var words: KeyboardWords? = null
         private var history: TypingHistory? = null
+        private var learnLog: LearnLog? = null
         private var emoji: EmojiData? = null
         private var loading = false
         /** The dictionary words already added to [words] (removed ones stay until the app restarts). */
@@ -64,6 +65,10 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         private var hiddenWords: Set<String> = emptySet()
 
         private const val HISTORY_FILE = "typing_history.txt"
+        /** New words not learned yet, corrections undone and the user's own fixes (see [LearnLog]): this phone only. */
+        private const val LEARN_FILE = "keyboard_learn.txt"
+        /** How long "Save" and "Learned · undo" stay on the bar, typing or not. */
+        private const val OFFER_MS = 5000L
         /** The clipboard list: kept out of backups (see [ClipHistory]). */
         private const val CLIPS_FILE = "keyboard_clips.json"
         /** How long a new screenshot or copied picture is offered on the bar. */
@@ -91,9 +96,14 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
 
         /** Settings: forgets the words and pairs the keyboard learned from typing. */
         fun clearHistory(ctx: Context) {
-            synchronized(LOCK) { history?.clear() }
+            synchronized(LOCK) { history?.clear(); learnLog?.clear() }
+            instance?.pending = null
             File(ctx.filesDir, HISTORY_FILE).delete()
+            File(ctx.filesDir, LEARN_FILE).delete()
         }
+
+        /** The Dictionary page took [word] out: the keyboard, if it is running, stops knowing it at once. */
+        fun wordRemoved(word: String) { instance?.dropWord(word) }
 
         /** Settings: the clipboard list was switched off, so what it kept goes. */
         fun clearClips(ctx: Context) {
@@ -188,6 +198,18 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     private var lastCorrection: Correction? = null
     /** A word whose correction was undone: left alone if it's ended again. */
     private var keepAsTyped: String? = null
+    /** The correction a backspace just undid: the bar offers it back, one tap, until anything else is typed. */
+    private var undone: Correction? = null
+    /**
+     * A new word just typed and left as it is. It only counts as used once it has survived: the next word is
+     * finished, or the message goes. Backspacing into it, or deleting it, and it never counted.
+     */
+    private class Pending(val word: String, val prev: String?, val prev2: String?)
+    private var pending: Pending? = null
+    /** Something to tap at the left of the bar that stays while typing goes on: Save a word, or undo a learned one. */
+    private class Offer(val text: String, val action: () -> Unit)
+    private var offer: Offer? = null
+    private val offerEnd = Runnable { offer = null; showStrip() }
 
     private var lettersPage: KeyboardPage? = null
     private val symbolsPage by lazy { Layouts.symbols() }
@@ -257,11 +279,15 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
             val h = runCatching {
                 File(app.filesDir, HISTORY_FILE).takeIf { it.exists() }?.readText()?.let { TypingHistory.parse(it) }
             }.getOrNull() ?: TypingHistory()
+            val l = runCatching {
+                File(app.filesDir, LEARN_FILE).takeIf { it.exists() }?.readText()?.let { LearnLog.parse(it) }
+            }.getOrNull() ?: LearnLog()
             val e = runCatching { app.assets.open("keyboard/emoji.txt").bufferedReader().use { EmojiData.load(it) } }.getOrNull()
             main.post {
                 loading = false
                 words = w; emoji = e
                 if (history == null) history = h
+                if (learnLog == null) learnLog = l
                 instance?.loaded()
                 if (w == null) instance?.notice("Suggestions and autocorrect are off: the word list didn't load", 5000)
             }
@@ -271,7 +297,11 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     private fun loaded() {
         val w = words ?: return
         addUserWords()
-        if (ac == null) ac = Autocorrect(w, history)
+        if (ac == null) ac = Autocorrect(w, history).also { a ->
+            // Asked from the search thread, which holds LOCK; the log is only changed under it.
+            a.keep = { typed -> learnLog?.keeps(typed) == true }
+            a.ownFix = { typed -> learnLog?.fixFor(typed) }
+        }
         if (glide == null) glide = Glide(w)
         emoji?.let { e -> panel?.let { if (it.data == null) it.data = e } }
         onLayoutChanged()
@@ -360,7 +390,9 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         fixes.clear()
         endSlides()
         resetWord()
-        lastCorrection = null; keepAsTyped = null
+        settle() // the text box is done with: what was typed in it stood
+        dropOffer()
+        lastCorrection = null; keepAsTyped = null; undone = null
         autoSpaced = false; phantomSpace = false
     }
 
@@ -456,7 +488,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         // Leaving the text box mid-dictation: the draft comes out of it, and the clean text is copied when it's ready.
         dropDraft()
         if (micState == Mic.RECORDING) stopMic()
-        commitWord() // or the app keeps the word underlined
+        commitWord(count = false) // or the app keeps the word underlined; half typed, it isn't a word used
         endSlides()
         saveHistory()
     }
@@ -568,7 +600,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
 
     override fun onKey(code: Int, x: Float, y: Float) {
         if (emojiMode == EmojiMode.SEARCH) { searchKey(code); return }
-        if (code != KeyCode.SHIFT) dropNotice()
+        if (code != KeyCode.SHIFT) { dropNotice(); if (code != KeyCode.DELETE) undone = null }
         lastTouch = SystemClock.uptimeMillis()
         when (code) {
             KeyCode.SHIFT -> shiftAuto = false
@@ -586,6 +618,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     override fun onText(text: String) {
         if (emojiMode == EmojiMode.SEARCH) { text.forEach { searchKey(it.code) }; return }
         dropNotice()
+        undone = null
         lastTouch = SystemClock.uptimeMillis()
         if (text.length == 1) type(text[0], Float.NaN, Float.NaN)
         else { commitWord(); currentInputConnection?.commitText(text, 1); showStrip() }
@@ -631,6 +664,14 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
             return
         }
         if (word.isEmpty()) {
+            // Inside a word, or right in front of one: the letter just goes in. It isn't a word of its own to
+            // suggest for, fix or count; the whole word is looked at once the cursor is at its end.
+            val after = ic.getTextAfterCursor(1, 0)
+            if (!after.isNullOrEmpty() && after[0].isLetterOrDigit()) {
+                ic.commitText(ch.toString(), 1)
+                showStrip()
+                return
+            }
             val before = ic.getTextBeforeCursor(64, 0)
             wordPrev = prevWord(before)
             wordPrev2 = prevWord2(before)
@@ -710,6 +751,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         // Send, Search, Go and Done send the word as it stands: a fix made at that moment would go out
         // unseen. A new line fixes the word like a space does.
         if (word.isNotEmpty()) { if (noAction) endWord("", correct = true) else commitWord() }
+        if (!noAction) settle() // sent: the last word stood
         autoSpaced = false; phantomSpace = false; lastCorrection = null; spaceTyped = false
         when {
             !noAction -> ic.performEditorAction(action)
@@ -726,10 +768,14 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         val c = lastCorrection
         lastCorrection = null
         spaceTyped = false
+        // Deleting on after an undo: the sentence is being rewritten, so the undo says nothing about the word.
+        undone?.let { u -> if (personal) synchronized(LOCK) { learnLog?.redid(u.typed) } }
+        undone = null
         if (c != null && word.isEmpty()) {
-            // Straight after an autocorrection: back to what was typed. Undoing one counts as using the word
-            // once, so it takes two (or a tap on the bar) before it's learned: a backspace can be a slip too.
-            // The correction itself is taken back out of the typing history: it wasn't what was meant.
+            // Straight after an autocorrection: back to what was typed, and the correction goes on the bar, one
+            // tap from coming back. An undo never counts as using the word (a backspace is as often a slip, or
+            // the start of rewriting the sentence): it is only noted, and a correction undone twice is no longer
+            // made. The correction itself is taken back out of the typing history: it wasn't what was meant.
             if (ic.getTextBeforeCursor(c.corrected.length + c.sep.length, 0)?.toString() == c.corrected + c.sep) {
                 ic.beginBatchEdit()
                 ic.deleteSurroundingText(c.corrected.length + c.sep.length, 0)
@@ -738,7 +784,8 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
                 keepAsTyped = c.typed
                 forgetUse(c.corrected, c.prev, c.prev2)
                 fixes.remove(c.corrected)
-                remember(c.typed, c.prev, c.prev2, kept = true)
+                if (personal) synchronized(LOCK) { learnLog?.undid(c.typed) }
+                undone = c
                 showStrip()
                 return
             }
@@ -764,15 +811,33 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         autoSpaced = false
         phantomSpace = false
         val selected = ic.getSelectedText(0)
-        if (!selected.isNullOrEmpty()) ic.commitText("", 1)
-        else sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
-        if (predictive) resumeWord(ic)
+        if (!selected.isNullOrEmpty()) {
+            ic.commitText("", 1)
+            if (predictive) resumeAt(ic)
+        } else {
+            // An ordinary character is taken out directly, so what's read back straight after is the text
+            // without it. A delete key press reaches the app a moment later than that read: the word picked up
+            // then still had the letter being deleted, and was put back a letter too far to the left ("the wrold"
+            // came out as "thewrold"). Only what an app must delete its own way still goes as a key press (an
+            // emoji or an accent is several characters; a new line may end a list), and nothing is read back
+            // after one. So does a text box that won't say what's in it.
+            val last = ic.getTextBeforeCursor(1, 0)?.lastOrNull()
+            if (last != null && (last in ' '..'~' || last.isLetterOrDigit() && !last.isSurrogate())) {
+                ic.deleteSurroundingText(1, 0)
+                if (predictive) resumeAt(ic)
+            } else sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+        }
         updateShift()
         showStrip()
     }
 
-    /** Backspaced to the end of a word: it becomes the word being typed again, so suggestions come back. */
-    private fun resumeWord(ic: InputConnection) {
+    /**
+     * The cursor is at the end of a word (put there by hand at [pos] in the text, or backspaced to it): the word
+     * becomes the one being typed, so suggestions come back. The text itself isn't touched, only marked (typing
+     * it again would turn a mention, a link or bold text into plain letters), and only when the app's own
+     * account of where the cursor is agrees. An app that won't have it marked keeps the word as plain text.
+     */
+    private fun resumeAt(ic: InputConnection, at: Int = -1) {
         val before = ic.getTextBeforeCursor(48, 0)?.toString() ?: return
         val after = ic.getTextAfterCursor(1, 0)?.toString()
         if (after != null && after.isNotEmpty() && after[0].isLetterOrDigit()) return
@@ -780,27 +845,10 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         while (i > 0 && (before[i - 1].isLetterOrDigit() || before[i - 1] == '\'' || before[i - 1] == '’')) i--
         val w = before.substring(i)
         if (w.isEmpty() || i == 0 && before.length >= 48 || !w.any { it.isLetter() }) return
-        ic.beginBatchEdit()
-        ic.deleteSurroundingText(w.length, 0)
-        ic.setComposingText(w, 1)
-        ic.endBatchEdit()
-        pickedUp(w, before.substring(0, i))
-    }
-
-    /**
-     * The cursor was put at the end of a word (at [pos] in the text): the word becomes the one being typed. The
-     * text itself isn't touched, only marked, and only when the app's own account of where the cursor is agrees.
-     */
-    private fun resumeAt(ic: InputConnection, pos: Int) {
-        val before = ic.getTextBeforeCursor(48, 0)?.toString() ?: return
-        val after = ic.getTextAfterCursor(1, 0)?.toString()
-        if (after != null && after.isNotEmpty() && after[0].isLetterOrDigit()) return
-        var i = before.length
-        while (i > 0 && (before[i - 1].isLetterOrDigit() || before[i - 1] == '\'' || before[i - 1] == '’')) i--
-        val w = before.substring(i)
-        if (w.isEmpty() || i == 0 && before.length >= 48 || !w.any { it.isLetter() } || pos < w.length) return
         val et = ic.getExtractedText(ExtractedTextRequest(), 0) ?: return
-        if (et.selectionStart != et.selectionEnd || et.startOffset + et.selectionStart != pos) return
+        if (et.selectionStart != et.selectionEnd || et.selectionStart < 0) return
+        val pos = et.startOffset + et.selectionStart
+        if (pos < w.length || at >= 0 && at != pos) return
         if (!ic.setComposingRegion(pos - w.length, pos)) return
         pickedUp(w, before.substring(0, i))
     }
@@ -815,6 +863,8 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         wordLocked = false
         resumedAs = w
         glided = false
+        // Gone back into: a new word that was waiting to count never did.
+        if (pending?.word.equals(w, ignoreCase = true)) pending = null
     }
 
     // ------------------------------------------------------------------ ending words
@@ -829,7 +879,8 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         // Picked back up from the text and not changed: it stays exactly as it is.
         val untouched = typed == resumedAs
         // What autocorrect makes of it, even where it may not change it, so a typo left alone isn't learned.
-        val fix = if (glided || untouched) null else searched()?.correction
+        val res = if (glided || untouched) null else searched()
+        val fix = res?.correction
         val chosen = typed == keepAsTyped
         if (correct && autocorrect && !chosen && fix != null) final = fix
         ic.commitText(final + sep, 1)
@@ -840,8 +891,31 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
             if (fixes.size > FIXES_MAX) fixes.remove(fixes.keys.first())
         }
         if (!chosen) keepAsTyped = null
-        if (!untouched) remember(final, prev, prev2, kept = final == typed && !glided && (fix == null || chosen))
+        if (!untouched) {
+            if (final == typed) ownEdit(typed)
+            remember(final, prev, prev2, kept = final == typed && !glided && (fix == null || chosen),
+                nearest = res?.nearest ?: Float.POSITIVE_INFINITY, autoCap = wordAutoCap)
+        }
         resetWord()
+    }
+
+    /**
+     * A word picked back up from the text and changed by hand into a real word ("wrold" into "world") is the
+     * user fixing a typo themselves: noted, so that after a couple of times the keyboard makes that fix.
+     */
+    private fun ownEdit(now: String) {
+        val was = resumedAs ?: return
+        val list = words ?: return
+        if (!personal || glided || was.length < 2 || list.probOf(was) >= 0 || list.probOf(now) < 0 || !LearnLog.close(was, now)) return
+        ownFix(was, now, LearnLog.EDIT_POINTS)
+    }
+
+    private fun ownFix(typo: String, word: String, points: Int) {
+        val list = words ?: return
+        // In lower case when that is a word, so a capital at the start of a sentence isn't made part of the fix.
+        val form = word.lowercase().takeIf { list.idOf(it) >= 0 } ?: word
+        synchronized(LOCK) { learnLog?.fixed(typo, form, points) }
+        if (pending?.word.equals(typo, ignoreCase = true)) pending = null
     }
 
     /**
@@ -853,14 +927,16 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         return ac?.suggest(word.toString(), wordPrev, xs.toFloatArray(), ys.toFloatArray(), true, wordAutoCap, wordLocked, wordPrev2)
     }
 
-    /** Commits the word being typed as it stands. */
-    private fun commitWord() {
+    /** Commits the word being typed as it stands. [count]: as a word used (not when the keyboard is just closing). */
+    private fun commitWord(count: Boolean = true) {
         if (word.isEmpty()) return
         currentInputConnection?.finishComposingText()
         val typed = word.toString()
-        if (typed != resumedAs) {
-            val fix = if (glided) null else searched()?.correction
-            remember(typed, wordPrev, wordPrev2, kept = !glided && (fix == null || typed == keepAsTyped))
+        if (count && typed != resumedAs) {
+            val res = if (glided) null else searched()
+            ownEdit(typed)
+            remember(typed, wordPrev, wordPrev2, kept = !glided && (res?.correction == null || typed == keepAsTyped),
+                nearest = res?.nearest ?: Float.POSITIVE_INFINITY, autoCap = wordAutoCap)
         }
         resetWord()
         phantomSpace = false
@@ -881,27 +957,51 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     /**
      * Records a finished word in the typing history. [kept]: typed as it stands on purpose, or nothing better was
      * near. A typo that autocorrect would have fixed (in an address box, or with autocorrect off) isn't [kept]
-     * and isn't recorded, so it never turns into a "word of yours" that is no longer corrected, nor gets
-     * learned into the dictionary that syncs.
+     * and isn't recorded, so it never turns into a "word of yours" that is no longer corrected.
+     *
+     * A word the list doesn't know is treated with more suspicion still, because learning it puts it in the
+     * dictionary that syncs and is read to the speech model. It counts as a use of a new word only when:
+     *  - it was [chosen] (tapped on the bar), or it is long enough and not one slip from a real word ([nearest],
+     *    see [KeyboardLearn.counts]): autocorrect leaving a word alone because it wasn't sure is not the user
+     *    meaning it;
+     *  - and it is still there when the next word is finished or the message goes (see [settle]).
+     * It is learned after [KeyboardLearn.TIMES] such uses on [KeyboardLearn.DAYS] days, or at once with Save on the bar.
+     * [autoCap]: its capital was the keyboard's, so it is not part of the word.
      */
-    /**
-     * A word the list doesn't know is learned into the dictionary once it has been [kept] [KeyboardLearn.TIMES]
-     * times, or at once when [chosen]: the user tapped it on the bar.
-     */
-    private fun remember(w: String, prev: String?, prev2: String?, kept: Boolean, chosen: Boolean = false) {
+    private fun remember(
+        typed: String, prev: String?, prev2: String?, kept: Boolean, chosen: Boolean = false,
+        nearest: Float = Float.POSITIVE_INFINITY, autoCap: Boolean = false,
+    ) {
         if (!personal) return
         val h = history ?: return
         val list = words ?: return
-        if (w.contains(' ')) {
+        settle() // another word finished: the one before it stood
+        if (typed.contains(' ')) {
             // A split ("of the"): each word in turn.
             var p = prev
             var p2 = prev2
-            synchronized(LOCK) { for (part in w.split(' ').filter { it.isNotEmpty() }) { h.used(part, p, p2); p2 = p; p = part } }
+            synchronized(LOCK) { for (part in typed.split(' ').filter { it.isNotEmpty() }) { h.used(part, p, p2); p2 = p; p = part } }
             return
         }
-        if (!kept && list.probOf(w) < 0) return
-        synchronized(LOCK) { h.used(w, prev, prev2) }
-        if (kept && KeyboardLearn.worth(w, list) && (chosen || h.count(w) >= KeyboardLearn.TIMES)) learn(w)
+        if (list.probOf(typed) >= 0) { synchronized(LOCK) { h.used(typed, prev, prev2) }; return }
+        if (!kept) return
+        if (!KeyboardLearn.worth(typed, list)) {
+            // Never one to learn ("4wd", a web address): only noted as typed.
+            synchronized(LOCK) { h.used(typed, prev, prev2) }
+            return
+        }
+        val w = if (autoCap && typed[0].isUpperCase() && typed.drop(1).none { it.isUpperCase() }) typed.replaceFirstChar { it.lowercaseChar() } else typed
+        if (chosen || KeyboardLearn.counts(w, nearest)) pending = Pending(w, prev, prev2)
+    }
+
+    /** The new word waiting in [pending] stood: it counts as used once, and is learned if that makes enough. */
+    private fun settle() {
+        val p = pending ?: return
+        pending = null
+        val h = history ?: return
+        val log = learnLog ?: return
+        val enough = synchronized(LOCK) { h.used(p.word, p.prev, p.prev2); log.used(p.word) }
+        if (enough) learn(p.word)
     }
 
     /** Takes back what [remember] recorded for a correction that was undone. */
@@ -918,13 +1018,43 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         if (p.words.any { it.equals(w, ignoreCase = true) }) return
         p.words = p.words + w
         p.learnedWords = p.learnedWords + w
-        synchronized(LOCK) { words?.addUserWords(listOf(w), KeyboardWords.LEARNED_PROB) }
+        p.kbLearned = p.kbLearned + w
+        p.kbLearnedAt = p.kbLearnedAt + (w to System.currentTimeMillis())
+        synchronized(LOCK) { words?.addUserWords(listOf(w), KeyboardWords.LEARNED_PROB); learnLog?.drop(w) }
+        if (pending?.word == w) pending = null
         userWords += w
         glide?.refreshWords()
-        notice("Learned “$w” · tap to undo", 5000) {
+        // Stays on the bar while typing goes on: a notice that the next key cleared was never seen.
+        offer("Learned “$w” · undo") {
             dropWord(w)
             notice("Removed “$w”", 2000)
         }
+    }
+
+    /** Puts [text] at the left of the bar for [OFFER_MS], whatever is typed meanwhile; a tap runs [action]. */
+    private fun offer(text: String, action: () -> Unit) {
+        offer = Offer(text, action)
+        main.removeCallbacks(offerEnd)
+        main.postDelayed(offerEnd, OFFER_MS)
+        showStrip()
+    }
+
+    private fun dropOffer() {
+        if (offer == null) return
+        offer = null
+        main.removeCallbacks(offerEnd)
+    }
+
+    /** Fills the bar's three places, the first with [offer] while there is one. */
+    private fun bar(list: List<String>, bold: Int) {
+        val k = kv ?: return
+        val o = offer
+        k.offer = o != null
+        if (o == null) { k.suggestions = list; k.boldSlot = bold; return }
+        // The word space would put in keeps its place beside it.
+        val rest = if (bold >= 2) listOf(list[bold]) + list.filterIndexed { i, _ -> i != bold } else list
+        k.suggestions = listOf(o.text) + rest.take(2)
+        k.boldSlot = if (bold < 0) -1 else if (bold >= 2) 1 else bold + 1
     }
 
     /** Takes [w] out of the dictionary, the typing history and the keyboard's own list, all at once. */
@@ -932,18 +1062,35 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         val q = Prefs(this)
         q.words = q.words.filter { it != w }
         q.learnedWords = q.learnedWords - w
+        q.kbLearned = q.kbLearned - w
+        q.kbLearnedAt = q.kbLearnedAt - w
+        if (pending?.word == w) pending = null
         synchronized(LOCK) {
             history?.forget(w)
+            learnLog?.drop(w)
             words?.remove(w)
         }
         userWords -= w
         glide?.refreshWords()
     }
 
+    /** [w] was kept from the bar: Save puts it in the dictionary now, if it's a new word. */
+    private fun offerSave(w: String) {
+        val list = words ?: return
+        if (!personal || !KeyboardLearn.worth(w, list)) return
+        val p = pending?.takeIf { it.word.equals(w, ignoreCase = true) } ?: return
+        offer("Save “${p.word}”") {
+            if (pending === p) pending = null
+            synchronized(LOCK) { history?.used(p.word, p.prev, p.prev2) }
+            learn(p.word)
+        }
+    }
+
     /** A suggestion was held: offers to stop suggesting it. */
     override fun onStripLong(slot: Int) {
         val k = kv ?: return
         if (k.chips || busy() || emojiMode == EmojiMode.SEARCH) return
+        if (k.offer && slot == 0) return
         val s = k.suggestions.getOrNull(slot) ?: return
         if (s.contains(' ') || !s.any { it.isLetter() }) return
         lastTouch = SystemClock.uptimeMillis()
@@ -1027,6 +1174,16 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         val k = kv ?: return
         val s = k.suggestions.getOrNull(slot) ?: return
         dropNotice()
+        if (k.offer && !k.chips && slot == 0) {
+            // Save, or undo a word just learned: the typing isn't touched.
+            val o = offer
+            dropOffer()
+            o?.action?.invoke()
+            showStrip()
+            return
+        }
+        val back = undone
+        undone = null
         if (k.chips) {
             // Something to paste: a texted code, a picture, or something copied, as it is.
             val act = chipActions.getOrNull(slot) ?: return
@@ -1054,21 +1211,49 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
             ic.commitText(s + sep, 1)
             if (original != null && s == original) {
                 // Back to what was typed before it was corrected: the correction leaves the typing history, and
-                // the word counts as chosen.
+                // it is noted as undone. The word is kept this time, and can be saved from the bar.
                 forgetUse(typed, prev, prev2)
                 fixes.remove(typed)
                 keepAsTyped = s
+                if (personal) synchronized(LOCK) { learnLog?.undid(s) }
                 remember(s, prev, prev2, kept = true, chosen = true)
+                offerSave(s)
             } else {
-                // Tapping what was typed on the bar is choosing it: it counts towards learning it.
+                // Tapping what was typed on the bar keeps it this time, and counts as one use. It is only saved
+                // for good by a second tap, on Save: one tap is also how a one-off word dodges a correction.
                 if (s == typed) keepAsTyped = typed
-                if (!(s == typed && typed == resumedAs)) remember(s, prev, prev2, kept = s == typed, chosen = s == typed)
+                else if (personal && !s.contains(' ') && typed.length >= 2 && !s.startsWith(typed, ignoreCase = true) &&
+                    words?.let { it.probOf(typed) < 0 && it.probOf(s) >= 0 } == true) {
+                    // A suggestion picked for something that isn't a word (and isn't just the start of it): the
+                    // user's own fix for that typo. Picked a few times, it is made for them.
+                    ownFix(typed, s, LearnLog.PICK_POINTS)
+                }
+                if (!(s == typed && typed == resumedAs)) {
+                    remember(s, prev, prev2, kept = s == typed, chosen = s == typed)
+                    if (s == typed) offerSave(s)
+                }
             }
             resetWord()
             lastCorrection = null
             autoSpaced = sep.isNotEmpty()
             spaceTyped = false
             lastSpaceAt = 0
+            updateShift()
+            showStrip()
+            return
+        } else if (back != null && slot == 0 && s == back.corrected &&
+            ic.getTextBeforeCursor(back.typed.length + back.sep.length, 0)?.toString() == back.typed + back.sep) {
+            // The correction that was just undone, wanted after all: back it goes, and the undo is forgotten.
+            ic.beginBatchEdit()
+            ic.deleteSurroundingText(back.typed.length + back.sep.length, 0)
+            ic.commitText(back.corrected + back.sep, 1)
+            ic.endBatchEdit()
+            keepAsTyped = null
+            if (personal) synchronized(LOCK) { learnLog?.redid(back.typed) }
+            if (!back.corrected.contains(' ')) fixes[back.corrected] = back.typed
+            remember(back.corrected, back.prev, back.prev2, kept = false)
+            lastCorrection = null
+            spaceTyped = false
             updateShift()
             showStrip()
             return
@@ -1100,19 +1285,20 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
             k.chips = true
             k.chipThumb = image?.thumb
             k.chipImageLabel = if (image?.screenshot == false) "Image" else "Screenshot"
+            k.offer = false
             k.suggestions = paste.map { it.first }
             chipActions = paste.map { it.second }
             k.boldSlot = -1
             return
         }
         val a = ac
-        if (!predictive || a == null) { k.suggestions = emptyList(); k.boldSlot = -1; return }
+        if (!predictive || a == null) { bar(emptyList(), -1); return }
         if (word.isNotEmpty()) {
             if (glided) {
                 val current = word.toString()
                 val others = glideWords.filter { it != current }
-                k.suggestions = listOfNotNull(others.getOrNull(0), current, others.getOrNull(1))
-                k.boldSlot = k.suggestions.indexOf(current)
+                val list = listOfNotNull(others.getOrNull(0), current, others.getOrNull(1))
+                bar(list, list.indexOf(current))
                 return
             }
             // Worked out off the main thread, so the letter shows at once; the bar follows a moment later, and a
@@ -1140,14 +1326,17 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         val before = ic?.getTextBeforeCursor(64, 0)
         val prev = prevWord(before)
         val list = when {
-            before != null && before.isNotEmpty() && before.last() != ' ' && before.last() != '\n' -> emptyList()
+            before != null && before.isNotEmpty() && before.last() != ' ' && before.last() != '\n' -> emptyList<String>()
             prev != null -> a.predict(prev, 3, prevWord2(before))
             sentenceStart(before) -> a.predict(null, 3)
             else -> emptyList()
         }
         val caps = k.shift != KeyboardView.Shift.OFF
-        k.suggestions = list.map { if (caps) it.replaceFirstChar { c -> c.uppercaseChar() } else it }
-        k.boldSlot = -1
+        val next = list.map { if (caps) it.replaceFirstChar { c -> c.uppercaseChar() } else it }
+        // A correction was just undone: it comes first, so one tap puts it back.
+        val u = undone?.takeIf { before?.toString()?.endsWith(it.typed + it.sep) == true }
+        if (u == null) { undone = null; bar(next, -1) }
+        else bar(listOf(u.corrected) + next.filter { it != u.corrected }.take(2), 0)
     }
 
     /** Goes up each time the bar is refilled; a search carries the number it was started for. */
@@ -1162,11 +1351,9 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         // Back on a word that was corrected: what was typed comes first, one tap away.
         val original = if (typed == resumedAs) fixes[typed]?.takeIf { it != typed } else null
         if (original != null) {
-            k.suggestions = listOfNotNull(original, typed, r.shown.firstOrNull { it != original && it != typed })
-            k.boldSlot = 1
+            bar(listOfNotNull(original, typed, r.shown.firstOrNull { it != original && it != typed }), 1)
         } else {
-            k.suggestions = r.shown
-            k.boldSlot = r.pick
+            bar(r.shown, r.pick)
         }
     }
 
@@ -1213,6 +1400,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     override fun onGlideStart(x: Float, y: Float) {
         val ic = currentInputConnection ?: return
         dropNotice()
+        undone = null
         lastTouch = SystemClock.uptimeMillis()
         spaceTyped = false
         if (word.isNotEmpty()) {
@@ -1347,7 +1535,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         val ic = currentInputConnection ?: return
         if (slideAnchor < 0) {
             commitWord()
-            autoSpaced = false; lastCorrection = null
+            autoSpaced = false; lastCorrection = null; undone = null
             val et = ic.getExtractedText(ExtractedTextRequest(), 0)
             val text = et?.text?.toString()
             if (et != null && text != null && et.selectionStart >= 0) {
@@ -1395,6 +1583,8 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         endSlides()
         updateShift()
         showStrip()
+        // A new word that went with it never counted.
+        pending?.let { p -> if (gone.contains(p.word, ignoreCase = true)) pending = null }
         // Holding backspace is slow and a slide is quick, so a slide can be taken back: until you type again.
         if (gone.isNotEmpty()) {
             notice(if (all) "Deleted all · tap to undo" else "Deleted · tap to undo", 6000) {
@@ -2237,6 +2427,13 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     }
 
     private fun saveHistory() {
+        learnLog?.let { l ->
+            if (l.changed) {
+                val text = synchronized(LOCK) { l.serialize() }
+                val file = File(filesDir, LEARN_FILE)
+                Thread { runCatching { file.writeText(text) } }.start()
+            }
+        }
         val h = history ?: return
         if (!h.changed) return
         val text = h.serialize()

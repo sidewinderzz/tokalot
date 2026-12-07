@@ -13,6 +13,20 @@ versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per 
 - If a dictation can't finish (no signal, timed out, cancelled while it works), the rough draft isn't lost: the keyboard leaves it in the box, and the floating mic and Record copy it.
 - Turn it off in Settings › Recording › Show words as I talk.
 
+## 1.64 · 2026-12-06
+- Backspace no longer brings a deleted letter back or swallows the space before a word. Outside a word it now deletes the letter directly, instead of sending a key press and reading the text back before the app had dealt with it.
+- Backspacing to the end of a word underlines it where it stands instead of deleting and retyping it, so an @mention, a link or bold text is left as it was.
+- Typing inside a word just puts the letters in. The bar no longer suggests words for the few new letters, and they aren't counted as a word of their own.
+- Backspace right after an autocorrect still puts back what you typed, and the fixed word now waits at the left of the bar: one tap brings it back.
+- An undo never teaches the keyboard a word any more, and neither does holding backspace to rewrite a sentence. Undo the same fix twice and the keyboard stops making that fix; nothing is added to your dictionary.
+- New words are learned more slowly: after 3 uses on at least 2 different days, and only if the word was still there when you finished the next word or sent the message. A word you delete or go back into doesn't count, and a half-counted word is dropped after 30 days.
+- A typo that autocorrect wasn't sure about is no longer counted as a word you meant. Anything one slip away from a real word, and any word shorter than 4 letters, is only learned when you save it yourself.
+- Tapping your own word on the bar keeps it this time. To keep it for good, tap Save, which shows on the bar for a few seconds.
+- A new word first typed at the start of a sentence is learned without the capital the keyboard added.
+- "Learned · undo" stays on the bar for a few seconds while you keep typing, and Dictionary lists what the keyboard learned in the last two weeks at the top, with a tap to remove each.
+- Words the keyboard learned from typing no longer push the words you added yourself out of the hint given to speech recognition: yours go first.
+- New: the keyboard learns from your own fixes. Go back and change a typo into a real word twice, or pick the same suggestion for it three times, and it makes that fix for you from then on. Kept on this phone only.
+
 ## 1.63 · 2026-11-21
 - Tapping the speed button under a voice note opens the speed wheel and leaves it open, instead of a row of buttons underneath. Drag anywhere on it, or tap a speed to pick it. Auto and 1× sit on top of the wheel, and a tap anywhere else closes it.
 - Dragging sideways changes speed too: right is faster, left is slower. That helps when the button is near the bottom of the screen and there's no room to drag down.
