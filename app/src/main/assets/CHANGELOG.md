@@ -12,6 +12,7 @@ versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per 
 - Long switch descriptions show one line, with a small arrow that opens the rest.
 - The ☰ button opens a short menu (Settings, Word stats, Sync & backup, Notes, Send feedback, About) instead of jumping straight to Settings.
 - On Style, the terminal command switches moved into a folded Advanced section at the bottom.
+- Settings › Speech & AI has a "Speed and bad signal" section with Quick mode (still beta), Transcribe while I talk and Prefer on-device in weak signal together.
 - The "New: privacy levels" card is retired.
 
 ## 1.63 · 2026-11-21

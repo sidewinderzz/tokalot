@@ -10,6 +10,7 @@
 - Switches that are on use your accent colour (amber by default) with a dark knob, like the Android app.
 - Long setting descriptions show one line, with a small arrow that opens the rest.
 - On Style, the terminal command switches moved into a folded Advanced section at the bottom.
+- Settings › Speech & AI has a "Speed and bad signal" section with Quick mode (still beta), Transcribe while I talk and Prefer offline in weak signal together.
 - The "New: privacy levels" card is retired.
 
 ## New in 0.17.0

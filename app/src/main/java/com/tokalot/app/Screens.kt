@@ -835,7 +835,7 @@ class SettingsScreen(private val a: MainActivity) {
             SETUP to listOf("Setup"),
             PRIVACY to listOf("Privacy"),
             KEYBOARD to listOf("Keyboard"),
-            SPEECH to listOf("Speech to text", "On-device model", "AI cleanup", "Speed", "API keys"),
+            SPEECH to listOf("Speech to text", "On-device model", "AI cleanup", "Speed and bad signal", "API keys"),
             NOTES to listOf("Notes"),
             RECORDING to listOf("Recording", "Microphone"),
             SHORTCUTS to listOf("Shortcuts"),
@@ -1179,11 +1179,6 @@ class SettingsScreen(private val a: MainActivity) {
             prefs.autoStop = it
         })
         rc.addView(divider())
-        rc.addView(switchRow("Transcribe while I talk", "A shorter wait after long dictations", prefs.liveStt,
-            "In a long dictation, what you've said so far is sent to the speech service each time you pause, so the wait at the end stays short. Nothing is typed until you finish. Needs a cloud speech service and AI cleanup.") {
-            prefs.liveStt = it
-        })
-        rc.addView(divider())
         rc.addView(switchRow("Haptics", "A small buzz when recording starts, stops, finishes or fails.", prefs.haptics) {
             prefs.haptics = it
             if (it) Haptics.play(this, Haptics.Kind.DONE)
@@ -1394,12 +1389,22 @@ class SettingsScreen(private val a: MainActivity) {
             col.addView(ra)
         }
 
-        // --- Speed: quick mode, and the tech bits (model names, timings) behind Advanced
-        section(col, "Speed")
+        // --- Speed and bad signal: quick mode, live pieces, weak signal, and the tech bits (model names, timings) behind Advanced
+        section(col, "Speed and bad signal")
         val sp = card()
         sp.addView(switchRow("Quick mode (beta)", "Skip the AI on short, clean dictations", prefs.quickSkip,
             "Skips the AI cleanup when a short dictation (20 words or fewer) has nothing for it to fix: no ums, corrections, repeats or spoken punctuation. The text is tidied on the phone instead, which is instant. Email, snippets, the very casual style and your own instructions always go through the AI.") {
             prefs.quickSkip = it
+        })
+        sp.addView(divider())
+        sp.addView(switchRow("Transcribe while I talk", "A shorter wait after long dictations", prefs.liveStt,
+            "In a long dictation, what you've said so far is sent to the speech service each time you pause, so the wait at the end stays short. Nothing is typed until you finish. Needs a cloud speech service and AI cleanup.") {
+            prefs.liveStt = it
+        })
+        sp.addView(divider())
+        sp.addView(switchRow("Prefer on-device in weak signal", "Skip the cloud when the signal is bad", prefs.weakSignal,
+            "Skips the cloud when there's no connection, or the speech service was slow to answer while you talked, and gives the cloud only a few seconds before switching to the phone. Needs an on-device model.\n\nAny time: while recording, slide the floating button sideways to do that dictation on the phone.") {
+            prefs.weakSignal = it
         })
         sp.addView(divider())
         sp.addView(linkRow("Advanced", "Model names, timings of your last dictations") { advanced() })
@@ -1435,11 +1440,6 @@ class SettingsScreen(private val a: MainActivity) {
                 if (!ModelManager.isDownloaded(this, m)) startDownload(m) else render()
             }.apply { ((this as LinearLayout).getChildAt(1) as LinearLayout).addView(status) })
         }
-        om.addView(divider())
-        om.addView(switchRow("Prefer on-device in weak signal", "Skip the cloud when the signal is bad", prefs.weakSignal,
-            "Skips the cloud when there's no connection, or the speech service was slow to answer while you talked, and gives the cloud only a few seconds before switching to the phone. Needs an on-device model.\n\nAny time: while recording, slide the floating button sideways to do that dictation on the phone.") {
-            prefs.weakSignal = it
-        })
         col.addView(om)
         val others = LocalModel.values().filter { it != prefs.localModel && it != downloading && ModelManager.isDownloaded(this, it) }
         if (others.isNotEmpty()) {
