@@ -155,16 +155,18 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     private val deleteSecond by lazy { pt(41f) }
     private val deleteStep by lazy { pt(16f) }
     private val slideSlack by lazy { mm(4f) }
-    val stripHeight get() = dp(46f)
+    val stripHeight get() = dp(48f)
+    /** Space between keys across, and between rows: as on Gboard, rows sit further apart than keys do. */
     private val gap get() = dp(5f)
+    private val rowGap get() = dp(9f)
     private val sidePad get() = dp(3f)
     /** The keys' top edge in this view. */
     val keysTop get() = stripHeight
     private val rowHeight: Float
         get() {
             val land = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
-            // 50 dp a row (54 before 1.67, which felt a little tall); Settings' keyboard height scales it.
-            val base = if (land) 37f else 50f
+            // 49 dp a row as on Gboard (54 before 1.67, which felt a little tall); Settings' keyboard height scales it.
+            val base = if (land) 37f else 49f
             // The number pad's keys are a little taller; the number row's are shorter (see Layouts.NUMBER_ROW).
             return dp(heightScale * if (page.kind == PageKind.NUMBERS || page.kind == PageKind.PHONE) base * 1.1f else base)
         }
@@ -179,7 +181,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
 
     fun relayout() {
         if (width == 0) return
-        page.layout(width - 2 * sidePad, rowHeight, gap)
+        page.layout(width - 2 * sidePad, rowHeight, gap, rowGap)
         listener.onLayoutChanged()
     }
 
@@ -209,10 +211,16 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             fill.shader = shade(t.background, height.toFloat(), lift = if (t.dark) 0.035f else 0.30f, sink = 0f)
             canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fill)
             fill.shader = null
+        } else if (t.backgroundStops != null) {
+            fill.shader = across(t.backgroundStops)
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fill)
+            fill.shader = null
         } else canvas.drawColor(t.background)
         drawStrip(canvas)
-        val radius = dp(6f)
+        val corner = dp(6f)
         for (k in page.keys) {
+            // ?123 / ABC and the action key are pills, as on Gboard.
+            val radius = if (k.code == KeyCode.ENTER || k.code == KeyCode.SYMBOLS || k.code == KeyCode.LETTERS) k.h / 2 else corner
             val pressed = pointers.values.any { it.key === k && !it.gliding }
             if (t.borderless && !pressed && k.code != KeyCode.ENTER) {
                 drawLabel(canvas, k, t.text)
@@ -220,14 +228,14 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             }
             val bg = when {
                 k.code == KeyCode.ENTER -> t.accent
+                k.code == KeyCode.SYMBOLS || k.code == KeyCode.LETTERS -> if (pressed) t.keyPressed else t.switchKey
                 k.isFunction -> if (pressed) t.keyPressed else t.functionKey
                 else -> if (pressed) t.keyPressed else t.key
             }
             rect.set(pageX(k.x) + ox(k), pageY(k.y) + oy(k), pageX(k.x + k.w) + ox(k), pageY(k.y + k.h) + oy(k))
             if (t.depth) drawRaised(canvas, rect, radius, bg, pressed)
             else {
-                fill.color = t.shadow
-                canvas.drawRoundRect(rect.left, rect.top + dp(1f), rect.right, rect.bottom + dp(1f), radius, radius, fill)
+                // Flat keys, no shadow (as Gboard).
                 fill.color = bg
                 canvas.drawRoundRect(rect, radius, radius, fill)
             }
@@ -236,6 +244,28 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         drawTrail(canvas)
         drawPreview(canvas)
         drawMenu(canvas)
+    }
+
+    /** Gradient looks: [colors] left to right across the keyboard, made once per width. */
+    private var acrossFor: IntArray? = null
+    private var acrossW = 0
+    private var acrossShader: android.graphics.Shader? = null
+    private fun across(colors: IntArray): android.graphics.Shader {
+        if (acrossFor !== colors || acrossW != width || acrossShader == null) {
+            acrossShader = android.graphics.LinearGradient(0f, 0f, width.toFloat().coerceAtLeast(1f), 0f, colors, null, android.graphics.Shader.TileMode.CLAMP)
+            acrossFor = colors; acrossW = width
+        }
+        return acrossShader!!
+    }
+    private var lettersFor: IntArray? = null
+    private var lettersW = 0
+    private var lettersShader: android.graphics.Shader? = null
+    private fun lettersAcross(colors: IntArray): android.graphics.Shader {
+        if (lettersFor !== colors || lettersW != width || lettersShader == null) {
+            lettersShader = android.graphics.LinearGradient(0f, 0f, width.toFloat().coerceAtLeast(1f), 0f, colors, null, android.graphics.Shader.TileMode.CLAMP)
+            lettersFor = colors; lettersW = width
+        }
+        return lettersShader!!
     }
 
     /** Top-to-bottom shades, one per colour and height, so a frame makes no new ones. */
@@ -302,21 +332,26 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         if (k.code == KeyCode.SPACE) return
         var label = k.label
         if (k.isLetter && shift != Shift.OFF) label = label.uppercase()
-        val big = k.isLetter || (label.length == 1 && page.kind != PageKind.LETTERS) || k.width > 2f && label.length == 1
+        val big = k.isLetter || label.length == 1 && (page.kind != PageKind.LETTERS || label[0].isDigit()) || k.width > 2f && label.length == 1
         text.color = color
-        text.typeface = if (k.isFunction) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+        text.typeface = Typeface.DEFAULT
+        // Gboard's sizes: big letters and digits, a plain smaller "?123".
         text.textSize = when {
-            k.isFunction -> dp(14f)
-            big -> dp(if (page.kind == PageKind.NUMBERS || page.kind == PageKind.PHONE) 24f else 22f)
-            else -> dp(20f)
+            k.isFunction -> dp(16f)
+            big -> dp(if (page.kind == PageKind.NUMBERS || page.kind == PageKind.PHONE) 26f else 25f)
+            else -> dp(22f)
         }
+        // Gradient looks: the letters take the colours across the keyboard.
+        val stops = theme.textStops
+        if (stops != null && color == theme.text) text.shader = lettersAcross(stops)
         canvas.drawText(label, cx, cy - (text.descent() + text.ascent()) / 2, text)
+        text.shader = null
         val hint = k.hint
         if (hint != null && symbolHints) {
             text.color = theme.hint
             text.typeface = Typeface.DEFAULT
-            text.textSize = dp(10.5f)
-            canvas.drawText(hint, pageX(k.x + k.w) + ox(k) - dp(7f), pageY(k.y) + oy(k) + dp(13f), text)
+            text.textSize = dp(10f)
+            canvas.drawText(hint, pageX(k.x + k.w) + ox(k) - dp(6f), pageY(k.y) + oy(k) + dp(11f), text)
         }
     }
 
@@ -352,8 +387,15 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         val out = ArrayList<Part>()
         out += Part(0f, side, if (cancelable) SLOT_CANCEL else SLOT_MENU)
         if (message == null && suggestions.isEmpty()) {
-            val each = (w - side) / toolbar.size.coerceAtLeast(1)
-            toolbar.forEachIndexed { i, item -> out += Part(side + i * each, side + (i + 1) * each, TOOL, item) }
+            // As on Gboard: the menu and the buttons spread evenly across the bar, the first and last near the edges.
+            val n = toolbar.size + 1
+            val each = (w - side) / (n - 1).coerceAtLeast(1)
+            out.clear()
+            out += Part(0f, side, if (cancelable) SLOT_CANCEL else SLOT_MENU)
+            toolbar.forEachIndexed { i, item ->
+                val c = side / 2 + (i + 1) * (w - side) / (n - 1)
+                out += Part(c - each / 2, minOf(w, c + each / 2), TOOL, item)
+            }
             return out
         }
         val micLeft = KeyboardToolbar.micOnLeft(toolbar)
@@ -473,6 +515,10 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         if (active) {
             fill.color = 0xFF2C2C2E.toInt()
             canvas.drawRoundRect(rect, dp(10f), dp(10f), fill)
+        } else {
+            // Idle, it sits in a round button the colour of a key, as Gboard's mic does.
+            fill.color = if (t.borderless) t.keyPressed else t.key
+            canvas.drawCircle(cx, cy, dp(19f), fill)
         }
         val time = (System.nanoTime() - micFrom) / 1e9f
         if (recording) {
@@ -912,6 +958,10 @@ class KeyboardTheme(
     val background: Int, val key: Int, val functionKey: Int, val keyPressed: Int, val text: Int, val hint: Int,
     val accent: Int, val onAccent: Int, val accentText: Int, val preview: Int, val divider: Int, val shadow: Int,
     val dark: Boolean, val borderless: Boolean = false, val depth: Boolean = false,
+    /** The ?123 / ABC key's colour (Material: a stronger tint than the other function keys). */
+    val switchKey: Int = functionKey,
+    /** Gradient looks: the background's colours left to right, and the letters' (null: plain colours). */
+    val backgroundStops: IntArray? = null, val textStops: IntArray? = null,
 ) {
     companion object {
         const val CLASSIC = "classic"
@@ -919,7 +969,30 @@ class KeyboardTheme(
         const val TINTED = "tinted"
         const val BORDERLESS = "borderless"
         const val CONTRAST = "contrast"
-        val STYLES = listOf(CLASSIC, FLAT, TINTED, BORDERLESS, CONTRAST)
+        /** Tinted the way Pixel phones tint Gboard: a soft wash of the keyboard colour, stronger on shift, ⌫ and ?123. */
+        const val MATERIAL = "material"
+        /** Ready-made gradients across the keyboard and its letters (the keyboard colour isn't used). */
+        const val SUNSET = "sunset"
+        const val OCEAN = "ocean"
+        const val AURORA = "aurora"
+        val GRADIENTS = mapOf(
+            SUNSET to intArrayOf(0xFFF2A93B.toInt(), 0xFFFF6F91.toInt(), 0xFF9B5DE5.toInt()),
+            OCEAN to intArrayOf(0xFF2EC4C4.toInt(), 0xFF4C8DFF.toInt()),
+            AURORA to intArrayOf(0xFF34C77B.toInt(), 0xFF2EC4C4.toInt(), 0xFFA77BFF.toInt()),
+        )
+        val STYLES = listOf(MATERIAL, FLAT, CLASSIC, TINTED, SUNSET, OCEAN, AURORA, BORDERLESS, CONTRAST)
+        /** For the pickers: each style's name and a line on how it looks. */
+        val STYLE_NAMES = listOf(
+            MATERIAL to ("Material" to "A soft wash of the keyboard colour, stronger on shift, ⌫ and ?123, as on Pixel phones."),
+            FLAT to ("Flat" to "Grey keys, flat, as on Gboard."),
+            CLASSIC to ("Classic" to "Grey keys, softly raised with a light top edge and a gentle shadow."),
+            TINTED to ("Tinted" to "Keys and background tinted with the keyboard colour, softly raised."),
+            SUNSET to ("Sunset" to "Amber, pink and purple across the keyboard and its letters."),
+            OCEAN to ("Ocean" to "Teal into blue across the keyboard and its letters."),
+            AURORA to ("Aurora" to "Green, teal and violet across the keyboard and its letters."),
+            BORDERLESS to ("Borderless" to "Just the letters, no key shapes."),
+            CONTRAST to ("High contrast" to "Pure black or white, easiest to read in sunlight."),
+        )
 
         fun light(accent: Int) = make(dark = false, style = CLASSIC, accent = accent)
         fun dark(accent: Int) = make(dark = true, style = CLASSIC, accent = accent)
@@ -933,7 +1006,41 @@ class KeyboardTheme(
                     accent, onColor(accent), accentText, preview.toInt(), divider.toInt(),
                     if (dark) 0x40000000 else if (depth) 0x26000000 else 0x22000000, dark, borderless, depth,
                 )
+            GRADIENTS[style]?.let { stops ->
+                // The background a soft wash of the colours, keys a see-through layer over it, letters in the colours.
+                val base = if (dark) 0xFF17171A.toInt() else 0xFFFFFFFF.toInt()
+                val bg = IntArray(stops.size) { mix(stops[it], base, if (dark) 0.22f else 0.30f) }
+                val letters = IntArray(stops.size) { if (dark) mix(stops[it], 0xFFFFFFFF.toInt(), 0.85f) else mix(stops[it], 0xFF000000.toInt(), 0.62f) }
+                val mid = stops[stops.size / 2]
+                return KeyboardTheme(
+                    bg[0],
+                    if (dark) 0x1FFFFFFF else 0xB3FFFFFF.toInt(),
+                    if (dark) 0x14FFFFFF else 0x66FFFFFF,
+                    if (dark) 0x3DFFFFFF else 0xFFFFFFFF.toInt(),
+                    letters[letters.size / 2], if (dark) 0xFFB0B4BA.toInt() else 0xFF6B6F75.toInt(),
+                    mid, onColor(mid), darkerFor(mid, light = !dark),
+                    if (dark) 0xFF3A3A40.toInt() else 0xFFFFFFFF.toInt(), if (dark) 0x33FFFFFF else 0x33000000, 0, dark,
+                    switchKey = if (dark) 0x29FFFFFF else 0x80FFFFFF.toInt(),
+                    backgroundStops = bg, textStops = letters,
+                )
+            }
             return when (style) {
+                MATERIAL -> {
+                    val base = if (dark) 0xFF1B1B1F.toInt() else 0xFFFFFFFF.toInt()
+                    val keyBase = if (dark) 0xFF2B2B30.toInt() else 0xFFFFFFFF.toInt()
+                    KeyboardTheme(
+                        mix(accent, base, if (dark) 0.10f else 0.14f),
+                        mix(accent, keyBase, if (dark) 0.12f else 0.04f),
+                        mix(accent, keyBase, if (dark) 0.30f else 0.26f),
+                        mix(accent, keyBase, if (dark) 0.42f else 0.40f),
+                        if (dark) 0xFFE8EAED.toInt() else 0xFF202124.toInt(),
+                        if (dark) 0xFF9AA0A6.toInt() else 0xFF80868B.toInt(),
+                        accent, onColor(accent), accentText,
+                        if (dark) 0xFF4A4A50.toInt() else 0xFFFFFFFF.toInt(),
+                        mix(accent, base, 0.4f), 0, dark,
+                        switchKey = mix(accent, keyBase, if (dark) 0.50f else 0.48f),
+                    )
+                }
                 TINTED -> {
                     val base = if (dark) 0xFF1F1F21.toInt() else 0xFFFFFFFF.toInt()
                     KeyboardTheme(

@@ -102,6 +102,17 @@ object Keys {
 /** Choices for the floating button's listening color. Amber matches the app icon. */
 object Accents {
     val DEFAULT = 0xFFF2A93B.toInt()
+    /** kb_accent value for "Phone colours": the wallpaper colour Android 12+ picks (Material You). */
+    const val PHONE = 1
+    val phoneColours get() = android.os.Build.VERSION.SDK_INT >= 31
+
+    /** The keyboard's accent: its own pick, the phone's wallpaper colour, or the app's colour. */
+    fun keyboard(ctx: Context, prefs: Prefs, dark: Boolean): Int = when {
+        prefs.kbAccent == PHONE && android.os.Build.VERSION.SDK_INT >= 31 ->
+            ctx.getColor(if (dark) android.R.color.system_accent1_200 else android.R.color.system_accent1_600)
+        prefs.kbAccent == PHONE || prefs.kbAccent == 0 -> prefs.accent
+        else -> prefs.kbAccent
+    }
     val all = listOf(
         "Amber" to DEFAULT,
         "Green" to 0xFF34C77B.toInt(),
@@ -706,7 +717,7 @@ class Prefs(ctx: Context) {
         set(v) = sp.edit().putString("kb_theme", v).apply()
     /** How keys look: one of [KeyboardTheme.STYLES]. */
     var kbStyle: String
-        get() = sp.safeString("kb_style", KeyboardTheme.CLASSIC)?.takeIf { it in KeyboardTheme.STYLES } ?: KeyboardTheme.CLASSIC
+        get() = sp.safeString("kb_style", KeyboardTheme.MATERIAL)?.takeIf { it in KeyboardTheme.STYLES } ?: KeyboardTheme.MATERIAL
         set(v) = sp.edit().putString("kb_style", v).apply()
     /** The keyboard's key height, in percent of the usual (80-130). */
     var kbHeight: Int
@@ -718,7 +729,7 @@ class Prefs(ctx: Context) {
         set(v) = sp.edit().putString("kb_toolbar", v).apply()
     /** The keyboard's accent colour; 0 = the same as the app's. */
     var kbAccent: Int
-        get() = sp.safeInt("kb_accent", 0)
+        get() = sp.safeInt("kb_accent", if (Accents.phoneColours) Accents.PHONE else 0)
         set(v) = sp.edit().putInt("kb_accent", v).apply()
 
     /** Which Sounds style plays (soft, chime, retro, bubble). */
@@ -946,6 +957,11 @@ class Prefs(ctx: Context) {
     var welcomeStarted: Boolean
         get() = sp.safeBoolean("welcome_started", false)
         set(v) = sp.edit().putBoolean("welcome_started", v).apply()
+
+    /** The one-time Home card that shows off Tokalot Keyboard's looks and key calibration (1.72). Local, per phone. */
+    var keyboardNewsSeen: Boolean
+        get() = sp.safeBoolean("kb_news_seen", false)
+        set(v) = sp.edit().putBoolean("kb_news_seen", v).apply()
 
     /** The one-time Home card that introduces privacy levels to people who updated (see [Welcome]). */
     var privacyCardSeen: Boolean

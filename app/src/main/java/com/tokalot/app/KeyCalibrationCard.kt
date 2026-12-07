@@ -50,7 +50,7 @@ internal fun MainActivity.keyCalibrationCard(col: LinearLayout) {
     body.addView(text(title, 17f))
     body.addView(text(note, 14f, C.SUB))
     if (taps > 0) {
-        val accent = if (prefs.kbAccent != 0) prefs.kbAccent else prefs.accent
+        val accent = Accents.keyboard(this, prefs, C.dark)
         body.addView(KeyCalibrationView(this, C.visible(accent)).apply {
             this.averages = averages
             this.applied = applied

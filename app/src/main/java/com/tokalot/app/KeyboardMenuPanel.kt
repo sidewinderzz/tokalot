@@ -108,8 +108,7 @@ class KeyboardMenuPanel(context: Context, private val listener: Listener) : Line
             prefs().kbTheme = it; listener.onMenuSetting()
         })
         list.addView(View(context), LayoutParams(1, dp(8f)))
-        list.addView(pills(listOf("Classic" to KeyboardTheme.CLASSIC, "Flat" to KeyboardTheme.FLAT, "Tinted" to KeyboardTheme.TINTED,
-            "Borderless" to KeyboardTheme.BORDERLESS, "High contrast" to KeyboardTheme.CONTRAST), p.kbStyle) {
+        list.addView(pills(KeyboardTheme.STYLE_NAMES.map { (id, n) -> n.first to id }, p.kbStyle) {
             prefs().kbStyle = it; listener.onMenuSetting()
         })
         list.addView(label("Colours are in All settings › Keyboard.", 12f, t.hint).apply { setPadding(dp(4f), dp(6f), 0, 0) })

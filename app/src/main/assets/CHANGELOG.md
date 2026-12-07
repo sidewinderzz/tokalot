@@ -6,6 +6,14 @@ the text of each GitHub release. Add a "## <versionName>" section, newest first,
 versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per change.
 -->
 
+## 1.72 · 2026-12-07
+- Tokalot Keyboard is laid out like Gboard: rows a little further apart than the keys, a taller number row, bigger letters, round ?123 and action keys, the top bar's buttons spread evenly, and the mic in a round button.
+- New keyboard looks: Material (the new default: a soft wash of the keyboard colour, stronger on shift, backspace and ?123, as on Pixel phones) and three gradients, Sunset, Ocean and Aurora, with the colours running across the keyboard and its letters. Keys have no shadow, as on Gboard; the softly raised look is still there as Classic. Pick one in the keyboard's menu or Settings › Keyboard.
+- The keyboard now takes its colour from your wallpaper on Android 12 and newer (Phone colours, the new default under Settings › Keyboard › Keyboard colour), the way Material You apps do.
+- A one-time card on Home shows off the keyboard: its new looks and key calibration, with a way into Settings › Keyboard.
+
+## 1.71 · 2026-12-07
+- Switches in Settings draw in full again. On some newer phones the right half of each switch, knob included, was cut off.
 ## 1.70 · 2026-12-07
 - Auto speed can be changed right from a voice note. Tap the speed button: under Auto there's now the pace it aims for (like "230 wpm"), and tapping it picks a new one while the note plays.
 - A voice note's ⋮ menu has Auto speed on/off and, when it's on, the pace it aims for. Both are the same setting as Settings › Notes, so they apply to every note.
