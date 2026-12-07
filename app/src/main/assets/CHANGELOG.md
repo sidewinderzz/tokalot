@@ -6,6 +6,11 @@ the text of each GitHub release. Add a "## <versionName>" section, newest first,
 versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per change.
 -->
 
+## 1.69 · 2026-12-07
+- New switch: Settings › Recording › Caption above the floating mic. Turn it off and the floating mic shows no words while you talk; it still types the clean text when you stop. The keyboard and Record keep showing them.
+- Settings › Recording › Show words as I talk now says where the words come from on your phone: its own speech engine (word by word) or the speech service at each pause.
+- The live words use Tokalot's language setting (English unless Detect language is on), and the Mic button log now says why the phone's own engine wasn't used and how long the first words took.
+
 ## 1.66 · 2026-12-07
 - Words now show up while you talk. On Android 13 and newer, the phone's own speech engine writes a rough draft as you speak, on the phone, with no signal needed. When you stop, the clean text replaces it.
 - With Tokalot Keyboard the draft goes right into the text box, underlined. The floating mic shows it in a small caption above the button, and Record shows it on Home.

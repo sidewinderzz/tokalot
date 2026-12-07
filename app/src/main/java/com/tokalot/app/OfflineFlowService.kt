@@ -1159,6 +1159,7 @@ class OfflineFlowService : AccessibilityService() {
                     if (mic != null) toast("Recording with ${mic.productName.toString().ifBlank { "the headset" }}")
                     else if (headset) toast("Couldn't reach the headset mic. Using the phone's.")
                     draftText = ""
+                    captionOn = prefs.liveCaption
                     draft = LiveDraft(this, recorder, dictation.newLive()) { showCaption(it) }.also { it.start() }
                     setState(State.RECORDING)
                     Haptics.play(this, Haptics.Kind.START)
@@ -1280,10 +1281,13 @@ class OfflineFlowService : AccessibilityService() {
     private var caption: TextView? = null
     private var captionParams: WindowManager.LayoutParams? = null
 
+    /** Settings › Recording › "Caption above the floating mic", read when the recording starts. */
+    private var captionOn = true
+
     private fun showCaption(text: String) {
         if (state != State.RECORDING && state != State.WORKING) return
-        draftText = text
-        if (text.isBlank()) return
+        draftText = text // kept even with the caption off, so a dictation that fails can still hand it over
+        if (text.isBlank() || !captionOn) return
         val bp = params ?: return
         if (!attached) return
         val dm = resources.displayMetrics
