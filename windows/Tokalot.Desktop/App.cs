@@ -477,6 +477,7 @@ public sealed class Controller : IDisposable
 
     private void Say(string text, int ms)
     {
+        wordsShown = false; // the message takes the pill's place
         quietAt = DateTime.UtcNow.AddMilliseconds(ms + 300);
         pill.FlashNear(text, indicator.Bounds, indicator.Dock, ms);
     }
@@ -550,6 +551,8 @@ public sealed class Controller : IDisposable
         hook.Listening = true;
         dictation.WarmUp();
         live = LiveStt.Usable(Settings.Current) ? new LiveStt(Settings.Current) : null;
+        draft = "";
+        if (live != null && Settings.Current.LiveWords) live.Progress = t => ui.BeginInvoke(() => ShowWords(t));
         Sounds.Play(Sounds.Kind.Start);
         indicator.SetMode(IndicatorView.Mode.Listening);
         tick.Start();
@@ -609,6 +612,34 @@ public sealed class Controller : IDisposable
 
     private LiveStt? live; // pieces of the current recording already sent for transcription
 
+    /** The words so far (Show words as I talk), and whether the pill is showing them. */
+    private string draft = "";
+    private bool wordsShown;
+
+    private void ShowWords(string text)
+    {
+        if (state is not (State.Recording or State.Stopping or State.Processing) || text.Length == 0) return;
+        draft = text;
+        wordsShown = true;
+        pill.WordsNear(text, indicator.Bounds, indicator.Dock);
+    }
+
+    /** The dictation is over: the words make way, unless a message has already replaced them. */
+    private void EndWords(bool fade)
+    {
+        if (wordsShown && fade) pill.FadeOut();
+        wordsShown = false;
+    }
+
+    /** A dictation that couldn't finish: the words shown so far are copied, so they aren't lost. */
+    private async Task<string> CopyDraft()
+    {
+        if (draft.Length == 0) return "";
+        var t = draft;
+        draft = "";
+        return await TextInjector.Copy(t) ? " · rough draft copied" : "";
+    }
+
     /** Stops recording without transcribing. */
     public void Cancel(bool audible)
     {
@@ -616,6 +647,8 @@ public sealed class Controller : IDisposable
         var samples = recorder.Stop();
         live?.Cancel();
         live = null;
+        EndWords(fade: true);
+        draft = "";
         Reset();
         indicator.SetMode(IndicatorView.Mode.Idle);
         if (audible)
@@ -924,7 +957,7 @@ public sealed class Controller : IDisposable
         {
             indicator.SetMode(IndicatorView.Mode.Idle);
             Sounds.Play(Sounds.Kind.Cancel);
-            Say("Cancelled · the recording is in history", 2400);
+            Say("Cancelled · the recording is in history" + await CopyDraft(), 2400);
             dictation.KeepAudio(samples, null, "Cancelled", target, cancelled: true);
         }
         catch (Exception e)
@@ -933,7 +966,7 @@ public sealed class Controller : IDisposable
             App.Log("Dictation failed: " + e);
             indicator.SetMode(IndicatorView.Mode.Idle);
             Sounds.Play(Sounds.Kind.Error);
-            Say(message + " · the recording is in history", 4500);
+            Say(message + " · the recording is in history" + await CopyDraft(), 4500);
             dictation.KeepAudio(samples, null, message, target);
         }
         finally
@@ -941,6 +974,8 @@ public sealed class Controller : IDisposable
             held = null;
             EndWork();
             state = State.Idle;
+            EndWords(fade: true);
+            draft = "";
             App.Current.RefreshAfterDictation();
         }
     }

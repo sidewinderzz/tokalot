@@ -190,7 +190,7 @@ class Prefs(ctx: Context) {
     companion object {
         /** Synced on/off settings: name in the sync file -> key here. */
         private val BOOLEANS = mapOf(
-            "autoStop" to "autostop", "quickSkip" to "quick_skip", "liveStt" to "live_stt", "weakSignal" to "weak_signal",
+            "autoStop" to "autostop", "quickSkip" to "quick_skip", "liveStt" to "live_stt", "liveWords" to "live_words", "weakSignal" to "weak_signal",
             "autoLanguage" to "autolang", "polish" to "polish", "sounds" to "sounds", "learnWords" to "learn_words",
             "notesBeta" to "notes_beta", "holdToTalk" to "hold", "haptics" to "haptics", "fitSentence" to "fit_sentence",
             "noteSkipSilence" to "note_skip_silence", "noteSkipUms" to "note_skip_ums", "noteAutoSpeed" to "note_auto_speed",
@@ -435,6 +435,7 @@ class Prefs(ctx: Context) {
             "autoStop" to autoStop,
             "quickSkip" to quickSkip,
             "liveStt" to liveStt,
+            "liveWords" to liveWords,
             "weakSignal" to weakSignal,
             "autoLanguage" to autoLanguage,
             "polish" to polish,
@@ -742,6 +743,14 @@ class Prefs(ctx: Context) {
     var liveStt: Boolean
         get() = sp.safeBoolean("live_stt", true)
         set(v) = sp.edit().putBoolean("live_stt", v).apply()
+
+    /**
+     * Show the words while the user is still talking: a rough draft from the phone's own speech engine, or the
+     * pause pieces, replaced by the clean text at the end (see [LiveDraft]).
+     */
+    var liveWords: Boolean
+        get() = sp.safeBoolean("live_words", true)
+        set(v) = sp.edit().putBoolean("live_words", v).apply()
 
     /** Which on-device model to use (see [ModelManager.active] for when it isn't downloaded yet). */
     var localModel: LocalModel

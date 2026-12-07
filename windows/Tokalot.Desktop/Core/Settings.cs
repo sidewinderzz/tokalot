@@ -55,6 +55,8 @@ public sealed class Settings
     public bool QuickSkip { get; set; }
     /** Send long dictations to the speech service in pieces while they are still being spoken. */
     public bool LiveStt { get; set; } = true;
+    /** Show the words in the pill while the user is still talking (the pieces from LiveStt, for now). */
+    public bool LiveWords { get; set; } = true;
     /** Which on-device model to use: "base", "small" or "turbo" (see ModelManager.All). */
     public string LocalModel { get; set; } = "base";
     /**
@@ -90,6 +92,8 @@ public sealed class Settings
     public bool LearnWords { get; set; }
     /** The dictionary words that were learned rather than typed in, so the Dictionary page can mark them. */
     public List<string> LearnedWords { get; set; } = new();
+    /** Words the Android keyboard learned from typing (synced as keyboardLearned). The speech hint lists them after the words added by hand. */
+    public List<string> KeyboardLearned { get; set; } = new();
     /** Words the user spelled out while dictating, waiting for Add or Not now (see Learn.Spelled). This PC only: not synced. */
     public List<string> SuggestedWords { get; set; } = new();
     /** Suggestions the user turned down, so the same spelling isn't offered again. */

@@ -9,8 +9,9 @@ namespace Tokalot.Desktop.Core;
 /**
  * Transcribes a long dictation while it is still being spoken. Each time the speaker pauses, the part
  * said so far is sent to the speech service in the background; when they stop, only the last few seconds
- * are left to do, so the wait no longer grows with the length of the dictation. Nothing is shown or pasted
- * early: the pieces are joined and cleaned up once, at the end, exactly like a whole recording.
+ * are left to do, so the wait no longer grows with the length of the dictation. Nothing is pasted early: the
+ * pieces are joined and cleaned up once, at the end, exactly like a whole recording. With "Show words as I
+ * talk" on, the text of each piece is shown in the pill as it comes back (Progress).
  * If any piece fails, Finish() returns null and the whole recording is transcribed the usual way.
  */
 public sealed class LiveStt
@@ -30,7 +31,30 @@ public sealed class LiveStt
     private readonly CancellationTokenSource cts = new();
     private int sent; // samples already handed to a piece
 
-    public int Pieces => pieces.Count;
+    public int Pieces { get { lock (pieces) return pieces.Count; } }
+
+    /**
+     * Called (on a background thread) each time more of the recording has come back from the speech service,
+     * with the text of every piece so far, in order. Shows the words in the pill while the user is still talking.
+     */
+    public Action<string>? Progress { get; set; }
+    private int shown; // pieces already in the last progress report
+
+    private void Report()
+    {
+        var cb = Progress;
+        if (cb == null) return;
+        string text;
+        lock (pieces)
+        {
+            int n = 0;
+            while (n < pieces.Count && pieces[n].IsCompletedSuccessfully) n++;
+            if (n <= shown) return;
+            shown = n;
+            text = string.Join(" ", pieces.Take(n).Select(p => p.Result).Where(t => t.Length > 0));
+        }
+        if (text.Length > 0) try { cb(text); } catch { }
+    }
 
     /**
      * Where speech was last heard in the finished recording (a sample index), when the recorder knows.
@@ -115,14 +139,16 @@ public sealed class LiveStt
     public void Feed(int count, int lastVoice, Func<int, int, float[]> snapshot)
     {
         // A piece already failed: the whole recording will be transcribed at the end, so more pieces are wasted uploads.
-        if (pieces.Exists(p => p.IsFaulted || p.IsCanceled)) return;
+        lock (pieces) if (pieces.Exists(p => p.IsFaulted || p.IsCanceled)) return;
         int cut = NextCut(sent, count, lastVoice);
         if (cut < 0) cut = NoisyCut(count, snapshot);
         if (cut < 0) return;
         var piece = snapshot(sent, cut);
         if (piece.Length == 0) return;
         sent += piece.Length;
-        pieces.Add(Task.Run(() => One(piece)));
+        var task = Task.Run(() => One(piece));
+        lock (pieces) pieces.Add(task);
+        task.ContinueWith(_ => Report(), TaskScheduler.Default);
     }
 
     /**
@@ -153,18 +179,21 @@ public sealed class LiveStt
      */
     public async Task<string?> Finish(float[] all, CancellationToken ct)
     {
-        if (pieces.Count == 0) return null;
+        Progress = null;
+        List<Task<string>> all2;
+        lock (pieces) all2 = pieces.ToList();
+        if (all2.Count == 0) return null;
         using var reg = ct.Register(cts.Cancel);
         try
         {
             // A piece has already failed: don't make the user wait for the tail before starting over.
-            if (pieces.Exists(p => p.IsFaulted || p.IsCanceled)) { Cancel(); return null; }
+            if (all2.Exists(p => p.IsFaulted || p.IsCanceled)) { Cancel(); return null; }
             if (sent < all.Length && (LastVoice < 0 || LastVoice > sent))
             {
                 var tail = all[sent..];
-                pieces.Add(One(tail, tail: true, heard: LastVoice > sent));
+                all2.Add(One(tail, tail: true, heard: LastVoice > sent));
             }
-            var texts = await Task.WhenAll(pieces);
+            var texts = await Task.WhenAll(all2);
             return string.Join(" ", texts.Where(t => t.Length > 0));
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }

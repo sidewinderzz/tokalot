@@ -1199,6 +1199,13 @@ class SettingsScreen(private val a: MainActivity) {
             prefs.autoStop = it
         })
         rc.addView(divider())
+        rc.addView(switchRow("Show words as I talk", "A rough draft fills in while you speak, then the clean text replaces it", prefs.liveWords,
+            "Android 13 and newer: the phone's own speech engine writes a rough draft as you talk, on the phone, with no signal needed. " +
+                "Older phones show what's come back from the speech service at each pause instead. The keyboard puts the draft in the text box, " +
+                "the floating mic shows it above the button, and Record shows it on Home. When you stop, the clean text replaces it.") {
+            prefs.liveWords = it
+        })
+        rc.addView(divider())
         rc.addView(switchRow("Haptics", "A small buzz when recording starts, stops, finishes or fails.", prefs.haptics) {
             prefs.haptics = it
             if (it) Haptics.play(this, Haptics.Kind.DONE)
@@ -1418,7 +1425,7 @@ class SettingsScreen(private val a: MainActivity) {
         })
         sp.addView(divider())
         sp.addView(switchRow("Transcribe while I talk", "A shorter wait after long dictations", prefs.liveStt,
-            "In a long dictation, what you've said so far is sent to the speech service each time you pause, so the wait at the end stays short. Nothing is typed until you finish. Needs a cloud speech service and AI cleanup.") {
+            "In a long dictation, what you've said so far is sent to the speech service each time you pause, so the wait at the end stays short. With Show words as I talk on, those words appear at each pause too. Needs a cloud speech service and AI cleanup.") {
             prefs.liveStt = it
         })
         sp.addView(divider())
