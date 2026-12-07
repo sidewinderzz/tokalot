@@ -47,6 +47,7 @@ public sealed class MainWindow : Window
     private int historyLimit = 100, notesLimit = 100;
     private readonly HashSet<long> expanded = new(), showOriginal = new();
     private static string styleTab = "MESSAGING";
+    private static bool styleAdvancedOpen;
     private static int? downloadPct;
     private static LocalModel? modelDownloading; // one at a time
     private static string? downloadError;
@@ -107,7 +108,11 @@ public sealed class MainWindow : Window
         });
 
         (searchBox, search) = Ui.Field("", "Search your dictations");
-        search.TextChanged += (_, _) => FillHistory();
+        search.TextChanged += (_, _) =>
+        {
+            if (wideLayout && CurrentPage == Page.Home && openNoteId == null) { var caret = search.CaretIndex; Render(); search.Focus(); search.CaretIndex = caret; }
+            else FillHistory();
+        };
         (notesSearchBox, notesSearch) = Ui.Field("", "Search notes: words, titles or tags");
         notesSearch.TextChanged += (_, _) =>
         {
@@ -420,6 +425,15 @@ public sealed class MainWindow : Window
         int headerEnd = items.FindIndex(e => e is HeaderEnd);
         foreach (var e in items.Take(Math.Max(0, headerEnd))) root.Children.Add(e);
         var body = items.Skip(headerEnd + 1).ToList();
+        // Home: the history's days are balanced over the two columns like settings sections.
+        if (body.FindIndex(e => e is StackPanel { Tag: "history" }) is var hi and >= 0)
+        {
+            var h = (StackPanel)body[hi];
+            var kids = h.Children.Cast<UIElement>().ToList();
+            h.Children.Clear();
+            body.RemoveAt(hi);
+            body.InsertRange(hi, kids);
+        }
 
         var left = new StackPanel();
         var right = new StackPanel();
@@ -572,17 +586,6 @@ public sealed class MainWindow : Window
 
         WhatsNewCard(col);
 
-        // For people who updated: privacy levels are new, and their settings didn't change.
-        if (!S.PrivacyCardSeen)
-        {
-            var c = Ui.Stack(
-                Ui.Text("New: privacy levels", 16, bold: true),
-                Spaced(Ui.Text("Settings now has a Privacy page with three levels (Everything on, Balanced and Most private) and every privacy switch in one place. Your settings didn't change.", 14, C.Sub), 0, 4, 0, 12),
-                Ui.Row(Ui.Button("Have a look", () => { S.PrivacyCardSeen = true; S.Save(); OpenSettingsAt(PrivacyPage); }, filled: true),
-                    Spaced(Ui.Button("Dismiss", () => { S.PrivacyCardSeen = true; S.Save(); Render(); }), 8, 0, 0, 0)));
-            col.Children.Add(Spaced(Ui.Card(c, 20), 0, 0, 0, 14));
-        }
-
         if (!SetupComplete)
         {
             var c = Ui.Stack(
@@ -592,9 +595,17 @@ public sealed class MainWindow : Window
             col.Children.Add(Spaced(Ui.Card(c, 22), 0, 0, 0, 16));
         }
 
-        // This month at a glance.
+        // This month at a glance, once there's something to count.
+        var wide = IsWide;
+        if (History.All().Count > 0)
+        {
         var m = Usage.This();
-        FrameworkElement Stat(string value, string label) => Ui.Stack(Ui.Heading(value, 32), Ui.Text(label, 13, C.Sub));
+        FrameworkElement Stat(string value, string label)
+        {
+            var v = Ui.Heading(value, 32); var l = Ui.Text(label, 13, C.Sub);
+            if (wide) { v.TextAlignment = TextAlignment.Center; l.TextAlignment = TextAlignment.Center; }
+            return Ui.Stack(v, l);
+        }
         var stats = new Grid { Margin = new Thickness(0, 10, 0, 0) };
         for (int i = 0; i < 3; i++) stats.ColumnDefinitions.Add(new ColumnDefinition());
         // Speaking pace: words Whisper heard per minute of recording this month. (Cost lives in Settings > Usage.)
@@ -607,19 +618,28 @@ public sealed class MainWindow : Window
         for (int i = 0; i < 3; i++) { Grid.SetColumn(cells[i], i); stats.Children.Add(cells[i]); }
         // The month isn't over yet, so say how far in it is.
         var header = $"{now.ToString("MMMM yyyy", CultureInfo.InvariantCulture)} \u00b7 Day {now.Day} of {DateTime.DaysInMonth(now.Year, now.Month)}";
-        var statCard = Ui.Stack(Ui.Text(header.ToUpperInvariant(), 12, C.Sub, bold: true), stats);
+        var headerText = Ui.Text(header.ToUpperInvariant(), 12, C.Sub, bold: true);
+        if (wide) headerText.TextAlignment = TextAlignment.Center;
+        var statCard = Ui.Stack(headerText, stats);
         // Clean-ups, other devices and all-time totals live on the word stats page; Home keeps just the three numbers.
-        statCard.Children.Add(Spaced(Ui.Text("View stats ›", 13, C.Sub), 0, 10, 0, 0));
+        var viewStats = Ui.Text("View stats ›", 13, C.Sub);
+        if (wide) viewStats.TextAlignment = TextAlignment.Center;
+        statCard.Children.Add(Spaced(viewStats, 0, 10, 0, 0));
         var sc = Ui.Card(statCard, 22);
         sc.Cursor = Cursors.Hand;
         sc.MouseLeftButtonUp += (_, _) => Go(Page.Stats);
         Ui.Keys(sc, () => Go(Page.Stats), "Word stats");
         col.Children.Add(Spaced(sc, 0, 0, 0, 16));
+        }
 
         (searchBox.Parent as Panel)?.Children.Remove(searchBox);
-        col.Children.Add(new ColBreak());
+        // Wide window: stats and a compact search across the top, then the days split over two columns.
+        searchBox.Width = wide ? 440 : double.NaN;
+        searchBox.HorizontalAlignment = wide ? HorizontalAlignment.Right : HorizontalAlignment.Stretch;
+        if (!wide) col.Children.Add(new ColBreak());
         col.Children.Add(searchBox);
-        historyBox = new StackPanel();
+        if (wide) col.Children.Add(new HeaderEnd());
+        historyBox = new StackPanel { Tag = "history" };
         col.Children.Add(historyBox);
         FillHistory();
     }
@@ -628,6 +648,8 @@ public sealed class MainWindow : Window
     {
         var box = historyBox;
         if (box == null) return;
+        // A wide Home spreads the history's days over both columns, so it has to be laid out again as a whole.
+        if (wideLayout && box.Parent == null && CurrentPage == Page.Home && openNoteId == null) { Render(); return; }
         box.Children.Clear();
         var q = search.Text.Trim();
         // Dictations, and notes kept on Home (things shared in on the phone), newest first.
@@ -642,7 +664,7 @@ public sealed class MainWindow : Window
               (i.Info?.Source ?? "").Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
         if (list.Count == 0)
         {
-            box.Children.Add(Spaced(Ui.Heading(q.Length == 0 ? "Today" : "No matches", 30), 0, 24, 0, 12));
+            box.Children.Add(Spaced(Ui.Text(q.Length == 0 ? "TODAY" : "NO MATCHES", 12, C.Sub, bold: true), 4, 22, 0, 8));
             box.Children.Add(Ui.Card(Ui.Text(q.Length == 0
                 ? "Nothing yet. Click into any text box, hold Ctrl+Win and talk."
                 : $"Nothing matches “{q}”.", 16, C.Sub), 24));
@@ -655,7 +677,9 @@ public sealed class MainWindow : Window
             var day = DayLabel(e.Time);
             if (day != lastDay)
             {
-                box.Children.Add(Spaced(Ui.Heading(day, 30), 0, 24, 0, 12));
+                var dayLabel = Spaced(Ui.Text(day.ToUpperInvariant(), 12, C.Sub, bold: true), 4, 22, 0, 8);
+                dayLabel.Tag = "section";
+                box.Children.Add(dayLabel);
                 group = new StackPanel();
                 box.Children.Add(Ui.Card(group));
                 lastDay = day;
@@ -1121,7 +1145,7 @@ public sealed class MainWindow : Window
             {
                 if (byDay)
                 {
-                    var heading = Spaced(Ui.Heading(day, 30), 0, group == null ? 8 : 24, 0, 12);
+                    var heading = Spaced(Ui.Text(day.ToUpperInvariant(), 12, C.Sub, bold: true), 4, group == null ? 8 : 22, 0, 8);
                     heading.Tag = "section";
                     col.Children.Add(heading);
                 }
@@ -2274,16 +2298,6 @@ public sealed class MainWindow : Window
             "and for a few seconds after each dictation Ctrl+Win+Z puts your own words back.",
             Ui.Switch(S.Polish, v => { S.Polish = v; S.Save(); }))), 0, 0, 0, 18));
 
-        col.Children.Add(Spaced(Ui.List(Ui.SettingRow("Terminal commands (beta)",
-            "In a terminal, what you say becomes a shell command: say what you want (\"show the ten biggest files here\") or speak a command (\"git commit dash m quote fix quote\"). " +
-            "It is only pasted, never run, so you read it and press Enter yourself. Needs AI cleanup.",
-            Ui.Switch(S.ShellCommands, v => { S.ShellCommands = v; S.Save(); }))), 0, 0, 0, 18));
-
-        col.Children.Add(Spaced(Ui.List(Ui.SettingRow("Start commands with \"shell\"",
-            "On: in a terminal only a dictation that starts with \"shell\" becomes a command (\"shell, show me the ten biggest files\"); anything else is dictated normally, so prompts for Claude Code or another AI tool stay as you said them. " +
-            "Off: everything you say in a terminal becomes a command.",
-            Ui.Switch(S.ShellCue, v => { S.ShellCue = v; S.Save(); }))), 0, 0, 0, 18));
-
         var tabs = new WrapPanel();
         foreach (var c in Catalog.Categories)
         {
@@ -2352,6 +2366,28 @@ public sealed class MainWindow : Window
         var (box, input) = Ui.Field(S.CustomInstructions, "Optional", multiLine: true);
         input.TextChanged += (_, _) => { S.CustomInstructions = input.Text; SaveSoon(); };
         col.Children.Add(box);
+
+        // Rarely used, so folded away at the bottom (same as Android).
+        var adv = new StackPanel();
+        var arrow = Ui.Text(styleAdvancedOpen ? "▴" : "▾", 15, C.Sub);
+        var head = new Border { Background = Brushes.Transparent, Cursor = Cursors.Hand, Child = Ui.SettingRow("Advanced", "Terminal commands (beta)", arrow) };
+        void Flip() { styleAdvancedOpen = !styleAdvancedOpen; Render(); }
+        head.MouseLeftButtonUp += (_, _) => Flip();
+        col.Children.Add(Spaced(Ui.List(Ui.Keys(head, Flip, "Advanced")), 0, 28, 0, 0));
+        if (styleAdvancedOpen)
+        {
+            adv.Children.Add(Spaced(Ui.List(Ui.SettingRow("Terminal commands (beta)",
+                "In a terminal, what you say becomes a shell command: say what you want (\"show the ten biggest files here\") or speak a command (\"git commit dash m quote fix quote\"). " +
+                "It is only pasted, never run, so you read it and press Enter yourself. Needs AI cleanup.",
+                Ui.Switch(S.ShellCommands, v => { S.ShellCommands = v; S.Save(); }))), 0, 10, 0, 0));
+
+            adv.Children.Add(Spaced(Ui.List(Ui.SettingRow("Start commands with \"shell\"",
+                "On: in a terminal only a dictation that starts with \"shell\" becomes a command (\"shell, show me the ten biggest files\"); anything else is dictated normally, so prompts for Claude Code or another AI tool stay as you said them. " +
+                "Off: everything you say in a terminal becomes a command.",
+                Ui.Switch(S.ShellCue, v => { S.ShellCue = v; S.Save(); }))), 0, 10, 0, 0));
+
+            col.Children.Add(adv);
+        }
     }
 
     // ---------- Settings ----------
@@ -2371,7 +2407,7 @@ public sealed class MainWindow : Window
     {
         (SetupCategory, new[] { "Setup" }),
         (PrivacyPage, new[] { "Privacy" }),
-        (SpeechCategory, new[] { "Speech to text", "Offline model", "AI cleanup", "Speed", "API keys" }),
+        (SpeechCategory, new[] { "Speech to text", "Offline model", "AI cleanup", "Speed and bad signal", "API keys" }),
         (NotesPage, new[] { "Notes" }),
         ("Recording", new[] { "Recording", "Microphone", "Recording indicator" }),
         ("Appearance", new[] { "Appearance" }),
@@ -2901,8 +2937,6 @@ public sealed class MainWindow : Window
                 Ui.Text("Hold Ctrl+Win while you talk and let go to paste. Or tap Ctrl+Win once for hands-free, then tap again to finish. Esc cancels.", 13.5, C.Sub)), 20, 13, 18, 13),
             Ui.SettingRow("Auto-stop after 30 s of silence", "Hands-free mode only. Long pauses to think are fine.",
                 Ui.Switch(S.AutoStop, v => { S.AutoStop = v; S.Save(); })),
-            Ui.SettingRow("Transcribe while I talk", "In a long dictation, what you've said so far is sent to the speech service each time you pause, so the wait at the end stays short. Nothing appears until you finish. Needs a cloud speech service and AI cleanup.",
-                Ui.Switch(S.LiveStt, v => { S.LiveStt = v; S.Save(); })),
             Ui.SettingRow("Hands-free reminder", "A short note above the indicator when hands-free starts. Its X turns this off.",
                 Ui.Switch(!S.HideHandsFreeHint, v => { S.HideHandsFreeHint = !v; S.Save(); })),
             Ui.SettingRow("Sounds", "A soft tone when recording starts, stops, finishes or fails.",
@@ -2937,12 +2971,17 @@ public sealed class MainWindow : Window
         col.Children.Add(Ui.List(micRows.ToArray()));
 
         // --- Speed
-        Section(col, "Speed");
+        Section(col, "Speed and bad signal");
         var speedRows = new List<UIElement>
         {
             Ui.SettingRow("Quick mode (beta)", "Skips the AI cleanup when a short dictation (20 words or fewer) has nothing for it to fix: no ums, corrections, repeats or spoken punctuation. " +
                 "The text is tidied on this computer instead, which is instant. Email, snippets, the very casual style and your own instructions always go through the AI.",
                 Ui.Switch(S.QuickSkip, v => { S.QuickSkip = v; S.Save(); })),
+            Ui.SettingRow("Transcribe while I talk", "In a long dictation, what you've said so far is sent to the speech service each time you pause, so the wait at the end stays short. Nothing appears until you finish. Needs a cloud speech service and AI cleanup.",
+                Ui.Switch(S.LiveStt, v => { S.LiveStt = v; S.Save(); })),
+            Ui.SettingRow("Prefer offline in weak signal",
+                "Skips the cloud when there's no connection, or the speech service was slow to answer while you talked, and gives the cloud only a few seconds before switching to the offline model. Needs an offline model.",
+                Ui.Switch(S.WeakSignal, v => { S.WeakSignal = v; S.Save(); })),
         };
         var timings = Dictation.Recent;
         speedRows.Add(Spaced(Ui.Stack(
@@ -2984,9 +3023,6 @@ public sealed class MainWindow : Window
                 foreach (var m in others) ModelManager.Delete(m);
                 Render();
             }), 0, 10, 0, 0));
-        col.Children.Add(Spaced(Ui.List(Ui.SettingRow("Prefer offline in weak signal",
-            "Skips the cloud when there's no connection, or the speech service was slow to answer while you talked, and gives the cloud only a few seconds before switching to the offline model. Needs an offline model.",
-            Ui.Switch(S.WeakSignal, v => { S.WeakSignal = v; S.Save(); }))), 0, 12, 0, 0));
 
         // --- Cleanup
         Section(col, "AI cleanup");

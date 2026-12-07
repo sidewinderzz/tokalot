@@ -399,7 +399,7 @@ fun Context.choose(title: String, items: List<String>, selected: Int, onPick: (I
 }
 
 /** A small menu that drops down from [anchor] (the "..." button). Tapping outside closes it. */
-fun Context.popupMenu(anchor: View, items: List<Pair<String, () -> Unit>>) {
+fun Context.popupMenu(anchor: View, items: List<Pair<String, () -> Unit>>, side: Int = Gravity.END) {
     val box = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         background = rounded(C.CARD, 18, C.PILL, 1)
@@ -419,5 +419,5 @@ fun Context.popupMenu(anchor: View, items: List<Pair<String, () -> Unit>>) {
     }
     pop.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT)) // also what makes outside taps dismiss it
     pop.isOutsideTouchable = true
-    pop.showAsDropDown(anchor, 0, 0, Gravity.END)
+    pop.showAsDropDown(anchor, 0, 0, side)
 }

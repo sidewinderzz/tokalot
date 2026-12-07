@@ -660,6 +660,21 @@ class MainActivity : Activity() {
         render()
     }
 
+    /** The ☰ menu: Settings first, then the places people go to most often from it. */
+    private fun mainMenu(anchor: View) {
+        val items = ArrayList<Pair<String, () -> Unit>>()
+        items += "Settings" to { openSettings() }
+        items += "Word stats" to { inStats = true; render() }
+        items += SettingsScreen.DATA to { openSettings(SettingsScreen.DATA) }
+        if (prefs.notesBeta) items += "Notes" to { tab = Tab.NOTES; render() }
+        items += "Send feedback" to {
+            runCatching { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/${Updater.REPO}/issues/new/choose"))) }
+            Unit
+        }
+        items += "About" to { openSettings("About") }
+        popupMenu(anchor, items, Gravity.START)
+    }
+
     /** Rebuilds the visible screen. Screens are cheap to build, so we just redraw. */
     fun render() {
         if (tab == Tab.NOTES && !prefs.notesBeta) tab = Tab.HOME // the beta was switched off
@@ -672,14 +687,14 @@ class MainActivity : Activity() {
         if (!inWelcome) headerLeft.addView(icon(leftIcon, 28).apply {
             setPadding(dp(10), dp(10), dp(10), dp(10))
             layoutParams = FrameLayout.LayoutParams(dp(48), dp(48))
-            contentDescription = if (back) "Back" else "Settings"
-            setOnClickListener {
+            contentDescription = if (back) "Back" else "Menu"
+            setOnClickListener { v ->
                 when {
                     inSettings && SettingsScreen.page != null -> { SettingsScreen.page = null; render() }
                     inSettings -> { inSettings = false; render() }
                     inStats -> { inStats = false; render() }
                     openNote != null -> { openNote = null; render() }
-                    else -> openSettings()
+                    else -> mainMenu(v)
                 }
             }
         })
@@ -687,7 +702,7 @@ class MainActivity : Activity() {
         // Keep the scroll position when redrawing the same screen (expanding an entry, download progress…).
         val note = openNote.takeIf { !inSettings && !inStats && (tab == Tab.NOTES || tab == Tab.HOME) }
         val key = if (inWelcome) "welcome${WelcomeScreen.step}" else if (inSettings) "settings:${SettingsScreen.page}" else if (inStats) "stats" else if (note != null) "note$note" else tab.name
-        val prevScroll = if (key == lastScreen) (content.getChildAt(0) as? ScrollView)?.scrollY ?: 0 else 0
+        val prevScroll = if (key == lastScreen) scrollOf(content.getChildAt(0))?.scrollY ?: 0 else 0
         lastScreen = key
         content.removeAllViews()
         noteScreen?.release()
@@ -702,8 +717,12 @@ class MainActivity : Activity() {
         }
         content.addView(screen)
         if (pendingDelete != null) content.addView(undoBar())
-        if (prevScroll > 0 && screen is ScrollView) screen.post { screen.scrollTo(0, prevScroll) }
+        val sv = scrollOf(screen)
+        if (prevScroll > 0 && sv != null) sv.post { sv.scrollTo(0, prevScroll) }
     }
+
+    /** A screen's scrolling part: the screen itself, or the first child of one with a pinned bar (the welcome). */
+    private fun scrollOf(v: View?): ScrollView? = v as? ScrollView ?: ((v as? ViewGroup)?.takeIf { it.childCount > 0 }?.getChildAt(0) as? ScrollView)
 
     private var lastScreen = ""
 
@@ -938,9 +957,26 @@ class MainActivity : Activity() {
         }
 
         needsYouCard()?.let { col.addView(it, lp().margins(this, b = 16)) }
-        if (useMode() == UseMode.APP || AppMic.state != AppMic.State.IDLE) col.addView(recordCard(), lp().margins(this, b = 16))
+        // Nothing dictated yet: offer a first try right here, in every mode, since the mic button or keyboard may not be set up yet.
+        val firstTry = History.all(this).isEmpty()
+        if (useMode() == UseMode.APP || AppMic.state != AppMic.State.IDLE || firstTry) col.addView(recordCard(firstTry && useMode() != UseMode.APP), lp().margins(this, b = 16))
 
-        // This month at a glance.
+        // This month at a glance. Not until there's something to count: a row of zeros says nothing to someone new.
+        if (!firstTry) col.addView(statsCard(), lp().margins(this, b = 16))
+
+        val search = searchBox()
+        (search.parent as? ViewGroup)?.removeView(search)
+        col.addView(search, lp())
+
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        historyBox = box
+        col.addView(box, lp())
+        fillHistory()
+        return scroll(col)
+    }
+
+    /** Home's card with this month's words, dictations and pace. Tap for the word stats page. */
+    private fun statsCard(): View {
         val m = Usage.month(this)
         val stats = card(20)
         // The month isn't over yet, so say how far in it is.
@@ -969,24 +1005,15 @@ class MainActivity : Activity() {
         stats.addView(text("View stats ›", 13f, C.SUB).apply { setPadding(0, dp(10), 0, 0) })
         stats.contentDescription = "Word stats"
         stats.setOnClickListener { inStats = true; render() }
-        col.addView(stats, lp().margins(this, b = 16))
-
-        val search = searchBox()
-        (search.parent as? ViewGroup)?.removeView(search)
-        col.addView(search, lp())
-
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        historyBox = box
-        col.addView(box, lp())
-        fillHistory()
-        return scroll(col)
+        return stats
     }
 
     /**
      * Home's Record button, for people who use Tokalot as a plain app ([UseMode.APP], see [AppMic]): tap to record,
      * tap Stop, and the words show up below with the other dictations. The timer ticks while it records.
+     * [firstTry]: shown to someone who hasn't dictated yet and uses the mic button or keyboard, as a first try in the app.
      */
-    private fun recordCard(): View {
+    private fun recordCard(firstTry: Boolean = false): View {
         val c = card(18)
         val sub = text("", 14f, C.SUB)
         val action = when (AppMic.state) {
@@ -997,7 +1024,7 @@ class MainActivity : Activity() {
         val texts = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(text(when (AppMic.state) {
-                AppMic.State.IDLE -> "Record"
+                AppMic.State.IDLE -> if (firstTry) "Try your first dictation" else "Record"
                 AppMic.State.RECORDING -> "Listening…"
                 AppMic.State.WORKING -> "Transcribing…"
             }, 17f))
@@ -1006,7 +1033,8 @@ class MainActivity : Activity() {
         }
         c.addView(row(texts, action))
         when (AppMic.state) {
-            AppMic.State.IDLE -> sub.text = "Talk, then tap Stop. The text is copied and saved below. Or share a voice message or audio file to Tokalot."
+            AppMic.State.IDLE -> sub.text = if (firstTry) "Tap Record and say a sentence. It shows up below, ready to copy." +
+                (if (setupComplete()) "" else " The mic button in other apps comes once setup is done.") else "Talk, then tap Stop. The text is copied and saved below. Or share a voice message or audio file to Tokalot."
             AppMic.State.WORKING -> sub.text = "The text is copied when it's ready."
             AppMic.State.RECORDING -> {
                 val tick = object : Runnable {
@@ -1049,10 +1077,6 @@ class MainActivity : Activity() {
         if (words.isNotEmpty()) {
             items += Item(if (words.size == 1) "You spelled out “${words[0]}”" else "You spelled out ${words.size} words",
                 "Add to your dictionary so it's spelled right next time", false) { tab = Tab.DICTIONARY; render() }
-        }
-        if (!prefs.privacyCardSeen) {
-            items += Item("New: privacy levels", "Settings › Privacy. Your settings didn't change.", false,
-                dismiss = { prefs.privacyCardSeen = true; render() }) { prefs.privacyCardSeen = true; openSettings(SettingsScreen.PRIVACY) }
         }
         if (items.isEmpty()) return null
         val c = card()
@@ -1101,7 +1125,8 @@ class MainActivity : Activity() {
             box.addView(dayHeading(if (q.isEmpty()) "Today" else "No matches"))
             val c = card(24)
             c.addView(text(
-                if (q.isEmpty()) "Nothing yet. Tap any text field in any app and hit the button." else "Nothing matches “$query”.",
+                // The Record card sits above whenever nothing has been dictated yet, so point there rather than at a mic button that may not be set up.
+                if (q.isNotEmpty()) "Nothing matches “$query”." else "Nothing yet. Tap Record above to try it.",
                 17f, C.SUB
             ))
             box.addView(c)

@@ -1,5 +1,16 @@
 **Beta.** This is the first Linux build of Tokalot. It is a port of the Windows app with the same pages, settings and dictation pipeline.
 
+## New in 0.22.0
+
+- Home in a wide window: the month's stats sit centered across the top with a compact search box, and your dictations fill both columns by day instead of leaving one side empty.
+- Day names in the history are small labels instead of big headings.
+- The month's stats card appears after your first dictation instead of showing zeros.
+- Switches that are on use your accent colour (amber by default) with a dark knob, like the Android app.
+- Long setting descriptions show one line, with a small arrow that opens the rest.
+- On Style, the terminal command switches moved into a folded Advanced section at the bottom.
+- Settings › Speech & AI has a "Speed and bad signal" section with Quick mode (still beta), Transcribe while I talk and Prefer offline in weak signal together.
+- The "New: privacy levels" card is retired.
+
 ## New in 0.21.0
 
 - Quiet microphones are heard properly. When a microphone records speech much softer than normal, Tokalot raises it to a normal level before it's transcribed, so soft words and soft endings are no longer missed. Your saved recordings stay as they were.
