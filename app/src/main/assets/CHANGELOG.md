@@ -6,6 +6,9 @@ the text of each GitHub release. Add a "## <versionName>" section, newest first,
 versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per change.
 -->
 
+## 1.71 · 2026-12-07
+- Switches in Settings draw in full again. On some newer phones the right half of each switch, knob included, was cut off.
+
 ## 1.70 · 2026-12-07
 - Auto speed can be changed right from a voice note. Tap the speed button: under Auto there's now the pace it aims for (like "230 wpm"), and tapping it picks a new one while the note plays.
 - A voice note's ⋮ menu has Auto speed on/off and, when it's on, the pace it aims for. Both are the same setting as Settings › Notes, so they apply to every note.

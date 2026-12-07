@@ -2,6 +2,10 @@
 
 **Mac testers wanted:** if you try it, please comment on the ["Mac testers wanted" issue](https://github.com/sidewinderzz/tokalot/issues/6), even if everything works.
 
+## New in 0.21.0
+
+- The ⓘ buttons next to switches (How sync works, Connect an AI assistant) are just the icon now, without a circle around them.
+
 ## New in 0.20.0
 
 - A voice note's ⋮ menu now has Auto speed (on or off) and "Auto speed aims for" with the paces to pick from, so you don't have to open the speed drawer or Settings. It's the same setting as Settings › Notes, for every note.
