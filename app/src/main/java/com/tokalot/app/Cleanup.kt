@@ -143,6 +143,24 @@ object Cleanup {
         // A long dictation takes the model longer to write out again: 15 s plus 1 s per 200 characters, up to a minute.
         val waitMs = (15_000 + text.length * 5).coerceAtMost(60_000)
 
+        val reply = ask(prefs, choice, system, user, waitMs, call)
+        val out = reply.text
+        val inTok = reply.inTokens
+        val outTok = reply.outTokens
+        if (shell != null) return Result(tidyShell(out), inTok, outTok)
+        val clean = tidy(out)
+        // The model replied to the dictation instead of cleaning it. Failing here hands over to the backup, then basic cleanup.
+        if (TextTools.addedText(text, clean)) throw java.io.IOException("it added words of its own, so they were left out")
+        return Result(clean, inTok, outTok)
+    }
+
+    /**
+     * One question to the user's cleanup model: [system] and [user] in, its text out. Blocking; throws on any failure.
+     * [run] is built on it, and so is the keyboard's word check ([WordCheck]).
+     */
+    fun ask(prefs: Prefs, choice: CleanupChoice, system: String, user: String, waitMs: Int, call: Call? = null): Result {
+        val key = prefs.key(choice.service)
+        val model = prefs.cleanupModel(choice)
         var inTok = 0L
         var outTok = 0L
         val out = if (choice == CleanupChoice.CLAUDE) {
@@ -158,7 +176,7 @@ object Cleanup {
                 body, readTimeoutMs = waitMs, call = call
             )
             // Hit the length limit: the text stops mid-sentence. Failing here hands over to the backup or basic cleanup.
-            if (res.optString("stop_reason") == "max_tokens") throw java.io.IOException("Cleanup was cut off")
+            if (res.optString("stop_reason") == "max_tokens") throw java.io.IOException("The AI's answer was cut off")
             res.optJSONObject("usage")?.let {
                 inTok = it.optLong("input_tokens"); outTok = it.optLong("output_tokens")
             }
@@ -186,18 +204,14 @@ object Cleanup {
                 body, readTimeoutMs = waitMs, call = call
             )
             if (res.getJSONArray("choices").getJSONObject(0).optString("finish_reason") == "length")
-                throw java.io.IOException("Cleanup was cut off")
+                throw java.io.IOException("The AI's answer was cut off")
             res.optJSONObject("usage")?.let {
                 inTok = it.optLong("prompt_tokens"); outTok = it.optLong("completion_tokens")
             }
             res.getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content")
         }
         // A command is made of words the user never said, so the added-words check below doesn't apply.
-        if (shell != null) return Result(tidyShell(out), inTok, outTok)
-        val clean = tidy(out)
-        // The model replied to the dictation instead of cleaning it. Failing here hands over to the backup, then basic cleanup.
-        if (TextTools.addedText(text, clean)) throw java.io.IOException("it added words of its own, so they were left out")
-        return Result(clean, inTok, outTok)
+        return Result(out, inTok, outTok)
     }
 
     /** Strips wrappers models sometimes add despite instructions. */

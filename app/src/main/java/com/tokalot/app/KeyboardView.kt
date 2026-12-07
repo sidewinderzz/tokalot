@@ -367,6 +367,19 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     /** True while a word is being typed (space is then the likely next key, see [KeyboardPage.keyAt]). */
     var wordInProgress: () -> Boolean = { false }
     private fun spaceReach() = if (wordInProgress()) Layouts.SPACE_REACH else Layouts.SPACE_REACH_IDLE
+    /**
+     * Whether this letter, touched low enough to be in the space bar's reach, is what was meant after all: it
+     * carries the word being typed on into a common word, and the word so far isn't one ("sou" + n is "sounds").
+     */
+    var letterMeant: (Char) -> Boolean = { false }
+
+    /** The key for a touch down: the space bar's reach over c v b n, unless the letter there is clearly the one meant. */
+    private fun keyDown(x: Float, y: Float): Key? {
+        val key = page.keyAt(x, y, spaceReach())
+        if (key?.code != KeyCode.SPACE) return key
+        val under = page.keyAt(x, y)
+        return if (under != null && under !== key && under.isLetter && letterMeant(under.code.toChar())) under else key
+    }
 
     var heightScale = 1f
         set(v) { if (field != v) { field = v; requestLayout(); invalidate() } }
@@ -711,7 +724,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
                 }
                 // A second finger down: the first one's key is typed now (fast two-thumb typing).
                 for (p in pointers.values) if (!p.fired && !p.gliding && !p.sliding && !p.deleting && menu == null) fire(p)
-                val key = page.keyAt(toPageX(x), toPageY(y), spaceReach())
+                val key = keyDown(toPageX(x), toPageY(y))
                 val p = Pointer(e.getPointerId(i), key, x, y, SystemClock.uptimeMillis())
                 pointers[p.id] = p
                 if (key != null) {

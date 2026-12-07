@@ -28,6 +28,8 @@ class KeyboardMenuPanel(context: Context, private val listener: Listener) : Line
         /** A setting changed (already saved): the keyboard applies it. */
         fun onMenuSetting()
         fun onMenuAllSettings()
+        /** Open Tokalot itself, on its home page. */
+        fun onMenuOpenApp()
         fun onMenuClose()
         fun onPress(code: Int)
     }
@@ -77,6 +79,24 @@ class KeyboardMenuPanel(context: Context, private val listener: Listener) : Line
         addView(header, LayoutParams(LayoutParams.MATCH_PARENT, dp(44f)))
 
         list.removeAllViews()
+
+        // --- The way out to the app, first so it's found
+        val out = LinearLayout(context).apply { orientation = HORIZONTAL }
+        fun door(title: String, icon: Int, gap: Boolean, go: () -> Unit) {
+            val b = LinearLayout(context).apply {
+                orientation = HORIZONTAL
+                gravity = Gravity.CENTER
+                background = card()
+                contentDescription = title
+                setOnClickListener { listener.onPress(0); go() }
+            }
+            b.addView(icon(icon, t.accentText), LayoutParams(dp(20f), dp(20f)))
+            b.addView(label(title, 15f, t.text, bold = true).apply { setPadding(dp(8f), 0, 0, 0) })
+            out.addView(b, LayoutParams(0, dp(48f), 1f).apply { if (gap) marginStart = dp(8f) })
+        }
+        door("Tokalot settings", R.drawable.ic_kb_settings, false) { listener.onMenuAllSettings() }
+        door("Open Tokalot", R.drawable.ic_logo, true) { listener.onMenuOpenApp() }
+        list.addView(out, LayoutParams(LayoutParams.MATCH_PARENT, dp(48f)).apply { topMargin = dp(4f) })
 
         // --- The top bar's buttons
         heading("Top bar", "Arrows move a button, ✕ takes it off. The mic always stays.")

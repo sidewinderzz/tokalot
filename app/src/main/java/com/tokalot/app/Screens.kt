@@ -171,6 +171,47 @@ class DictionaryScreen(private val a: MainActivity) {
 
         val words = prefs.words
         val learned = prefs.learnedWords
+        // Everything picked up on its own (by the keyboard, or from a correction), never a word added by hand.
+        val auto = words.filter { it in learned || it in prefs.kbLearned }
+        if (auto.isNotEmpty() && prefs.cleanupReady) {
+            val status = text("Asks your AI cleanup which of the ${auto.size} learned ${if (auto.size == 1) "word looks" else "words look"} like typos. Only those words are sent, and nothing is removed until you say so. Words you added yourself are never checked.", 14f, C.SUB)
+            var checking = false
+            val check = pill("Check learned words", filled = false) {
+                if (checking) return@pill
+                checking = true
+                status.text = "Checking…"
+                Thread {
+                    val res = runCatching { WordCheck.junk(prefs, auto) }
+                    runOnUiThread {
+                        checking = false
+                        val junk = res.getOrNull()?.toList()
+                        when {
+                            junk == null -> status.text = "Couldn't check: ${res.exceptionOrNull()?.message ?: "no answer"}"
+                            junk.isEmpty() -> status.text = "All ${auto.size} look like real words."
+                            else -> {
+                                status.text = "${junk.size} of ${auto.size} look like typos."
+                                confirm("These look like typos:\n\n${junk.joinToString(", ")}\n\nRemove them from your dictionary?", "Remove ${junk.size}") {
+                                    for (w in junk) {
+                                        prefs.words = prefs.words - w
+                                        prefs.learnedWords = prefs.learnedWords - w
+                                        prefs.kbLearned = prefs.kbLearned - w
+                                        prefs.kbLearnedAt = prefs.kbLearnedAt - w
+                                        TokalotKeyboard.wordRemoved(w)
+                                    }
+                                    toast("Removed ${junk.size} ${if (junk.size == 1) "word" else "words"}")
+                                    render()
+                                }
+                            }
+                        }
+                    }
+                }.start()
+            }
+            col.addView(card(18).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(status)
+                addView(row(check), lp().margins(this@with, t = 10))
+            }, lp().margins(this, b = 16))
+        }
         fun removeWord(w: String) {
             prefs.words = prefs.words - w
             if (w in learned) prefs.learnedWords = prefs.learnedWords - w
@@ -1046,8 +1087,9 @@ class SettingsScreen(private val a: MainActivity) {
         kbSwitch("Swipe typing", "Slide your finger from letter to letter instead of tapping.", prefs.kbSwipe) { prefs.kbSwipe = it }
         kbSwitch("Capitalize sentences", "A capital letter at the start of each sentence, where the app asks for one.", prefs.kbAutoCaps) { prefs.kbAutoCaps = it }
         kbSwitch("Double space for a period", "Two taps on the space bar type a period and a space.", prefs.kbDoubleSpace) { prefs.kbDoubleSpace = it }
-        kbSwitch("Learn from my typing", "Remembers the words you use and what follows what, on this phone only, for better suggestions. A word the keyboard doesn't know goes into your dictionary once you've kept it twice or tapped it on the bar, so it syncs. Hold a word on the bar to stop it being suggested.", prefs.kbLearn) { prefs.kbLearn = it }
+        kbSwitch("Learn from my typing", "Remembers the words you use and what follows what, on this phone only, for better suggestions. A word the keyboard doesn't know goes into your dictionary once you've kept it three times on two different days, or saved it from the bar, so it syncs. Hold a word on the bar to stop it being suggested.", prefs.kbLearn) { prefs.kbLearn = it }
         kbSwitch("Learn from my dictations (beta)", "Autocorrect and suggestions follow what you say: your names and terms count as words, typos near them are fixed to them, the bar offers what you usually say next, and something you just dictated ranks higher. Worked out from your dictation history on this phone; nothing new is saved or sent.", prefs.kbSpoken) { prefs.kbSpoken = it }
+        kbSwitch("Check new words with AI", "Before a word you keep typing goes into your dictionary, your AI cleanup is asked whether it's a typo, so slips don't get learned. Only that word is sent, never what you were writing. A word you save yourself is never checked. Needs AI cleanup; Dictionary has a button to check the words already learned.", prefs.kbCheckWords) { prefs.kbCheckWords = it }
         kbSwitch("Symbols on letters", "Each letter shows the symbol a long press gives.", prefs.kbSymbolHints) { prefs.kbSymbolHints = it }
         kbSwitch("Show key on press", "The key pops up bigger above your finger.", prefs.kbPopup) { prefs.kbPopup = it }
         kbSwitch("Vibrate on key press", "", prefs.kbVibrate) { prefs.kbVibrate = it }
