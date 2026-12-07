@@ -634,7 +634,7 @@ public sealed class MainWindow : Window
 
         (searchBox.Parent as Panel)?.Children.Remove(searchBox);
         // Wide window: stats and a compact search across the top, then the days split over two columns.
-        searchBox.MaxWidth = wide ? 440 : double.PositiveInfinity;
+        searchBox.Width = wide ? 440 : double.NaN;
         searchBox.HorizontalAlignment = wide ? HorizontalAlignment.Right : HorizontalAlignment.Stretch;
         if (!wide) col.Children.Add(new ColBreak());
         col.Children.Add(searchBox);
