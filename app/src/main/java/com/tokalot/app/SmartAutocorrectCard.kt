@@ -45,6 +45,8 @@ internal fun MainActivity.smartAutocorrectCard(col: LinearLayout) {
         more = "Off: autocorrect works as it did before, from the word list and your own typing alone, and the three switches below do nothing.") { prefs.kbSmart = it; render() }
     sw("Fix earlier words", "A word that turns out wrong once you type on (\"I need to by a new phone\") is changed, with a flash and Undo on the bar.", prefs.kbRetro,
         more = "Undo puts it back and leaves that word alone for the rest of the text box. A fix you undo twice is no longer made.") { prefs.kbRetro = it }
+    sw("Read my taps, not just the letters", "The last few words are read again as one run of taps: a space that was meant as a letter, a letter that was meant as the space, and words that only make sense together are put right.", prefs.kbPhrase,
+        more = "Works like swipe typing, for taps. Needs Fix earlier words. Changes come with the same flash and Undo.") { prefs.kbPhrase = it }
     sw("Check the sentence when I pause", "Words that look wrong get an underline, and the likeliest fix is offered on the bar.", prefs.kbProof,
         more = "The underline shows in apps that draw them (most texting and email apps); tap the word there for the suggestion. The bar's offer works everywhere.") { prefs.kbProof = it }
     sw("Learn from my notes", "Words and phrases in your voice notes count like the ones you dictate.", prefs.kbNotes,

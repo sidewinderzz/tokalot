@@ -230,3 +230,47 @@ class SpaceReachTest {
         assertFalse(KeyboardLearn.joinFits("ca", 'n', "zzq", words, null))
     }
 }
+
+/** The last few words read again as one run of taps: see [TapDecoder]. Cases from phone tests. */
+class TapDecoderTest {
+    private fun decoder() = TapDecoder(SmartAutocorrectTest.words, SmartAutocorrectTest.model, SmartAutocorrectTest.ac())
+    private fun pieces(s: String) = s.split(' ').map { TapDecoder.Piece(if (it == "I") "i" else it, it) }
+    private fun read(before: String, typed: String, d: TapDecoder = decoder()) =
+        d.decode(if (before.isEmpty()) emptyList() else before.split(' '), pieces(typed))
+
+    @Test fun aSpaceThatWasALetter() {
+        read("it", "was a solutely")!!.let { assertEquals("a solutely", it.from); assertEquals("absolutely", it.to); assertEquals(Autocorrect.Why.SPACE, it.why) }
+        read("they ate the markers and", "drank the I k")!!.let { assertEquals("I k", it.from); assertEquals("ink", it.to) }
+        read("and", "i ha e")!!.let { assertEquals("ha e", it.from); assertEquals("have", it.to) }
+        // Two of them in one word.
+        read("of the day", "i was ha I g")!!.let { assertEquals("ha I g", it.from); assertEquals("having", it.to) }
+    }
+
+    @Test fun aWordWrongAtEveryKeyIsReadWithItsNeighbours() {
+        read("when i was", "walking to hi to")!!.let { assertEquals("hi", it.from); assertEquals("go", it.to); assertEquals(Autocorrect.Why.BACK, it.why) }
+        read("what i was wanting to", "do with mj life")!!.let { assertEquals("mj", it.from); assertEquals("my", it.to) }
+    }
+
+    @Test fun goodTypingIsLeftAlone() {
+        for (s in listOf("see you at the game", "i said hi to her", "we can go to the store", "thanks a lot for that", "plan b is to wait", "he is on the way now")) {
+            val w = s.split(' ')
+            for (n in 2..w.size) assertNull(s, read(w.subList(0, maxOf(0, n - TapDecoder.WINDOW)).joinToString(" "), w.subList(maxOf(0, n - TapDecoder.WINDOW), n).joinToString(" ")))
+        }
+    }
+
+    @Test fun namesNumbersAndKeptWordsAreNotTouched() {
+        // A capital mid-sentence is a name; a word the user put back is theirs.
+        assertNull(read("i saw", "Hte dog and"))
+        val d = decoder().also { it.keep = { w -> w == "solutely" } }
+        assertNull(read("it", "was a solutely", d))
+        // Gentle never changes earlier words.
+        val g = decoder().also { Strength.GENTLE.apply(SmartAutocorrectTest.ac(), null, it) }
+        assertNull(read("it", "was a solutely", g))
+    }
+
+    @Test fun aStoppedReadingGivesNothing() {
+        val d = decoder().also { it.stop = { true } }
+        assertNull(read("it", "was a solutely", d))
+    }
+}
+

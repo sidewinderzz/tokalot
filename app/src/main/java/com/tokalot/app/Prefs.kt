@@ -210,7 +210,7 @@ class Prefs(ctx: Context) {
             "keyboardSymbolHints" to "kb_symbol_hints", "keyboardSound" to "kb_sound", "keyboardVibrate" to "kb_vibrate",
             "keyboardPopup" to "kb_popup", "keyboardClipboard" to "kb_clipboard", "keyboardClipSuggest" to "kb_clip_suggest",
             "keyboardScreenshots" to "kb_screenshots", "keyboardCodes" to "kb_codes",
-            "keyboardSmart" to "kb_smart", "keyboardFixBack" to "kb_retro", "keyboardProof" to "kb_proof", "keyboardNotes" to "kb_notes",
+            "keyboardSmart" to "kb_smart", "keyboardFixBack" to "kb_retro", "keyboardPhrase" to "kb_phrase", "keyboardProof" to "kb_proof", "keyboardNotes" to "kb_notes",
             "keyboardAppStyle" to "kb_app_style", "keyboardDiary" to "kb_diary", "keyboardConversation" to "kb_convo",
             "keyboardSyncHabits" to "kb_sync_counts", "keyboardStrengthAuto" to "kb_strength_auto",
             "headsetMic" to "headset_mic", "headsetMicAll" to "headset_mic_all",
@@ -496,6 +496,7 @@ class Prefs(ctx: Context) {
             "keyboardHeight" to kbHeight,
             "keyboardSmart" to kbSmart,
             "keyboardFixBack" to kbRetro,
+            "keyboardPhrase" to kbPhrase,
             "keyboardProof" to kbProof,
             "keyboardNotes" to kbNotes,
             "keyboardAppStyle" to kbAppStyle,
@@ -697,6 +698,10 @@ class Prefs(ctx: Context) {
         get() = sp.safeBoolean("kb_smart", true)
         set(v) = sp.edit().putBoolean("kb_smart", v).apply()
     /** A word already typed is fixed once the words after it show what was meant (see SentenceCheck). */
+    /** Fix earlier words also reads the last few words' taps again as one (a space that was a letter, a letter that was the space). */
+    var kbPhrase: Boolean
+        get() = sp.safeBoolean("kb_phrase", true)
+        set(v) = sp.edit().putBoolean("kb_phrase", v).apply()
     var kbRetro: Boolean
         get() = sp.safeBoolean("kb_retro", true)
         set(v) = sp.edit().putBoolean("kb_retro", v).apply()

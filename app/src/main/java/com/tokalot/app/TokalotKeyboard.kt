@@ -213,6 +213,8 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     private var glide: Glide? = null
     /** The second look at words already typed (see [SentenceCheck]); null without the language model. */
     private var check: SentenceCheck? = null
+    private var decoder: TapDecoder? = null
+    private var phrases = false
     /** The language model is used in this text box (Settings › Keyboard › Smart autocorrect, and not a password). */
     private var smart = false
     /** Earlier words may be fixed here, and the sentence read again on a pause. */
@@ -230,6 +232,11 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     private val sessionKeep = HashSet<String>()
     /** The last few words tapped out and where their taps landed, for [SentenceCheck]. */
     private val recent = ArrayDeque<SentenceCheck.Typed>()
+    /** The last words typed with a space after each, as they were tapped and as they stand: what [TapDecoder] reads again. */
+    private val pieces = ArrayDeque<TapDecoder.Piece>()
+    /** Where the last tap landed, in key widths and rows (the space bar's own tap is kept with the word it ended). */
+    private var tapX = Float.NaN
+    private var tapY = Float.NaN
     /** Suspect words already underlined or offered in this text box. */
     private val proofSeen = HashSet<String>()
     @Volatile private var backGen = 0
@@ -449,10 +456,13 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
                 a.keep = { typed -> learnLog?.keeps(typed) == true }
                 a.ownFix = { typed -> learnLog?.fixFor(typed) }
             }
-            check = null
+            check = null; decoder = null
         }
         if (check == null) check = model?.let { m -> ac?.let { a -> SentenceCheck(w, m, a).also { c ->
             c.keep = { word -> learnLog?.keeps(word) == true || word in sessionKeep }
+        } } }
+        if (decoder == null) decoder = model?.let { m -> ac?.let { a -> TapDecoder(w, m, a).also { d ->
+            d.keep = { word -> learnLog?.keeps(word) == true || word in sessionKeep }
         } } }
         absorbCounts()
         fitApp()
@@ -560,7 +570,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         main.removeCallbacks(proofTick)
         backGen++
         synchronized(LOCK) { sessionKeep.clear() }
-        recent.clear(); proofSeen.clear()
+        recent.clear(); proofSeen.clear(); pieces.clear()
         reach = null
         hands.gap()
     }
@@ -598,6 +608,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         pkg = info.packageName
         smart = predictive && prefs.kbSmart
         fixBack = smart && autocorrect && prefs.kbRetro
+        phrases = fixBack && prefs.kbPhrase
         proof = smart && plainBox && prefs.kbProof
         diary = personal && prefs.kbDiary
         fitApps = personal && prefs.kbAppStyle
@@ -783,6 +794,10 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         if (emojiMode == EmojiMode.SEARCH) { searchKey(code); return }
         if (code != KeyCode.SHIFT) { dropNotice(); if (code != KeyCode.DELETE) undone = null }
         lastTouch = SystemClock.uptimeMillis()
+        val page = kv?.page
+        if (page != null && page.kind == PageKind.LETTERS && page.unit > 0f && !x.isNaN() && (x != 0f || y != 0f)) {
+            tapX = x / page.unit; tapY = (y - page.lettersTop) / page.rowHeight - 0.5f
+        } else { tapX = Float.NaN; tapY = Float.NaN }
         when (code) {
             KeyCode.SHIFT -> shiftAuto = false
             KeyCode.DELETE -> delete()
@@ -921,6 +936,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
             ic.deleteSurroundingText(was.final.length + 1, 0)
             forgetUse(was.final, was.prev, was.prev2)
             if (recent.lastOrNull()?.word == was.final) recent.removeLast()
+            if (pieces.lastOrNull()?.shown == was.final) pieces.removeLast() else pieces.clear()
             lastCorrection = null
             word.append(was.typed).append(was.letter)
             repeat(word.length) { xs += Float.NaN; ys += Float.NaN }
@@ -979,6 +995,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         main.removeCallbacks(proofTick)
         backGen++ // a look back still running is for text that is changing
         reach = null
+        pieces.clear()
         val c = lastCorrection
         lastCorrection = null
         spaceTyped = false
@@ -1124,6 +1141,12 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
             recent += SentenceCheck.Typed(final, if (taps) xs.toFloatArray() else null, if (taps) ys.toFloatArray() else null)
             while (recent.size > 6) recent.removeFirst()
         }
+        // For the decoder: only a run of tapped words with a space after each. Anything else starts the run again.
+        if (sep == " " && !glided && !final.contains(' ') && typed.isNotEmpty() && typed != resumedAs) {
+            val known = xs.size == typed.length && xs.none { it.isNaN() }
+            pieces += TapDecoder.Piece(typed, final, if (known) xs.toFloatArray() else null, if (known) ys.toFloatArray() else null, tapX, tapY)
+            while (pieces.size > TapDecoder.WINDOW) pieces.removeFirst()
+        } else pieces.clear()
         if (final != typed && !final.contains(' ')) {
             fixes.remove(final)
             fixes[final] = typed
@@ -1170,6 +1193,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         ic.deleteSurroundingText(whole.length, 0)
         forgetUse(r.final, r.prev, r.prev2)
         if (recent.lastOrNull()?.word == r.final) recent.removeLast()
+        if (pieces.lastOrNull()?.shown == r.final) pieces.removeLast() else pieces.clear()
         word.setLength(0); word.append(r.typed).append(letter).append(second)
         xs.clear(); ys.clear()
         repeat(word.length) { xs += Float.NaN; ys += Float.NaN }
@@ -1279,7 +1303,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
             val apps = appStyle
             val fit = fitApps && apps != null
             val s = if (fit && prefs.kbStrengthAuto) apps!!.strength(pkg, base) else base
-            s.apply(a, check)
+            s.apply(a, check, decoder)
             a.formal = fit && apps!!.formal(pkg, prefs.styleFor(AppContext.categorize(pkg, prefs)))
         }
     }
@@ -1358,7 +1382,33 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         val sentence = typedSentence(spans)
         val gen = ++backGen
         val box = session
+        // The last few words as one stream of taps: the pieces still remembered that are the sentence's last words.
+        val d = decoder?.takeIf { phrases && before.endsWith(' ') }
+        var m = 0
+        if (d != null) {
+            val run = pieces.toList()
+            while (m < minOf(run.size, spans.size) && run[run.size - 1 - m].shown == spans[spans.size - 1 - m].word) m++
+            // Only words with one space between them: the run stops at anything else.
+            var k = 1
+            while (k < m && before.substring(spans[spans.size - 1 - k].end, spans[spans.size - k].start) == " ") k++
+            m = minOf(m, k)
+        }
+        val window = if (m > 0) pieces.toList().takeLast(m) else emptyList()
+        val lead = spans.subList(0, spans.size - m).map { it.word }
         reader.execute {
+            if (d != null && window.isNotEmpty()) {
+                d.lock = LOCK; d.stop = { gen != backGen }
+                val r = runCatching { d.decode(lead, window) }
+                    .onFailure { android.util.Log.w("TokalotKeyboard", "reading the taps again failed", it) }.getOrNull()
+                if (r != null) {
+                    main.post {
+                        if (gen != backGen || box != session || instance !== this || busy()) return@post
+                        val span = spans[spans.size - m + r.first]
+                        if (fixEarlier(before.substring(span.start), r.from, r.to, r.why)) pieces.clear()
+                    }
+                    return@execute
+                }
+            }
             val fix = read(c, sentence, maxOf(0, spans.size - 1 - SentenceCheck.AFTER) until spans.size - 1, gen)
                 ?.filter { it.sure }?.maxByOrNull { it.gain } ?: return@execute
             main.post {
@@ -1384,15 +1434,16 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
      * Changes the word [from], which starts [tail] (the text from that word to where the cursor was when it was
      * read), into [to], and offers Undo. Nothing happens if that text is no longer just before the cursor.
      */
-    private fun fixEarlier(tail: String, from: String, to: String, why: String) {
-        val ic = currentInputConnection ?: return
-        val now = ic.getTextBeforeCursor(SENTENCE_CHARS, 0)?.toString() ?: return
+    private fun fixEarlier(tail: String, from: String, to: String, why: String): Boolean {
+        val ic = currentInputConnection ?: return false
+        val now = ic.getTextBeforeCursor(SENTENCE_CHARS, 0)?.toString() ?: return false
+        val one = !from.contains(' ') && !to.contains(' ')
         val at = now.lastIndexOf(tail)
         // Only a little may have been typed since, all of it after the word.
-        if (at < 0 || now.length - at - tail.length > 24 || !now.startsWith(from, at)) return
-        if (!swap(ic, now.length - at, from, to, flash = true)) return
+        if (at < 0 || now.length - at - tail.length > 24 || !now.startsWith(from, at)) return false
+        if (!swap(ic, now.length - at, from, to, flash = true)) return false
         val entry = synchronized(LOCK) {
-            if (personal) { history?.unused(from, null); history?.used(to, null) }
+            if (personal && one) { history?.unused(from, null); history?.used(to, null) }
             if (fitApps) appStyle?.fixed(pkg)
             if (diary) fixLog?.add(System.currentTimeMillis(), pkg, from, to, why) else null
         }
@@ -1403,13 +1454,14 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
             if (i < 0 || !swap(c, text.length - i, to, from, flash = false)) return@offer
             synchronized(LOCK) {
                 // Put back: left alone for the rest of this text box. Only noted, as with any undo; twice and it stays.
-                sessionKeep += from.lowercase()
-                if (personal) { learnLog?.undid(from); history?.unused(to, null); history?.used(from, null) }
+                for (w in from.lowercase().split(' ')) sessionKeep += w
+                if (personal && one) { learnLog?.undid(from); history?.unused(to, null); history?.used(from, null) }
                 if (fitApps) appStyle?.undid(pkg)
                 fixLog?.undone(entry)
             }
             if (fitApps) fitApp()
         }
+        return true
     }
 
     /** Where [w] last stands in [text] as a whole word (not part of another), or -1. */

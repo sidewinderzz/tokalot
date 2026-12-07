@@ -29,9 +29,9 @@ class SentenceModel(val net: NextWordModel, usualBytes: ByteArray?) {
         const val USUAL_STEP = 8f
         /** The most words of a sentence that are read: older ones barely matter and typing a long one stays fast. */
         const val MAX_WORDS = 24
-        private const val KEEP = 96
+        private const val KEEP = 160
         /** How many of the kept contexts keep their full list of next-word scores (about 95 kB each). */
-        private const val KEEP_SCORES = 40
+        private const val KEEP_SCORES = 64
 
         /**
          * The words of the sentence that ends [before] (the text before the word being typed), oldest first:
