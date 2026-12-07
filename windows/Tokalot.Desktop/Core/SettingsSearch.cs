@@ -93,7 +93,8 @@ public static class SettingsSearch
         ["Skip silence"] = "also in each note's ⋮ menu",
         ["Skip ums"] = "also in each note's ⋮ menu",
         ["Playback speed"] = "also the speed button on a note",
-        ["Auto speed"] = "also the speed button on a note",
+        ["Auto speed"] = "also the speed button and ⋮ menu on a note",
+        ["Auto speed aims for"] = "also the speed button and ⋮ menu on a note",
         ["Summary length"] = "also on a note's Summary card",
     };
 

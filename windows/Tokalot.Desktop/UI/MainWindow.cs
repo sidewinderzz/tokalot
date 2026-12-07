@@ -1549,6 +1549,7 @@ public sealed class MainWindow : Window
             ums.Click += (_, _) => NoteSetForThis(id, "skipUms", !NoteSkipUms(id), S.NoteSkipUms);
             menu.Items.Add(silence);
             menu.Items.Add(ums);
+            NoteSpeedItems(menu);
         }
         var tagsItem = new MenuItem { Header = "Tags…" };
         tagsItem.Click += (_, _) => EditTags(id);
@@ -1977,19 +1978,56 @@ public sealed class MainWindow : Window
         else if (noteSpeedLabel != null) noteSpeedLabel.Text = NoteSpeedText;
     }
 
+    /** Auto speed on or off, from the speed drawer or a note's ⋮ menu (the same setting as Settings › Notes). */
+    private void NoteSetAuto(bool on)
+    {
+        S.NoteAutoSpeed = on;
+        S.Save();
+        noteAutoNow = Math.Max(1, S.NoteSpeed);
+        noteAutoAt = default;
+        if (!on) NotePlayer.SetSpeed(S.NoteSpeed);
+        playerHost.Child = NotePlayerBar();
+    }
+
+    private void NoteSetTargetWpm(int w)
+    {
+        S.NoteTargetWpm = w;
+        S.Save();
+        noteAutoAt = default;
+        playerHost.Child = NotePlayerBar();
+    }
+
+    /** A voice note's ⋮ menu: Auto speed and the pace it aims for, without opening the speed drawer. */
+    private void NoteSpeedItems(ContextMenu menu)
+    {
+        var auto = new MenuItem { Header = "Auto speed", IsCheckable = true };
+        auto.Click += (_, _) => NoteSetAuto(!S.NoteAutoSpeed);
+        var aim = new MenuItem { Header = "Auto speed aims for" };
+        var paces = NoteMedia.TargetWpm.Select(w =>
+        {
+            var item = new MenuItem { Header = $"{w} words a minute", IsCheckable = true };
+            item.Click += (_, _) => NoteSetTargetWpm(w);
+            aim.Items.Add(item);
+            return (w, item);
+        }).ToList();
+        // The speed drawer can change these while the page stays open, so they're read again each time it opens.
+        void Fresh()
+        {
+            auto.IsChecked = S.NoteAutoSpeed;
+            aim.IsEnabled = S.NoteAutoSpeed;
+            foreach (var (w, item) in paces) item.IsChecked = w == S.NoteTargetWpm;
+        }
+        Fresh();
+        menu.Opened += (_, _) => Fresh();
+        menu.Items.Add(auto);
+        menu.Items.Add(aim);
+    }
+
     /** Under the bar: the speed wheel, Auto speed, and the pace Auto aims for. */
     private UIElement NoteSpeedDrawer()
     {
         var wheel = SpeedWheel(S.NoteSpeed, NotePickSpeed);
-        var auto = Ui.SettingRow("Auto speed", "Speeds up where the talking is slow, never below 1×", Ui.Switch(S.NoteAutoSpeed, on =>
-        {
-            S.NoteAutoSpeed = on;
-            S.Save();
-            noteAutoNow = Math.Max(1, S.NoteSpeed);
-            noteAutoAt = default;
-            if (!on) NotePlayer.SetSpeed(S.NoteSpeed);
-            playerHost.Child = NotePlayerBar();
-        }));
+        var auto = Ui.SettingRow("Auto speed", "Speeds up where the talking is slow, never below 1×", Ui.Switch(S.NoteAutoSpeed, NoteSetAuto));
         auto.Margin = new Thickness(0, 0, 0, 4);
         var side = Ui.Stack(auto);
         if (S.NoteAutoSpeed)
@@ -1998,7 +2036,7 @@ public sealed class MainWindow : Window
             foreach (var w in NoteMedia.TargetWpm)
             {
                 var item = new MenuItem { Header = $"{w} words a minute", IsCheckable = true, IsChecked = w == S.NoteTargetWpm };
-                item.Click += (_, _) => { S.NoteTargetWpm = w; S.Save(); playerHost.Child = NotePlayerBar(); };
+                item.Click += (_, _) => NoteSetTargetWpm(w);
                 menu.Items.Add(item);
             }
             Border pace = null!;
