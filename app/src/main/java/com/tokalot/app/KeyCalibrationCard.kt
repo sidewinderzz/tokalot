@@ -145,7 +145,7 @@ internal fun MainActivity.calibrationTest() {
         ), lp().margins(this, t = 6))
     }
     val step = text("", 13f, C.SUB)
-    val sentence = text("", 20f).apply { typeface = C.serif(this@calibrationTest) }
+    val sentence = text("", 20f).apply { typeface = Fonts.serif(this@calibrationTest) }
     val field = field("Type the sentence here").apply {
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
         setSingleLine()
