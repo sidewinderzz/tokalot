@@ -70,6 +70,17 @@ class LiveTest {
         while (count <= audio.size) { live.feed(count, lastVoice(count), ::take); count += r / 4 }
     }
 
+    @Test fun progressShowsThePiecesInOrderAsTheyComeBack() {
+        // The second piece comes back before the first: nothing new is shown until the first is in.
+        val live = LiveStt { piece, _ -> Thread.sleep(if (piece.size > r * 11.1 && piece.size < r * 11.5) 300L else 20L); "p${piece.size / (r / 4)}" }
+        val seen = java.util.concurrent.CopyOnWriteArrayList<String>()
+        live.onProgress = { seen.add(it) }
+        record(live)
+        Thread.sleep(800)
+        // All three were sent at once, so the first one coming back last releases them all together.
+        assertEquals(listOf("p45 p48 p44"), seen.toList())
+    }
+
     @Test fun piecesAreSentWhileTalkingAndJoinedInOrder() {
         val live = LiveStt { piece, _ -> Thread.sleep(20); "Piece of %.2f seconds.".format(java.util.Locale.US, piece.size / r.toDouble()) }
         record(live)

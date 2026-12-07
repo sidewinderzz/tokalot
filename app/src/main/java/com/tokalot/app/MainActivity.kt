@@ -1032,6 +1032,20 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         c.addView(row(texts, action))
+        // The words so far, while talking and until the clean text is ready (see LiveDraft).
+        if (AppMic.state != AppMic.State.IDLE) {
+            val words = text(AppMic.draftText, 16f).apply {
+                setPadding(0, dp(10), 0, 0)
+                visibility = if (AppMic.draftText.isBlank()) View.GONE else View.VISIBLE
+            }
+            c.addView(words)
+            AppMic.onDraft = { t ->
+                if (words.isAttachedToWindow) {
+                    words.text = t
+                    words.visibility = if (t.isBlank()) View.GONE else View.VISIBLE
+                }
+            }
+        }
         when (AppMic.state) {
             AppMic.State.IDLE -> sub.text = if (firstTry) "Tap Record and say a sentence. It shows up below, ready to copy." +
                 (if (setupComplete()) "" else " The mic button in other apps comes once setup is done.") else "Talk, then tap Stop. The text is copied and saved below. Or share a voice message or audio file to Tokalot."

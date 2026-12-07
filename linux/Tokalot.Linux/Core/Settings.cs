@@ -86,6 +86,8 @@ public sealed class Settings
     public bool QuickSkip { get; set; }
     /** Send long dictations to the speech service in pieces while they are still being spoken. */
     public bool LiveStt { get; set; } = true;
+    /** Show the words in the pill while the user is still talking (the pieces from LiveStt, for now). */
+    public bool LiveWords { get; set; } = true;
     /** Which on-device model to use: "base", "small" or "turbo" (see ModelManager.All). */
     public string LocalModel { get; set; } = "base";
     /**

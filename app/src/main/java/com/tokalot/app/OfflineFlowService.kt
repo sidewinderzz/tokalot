@@ -222,6 +222,7 @@ class OfflineFlowService : AccessibilityService() {
         handler.removeCallbacksAndMessages(null)
         button?.animate()?.cancel()
         takeLive()?.cancel()
+        endDraft()
         handler.removeCallbacks(learnLook)
         if (recorder.isRecording) recorder.stop()
         RecordingService.stop(this)
@@ -844,7 +845,7 @@ class OfflineFlowService : AccessibilityService() {
 
     private fun setState(s: State) {
         state = s
-        if (s == State.IDLE) manual = null
+        if (s == State.IDLE) { manual = null; endDraft() }
         button?.contentDescription = describe(s)
         // A normal transcription takes a second or two; only offer to cancel when it drags on.
         handler.removeCallbacks(showCancel)
@@ -1157,8 +1158,8 @@ class OfflineFlowService : AccessibilityService() {
                 if (recorder.start(mic) { HeadsetMic.release(this) }) {
                     if (mic != null) toast("Recording with ${mic.productName.toString().ifBlank { "the headset" }}")
                     else if (headset) toast("Couldn't reach the headset mic. Using the phone's.")
-                    live = dictation.newLive()
-                    if (live != null) handler.postDelayed(liveFeed, 300)
+                    draftText = ""
+                    draft = LiveDraft(this, recorder, dictation.newLive()) { showCaption(it) }.also { it.start() }
                     setState(State.RECORDING)
                     Haptics.play(this, Haptics.Kind.START)
                     when {
@@ -1257,21 +1258,76 @@ class OfflineFlowService : AccessibilityService() {
         handler.post(ringTick)
     }
 
-    /** Long dictations: the part said so far is sent for transcription at each pause (see [LiveStt]). */
-    private var live: LiveStt? = null
-    private val liveFeed = object : Runnable {
-        override fun run() {
-            val l = live ?: return
-            if (state != State.RECORDING) return
-            l.feed(recorder.count, recorder.lastVoiceSample, recorder::snapshot)
-            handler.postDelayed(this, 300)
-        }
-    }
+    /**
+     * The words shown above the button while the user talks (see [LiveDraft]). Long dictations are also sent for
+     * transcription at each pause ([LiveStt]), and the draft owns those pieces until the recording stops.
+     */
+    private var draft: LiveDraft? = null
+    /** The last draft shown, kept after the dictation ends so a failed one can still hand it over. */
+    private var draftText = ""
 
     /** Takes the pieces sent so far out of the recording loop; the caller either uses them or cancels them. */
-    private fun takeLive(): LiveStt? {
-        handler.removeCallbacks(liveFeed)
-        return live.also { live = null }
+    private fun takeLive(): LiveStt? = draft?.stopRecording()
+
+    private fun endDraft() {
+        draft?.close()
+        draft = null
+        removeCaption()
+    }
+
+    // The draft sits in a dark caption above (or below) the button, the same look as the undo bubble.
+    // It can't be touched, so it never gets in the way of the app underneath.
+    private var caption: TextView? = null
+    private var captionParams: WindowManager.LayoutParams? = null
+
+    private fun showCaption(text: String) {
+        if (state != State.RECORDING && state != State.WORKING) return
+        draftText = text
+        if (text.isBlank()) return
+        val bp = params ?: return
+        if (!attached) return
+        val dm = resources.displayMetrics
+        val tv = caption ?: TextView(this).apply {
+            setTextColor(BUBBLE_TEXT)
+            textSize = 14f
+            maxLines = 3
+            ellipsize = TextUtils.TruncateAt.START // the newest words stay in view
+            background = bubbleBackground()
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        tv.text = text
+        val maxW = minOf(dm.widthPixels - dp(32), dp(320))
+        tv.maxWidth = maxW
+        tv.measure(View.MeasureSpec.makeMeasureSpec(maxW, View.MeasureSpec.AT_MOST), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+        val p = captionParams ?: overlayParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT).also {
+            it.flags = it.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            captionParams = it
+        }
+        if (bp.x + winW / 2 > dm.widthPixels / 2) {
+            p.gravity = Gravity.TOP or Gravity.END
+            p.x = maxOf(dp(16), dm.widthPixels - bp.x - winW)
+        } else {
+            p.gravity = Gravity.TOP or Gravity.START
+            p.x = maxOf(dp(16), bp.x)
+        }
+        val above = bp.y - tv.measuredHeight - dp(4)
+        p.y = if (above > dp(40)) above else bp.y + winH + dp(4)
+        try {
+            if (caption == null) { wm.addView(tv, p); caption = tv } else wm.updateViewLayout(tv, p)
+        } catch (_: Exception) {}
+    }
+
+    private fun removeCaption() {
+        caption?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+        caption = null
+    }
+
+    /** The dictation couldn't finish: the rough draft, if there was one, is copied so it isn't lost. */
+    private fun copyDraft(rough: String): Boolean {
+        if (rough.isBlank()) return false
+        getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Tokalot", rough))
+        return true
     }
 
     private fun cancel() {
@@ -1354,14 +1410,19 @@ class OfflineFlowService : AccessibilityService() {
         val spot = if (mode == Manual.NOTE) null else cursorSpot()
         dictation.process(samples, targetApp, sparse = !heard, live = early, spot = spot, onDevice = local,
             noteMode = mode == Manual.NOTE, plans = true) { outcome, err ->
+            val rough = draftText
             setState(State.IDLE)
             when {
                 // Nothing is typed; the recording is in the app's history with a Transcribe button.
-                err == Dictation.CANCELLED -> { Haptics.play(this, Haptics.Kind.CANCEL); toast("Cancelled") }
-                err == Dictation.TIMED_OUT -> {
-                    Haptics.play(this, Haptics.Kind.ERROR); toast("Timed out. Open Tokalot to try it again.")
+                err == Dictation.CANCELLED -> {
+                    Haptics.play(this, Haptics.Kind.CANCEL)
+                    toast(if (copyDraft(rough)) "Cancelled. The rough draft is copied." else "Cancelled")
                 }
-                err != null -> { Haptics.play(this, Haptics.Kind.ERROR); toast(err) }
+                err == Dictation.TIMED_OUT -> {
+                    Haptics.play(this, Haptics.Kind.ERROR)
+                    toast(if (copyDraft(rough)) "Timed out. The rough draft is copied; open Tokalot to try again." else "Timed out. Open Tokalot to try it again.")
+                }
+                err != null -> { Haptics.play(this, Haptics.Kind.ERROR); toast(if (copyDraft(rough)) "$err The rough draft is copied." else err) }
                 outcome == null || outcome.text.isEmpty() -> {
                     Haptics.play(this, Haptics.Kind.ERROR); toast("Didn't catch anything")
                 }

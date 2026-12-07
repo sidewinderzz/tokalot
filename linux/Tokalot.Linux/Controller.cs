@@ -76,7 +76,11 @@ public sealed class Controller : IDisposable
     /** Re-reads the indicator's style, edge and idle visibility (after a Settings change). */
     public void RefreshIndicator() => indicator.ApplySettings();
 
-    private void Say(string text, int ms) => pill.FlashNear(text, indicator.ScreenBounds, indicator.Dock, ms);
+    private void Say(string text, int ms)
+    {
+        wordsShown = false; // the message takes the pill's place
+        pill.FlashNear(text, indicator.ScreenBounds, indicator.Dock, ms);
+    }
 
     /** A reminder of how hands-free works. It has an X; once closed it never shows again (Settings can bring it back). */
     private void Hint(string text, int ms)
@@ -155,6 +159,8 @@ public sealed class Controller : IDisposable
         state = State.Recording;
         dictation.WarmUp();
         live = LiveStt.Usable(Settings.Current) ? new LiveStt(Settings.Current) : null;
+        draft = "";
+        if (live != null && Settings.Current.LiveWords) live.Progress = t => ui.Post(() => ShowWords(t));
         Sounds.Play(Sounds.Kind.Start);
         indicator.SetMode(IndicatorView.Mode.Listening);
         tick.Start();
@@ -238,6 +244,35 @@ public sealed class Controller : IDisposable
     }
 
     private LiveStt? live; // pieces of the current recording already sent for transcription
+
+    /** The words so far (Show words as I talk), and whether the pill is showing them. */
+    private string draft = "";
+    private bool wordsShown;
+
+    private void ShowWords(string text)
+    {
+        if (state is not (State.Recording or State.Processing) || text.Length == 0) return;
+        draft = text;
+        wordsShown = true;
+        pill.WordsNear(text, indicator.ScreenBounds, indicator.Dock);
+    }
+
+    /** The dictation is over: the words make way, unless a message has already replaced them. */
+    private void EndWords()
+    {
+        if (wordsShown) pill.FadeOut();
+        wordsShown = false;
+        draft = "";
+    }
+
+    /** A dictation that couldn't finish: the words shown so far are copied, so they aren't lost. */
+    private async Task<string> CopyDraft()
+    {
+        if (draft.Length == 0) return "";
+        var t = draft;
+        draft = "";
+        return await TextInjector.Copy(t) ? " · rough draft copied" : "";
+    }
     private bool sessionCheck;       // a "is the screen locked" question is out
     private DateTime sessionAsked;
 
@@ -257,6 +292,7 @@ public sealed class Controller : IDisposable
         var samples = recorder.Stop();
         live?.Cancel();
         live = null;
+        EndWords();
         Reset();
         app = FoundApp();
         indicator.SetMode(IndicatorView.Mode.Idle);
@@ -378,6 +414,7 @@ public sealed class Controller : IDisposable
         {
             EndWork();
             state = State.Idle;
+            EndWords();
             App.Current.RefreshAfterDictation();
         }
     }
@@ -486,7 +523,7 @@ public sealed class Controller : IDisposable
         {
             indicator.SetMode(IndicatorView.Mode.Idle);
             Sounds.Play(Sounds.Kind.Cancel);
-            Say("Cancelled · the recording is in history", 2400);
+            Say("Cancelled · the recording is in history" + await CopyDraft(), 2400);
             dictation.KeepAudio(samples, null, "Cancelled", target, cancelled: true);
         }
         catch (Exception e)
@@ -495,13 +532,14 @@ public sealed class Controller : IDisposable
             App.Log("Dictation failed: " + e);
             indicator.SetMode(IndicatorView.Mode.Idle);
             Sounds.Play(Sounds.Kind.Error);
-            Say(message + " · the recording is in history", 4500);
+            Say(message + " · the recording is in history" + await CopyDraft(), 4500);
             dictation.KeepAudio(samples, null, message, target);
         }
         finally
         {
             EndWork();
             state = State.Idle;
+            EndWords();
             App.Current.RefreshAfterDictation();
         }
     }

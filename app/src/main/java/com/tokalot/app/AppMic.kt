@@ -29,6 +29,15 @@ object AppMic {
     /** Called on the main thread whenever [state] changes. */
     var onChange: (() -> Unit)? = null
 
+    /** The words so far while recording and transcribing (see [LiveDraft]); "" when there are none. */
+    var draftText = ""
+        private set
+
+    /** Called on the main thread when [draftText] changes, so Home can show it without redrawing everything. */
+    var onDraft: ((String) -> Unit)? = null
+
+    private var draft: LiveDraft? = null
+
     private val main = Handler(Looper.getMainLooper())
     private var recorder: Recorder? = null
     private var dictation: Dictation? = null
@@ -66,7 +75,10 @@ object AppMic {
         }
         recorder = r
         startedAt = SystemClock.elapsedRealtime()
-        (dictation ?: Dictation(app).also { dictation = it }).warmUp()
+        val d = dictation ?: Dictation(app).also { dictation = it }
+        draftText = ""
+        draft = LiveDraft(app, r, d.newLive()) { t -> draftText = t; onDraft?.invoke(t) }.also { it.start() }
+        d.warmUp()
         Haptics.play(app, Haptics.Kind.START)
         set(State.RECORDING)
     }
@@ -81,13 +93,16 @@ object AppMic {
         recorder = null
         Haptics.play(app, Haptics.Kind.STOP)
         val speech = r.speechSamples
+        val voiceEnd = r.lastVoiceSample
+        val early = draft?.stopRecording()
+        early?.lastVoice = voiceEnd
         val taken = r.stopMic()
         RecordingService.stop(app)
         set(State.WORKING)
         // A long recording is put together off the main thread.
         Thread {
             val audio = taken.audio()
-            main.post { transcribe(audio, speech) }
+            main.post { transcribe(audio, speech, early) }
         }.start()
     }
 
@@ -95,8 +110,8 @@ object AppMic {
         dictation?.cancel()
     }
 
-    private fun transcribe(audio: Recorder.Audio, speech: Int) {
-        if (state != State.WORKING) return
+    private fun transcribe(audio: Recorder.Audio, speech: Int, early: LiveStt?) {
+        if (state != State.WORKING) { early?.cancel(); return }
         val samples = audio.samples
         val heard = speech >= Recorder.SAMPLE_RATE * 3 / 10
         val problem = when {
@@ -106,17 +121,22 @@ object AppMic {
             else -> null
         }
         if (problem != null) {
+            early?.cancel()
             set(State.IDLE)
             Toast.makeText(app, problem, Toast.LENGTH_SHORT).show()
             return
         }
         val d = dictation ?: Dictation(app).also { dictation = it }
-        d.process(samples, null, sparse = !heard) { outcome, err ->
+        d.process(samples, null, sparse = !heard, live = early) { outcome, err ->
+            // When it couldn't finish, the rough draft is copied so nothing said is lost.
+            val rough = draftText
+            val copied = err != null && rough.isNotBlank()
+            if (copied) app.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Tokalot", rough))
             set(State.IDLE)
             when {
-                err == Dictation.CANCELLED -> Haptics.play(app, Haptics.Kind.CANCEL)
-                err == Dictation.TIMED_OUT -> { Haptics.play(app, Haptics.Kind.ERROR); toast("Timed out. It's on Home to try again.") }
-                err != null -> { Haptics.play(app, Haptics.Kind.ERROR); toast(err) }
+                err == Dictation.CANCELLED -> { Haptics.play(app, Haptics.Kind.CANCEL); if (copied) toast("Cancelled. The rough draft is copied.") }
+                err == Dictation.TIMED_OUT -> { Haptics.play(app, Haptics.Kind.ERROR); toast(if (copied) "Timed out. The rough draft is copied, and it's on Home to try again." else "Timed out. It's on Home to try again.") }
+                err != null -> { Haptics.play(app, Haptics.Kind.ERROR); toast(if (copied) "$err The rough draft is copied." else err) }
                 outcome == null || outcome.text.isEmpty() -> toast("Didn't catch anything")
                 else -> {
                     app.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Tokalot", outcome.text))
@@ -131,6 +151,7 @@ object AppMic {
 
     private fun set(s: State) {
         state = s
+        if (s == State.IDLE) { draft?.close(); draft = null; draftText = "" }
         onChange?.invoke()
     }
 }
