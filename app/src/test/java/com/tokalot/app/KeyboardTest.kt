@@ -271,6 +271,21 @@ class KeyboardTest {
         assertEquals(1 + family.length, TextSteps.move(text, 2, 1))
     }
 
+    @Test fun heldBackspaceSpeedsUp() {
+        // Steady for the first second or so, then quicker the longer it's held, and never past the fast rate.
+        assertEquals(TextSteps.REPEAT_SLOW, TextSteps.repeatDelay(400))
+        assertEquals(TextSteps.REPEAT_SLOW, TextSteps.repeatDelay(TextSteps.REPEAT_RAMP_FROM))
+        var last = TextSteps.REPEAT_SLOW
+        for (t in TextSteps.REPEAT_RAMP_FROM..TextSteps.REPEAT_RAMP_TO step 100) {
+            val d = TextSteps.repeatDelay(t)
+            assertTrue(d <= last)
+            last = d
+        }
+        assertTrue(TextSteps.repeatDelay(2100) < TextSteps.REPEAT_SLOW)
+        assertEquals(TextSteps.REPEAT_FAST, TextSteps.repeatDelay(TextSteps.REPEAT_RAMP_TO))
+        assertEquals(TextSteps.REPEAT_FAST, TextSteps.repeatDelay(60_000))
+    }
+
     @Test fun deleteSlideWords() {
         assertEquals("kitchen ".length, TextSteps.wordsBack("the kitchen ", 1))
         assertEquals("the kitchen ".length, TextSteps.wordsBack("the kitchen ", 2))

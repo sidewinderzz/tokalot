@@ -1032,7 +1032,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         val selected = ic.getSelectedText(0)
         if (!selected.isNullOrEmpty()) {
             ic.commitText("", 1)
-            if (predictive) resumeAt(ic)
+            if (predictive && kv?.deleteHeld != true) resumeAt(ic)
         } else {
             // An ordinary character is taken out directly, so what's read back straight after is the text
             // without it. A delete key press reaches the app a moment later than that read: the word picked up
@@ -1043,7 +1043,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
             val last = ic.getTextBeforeCursor(1, 0)?.lastOrNull()
             if (last != null && (last in ' '..'~' || last.isLetterOrDigit() && !last.isSurrogate())) {
                 ic.deleteSurroundingText(1, 0)
-                if (predictive) resumeAt(ic)
+                if (predictive && kv?.deleteHeld != true) resumeAt(ic)
             } else sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
         }
         updateShift()
@@ -1897,6 +1897,8 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         k.message = null
         k.cancelable = false
         k.chips = false
+        // Backspace held down: every letter gone would be a new search and a new bar. It waits for the finger.
+        if (k.deleteHeld) { bar(emptyList(), -1); return }
         // Things to paste go on the bar until used or typing starts: a code that just came in a text, a new
         // screenshot or copied picture, and something just copied.
         val paste = if (word.isEmpty() && !password) pasteChips() else emptyList()
@@ -2162,6 +2164,14 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         showStrip()
     }
 
+    override fun onDeleteHoldEnd() {
+        lastTouch = SystemClock.uptimeMillis()
+        // The word the cursor stopped in is picked up once, not at every letter on the way.
+        if (word.isEmpty() && predictive) currentInputConnection?.let { resumeAt(it) }
+        updateShift()
+        showStrip()
+    }
+
     /** Forgets any slide without touching the text (the text box is going away). */
     private fun endSlides() {
         cursorSlide = null
@@ -2171,7 +2181,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
 
     /** A backspace slide in progress: where it started, what's before that, and the selection it replaced. */
     private var slideAnchor = -1
-    private val EDGE_HINT = "Let go to delete everything"
+    private val EDGE_HINT = "Let go to delete all · slide back to keep"
     private var slideBefore = ""
     private var slideFromStart = 0
     private var slideFromEnd = 0

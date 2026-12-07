@@ -18,6 +18,9 @@ versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per 
 - New: Sync my typing habits. How often you type your most used words goes in your sync file, so another phone knows them too. Single words and counts only, never sentences.
 - A low tap on c, v, b or n no longer breaks a word in two ("ha e" for "have", "ha I g" for "having"). The sentence now helps decide between the letter and the space bar, pieces split by a stray space are put back together when the next letters show it was one word, and a space typed right after such a stray space puts the letter back instead of typing a period.
 - A short typo the keys can't explain ("mj" for "my") is fixed when the sentence is plainly waiting for a word one letter off.
+- Holding backspace now speeds up the longer you hold it.
+- New: slide up from backspace to clear the whole text box. Everything is picked first and the bar says so; let go to delete it, or slide back down to keep it. Deleted all · tap to undo brings it back.
+- While backspace is held, the bar stays quiet instead of searching for suggestions at every letter. They come back when you let go.
 - Key calibration now keeps a second map for one-handed typing. The keyboard tells one hand from two by the rhythm of your taps and switches between the maps by itself; Calibrate applies both.
 - Every new switch that keeps or shares anything is also on Settings › Privacy, and follows the privacy level you already picked.
 - Credits: the language model comes from OpenSwipe by Destin Moss (see Settings › About › Open-source licenses).

@@ -54,6 +54,8 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
          * the row, or the touch was taken away): the cursor and selection go back to where they were.
          */
         fun onSlideEnd(cancelled: Boolean)
+        /** The finger came off a backspace that was held down and repeating: the bar can catch up now. */
+        fun onDeleteHoldEnd()
         /** The bar: a suggestion's slot (0-2), [SLOT_MENU], [SLOT_MESSAGE] or [SLOT_CANCEL]. */
         fun onStrip(slot: Int)
         /** A suggestion on the bar was held. */
@@ -78,9 +80,10 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         private const val LONG_PRESS_MS = 380L
         private const val STRIP_LONG_MS = 500L
         private const val REPEAT_START_MS = 400L
-        private const val REPEAT_MS = 55L
         /** A slide along space or from backspace only starts this long after the touch, so a quick tap stays a tap. */
         private const val SLIDE_DELAY_MS = 200L
+        /** How far above backspace, in rows, the finger goes before a slide up picks everything. */
+        private const val DELETE_UP = 0.6f
     }
 
     // ------------------------------------------------------------------ what's shown
@@ -694,6 +697,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         var sliding = false   // space bar cursor slide
         var slideSteps = 0
         var deleting = false  // delete key word slide
+        var deleteUp = false  // delete key slid up: everything goes
         var deleteWords = 0
         var repeating = false
         var fired = false
@@ -708,13 +712,19 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     var glideEnabled = true
 
     private val longPress = Runnable { onLongPressTimeout() }
+    /** Backspace is held down and repeating: the bar stays quiet until the finger comes off. */
+    var deleteHeld = false
+        private set
+
     private val repeat = object : Runnable {
         override fun run() {
-            val p = pointers.values.firstOrNull { it.key?.code == KeyCode.DELETE && !it.deleting } ?: return
+            val p = pointers.values.firstOrNull { it.key?.code == KeyCode.DELETE && !it.deleting && !it.dead } ?: return
             p.repeating = true
             p.fired = true
+            deleteHeld = true
             listener.onKey(KeyCode.DELETE, 0f, 0f)
-            handler.postDelayed(this, REPEAT_MS)
+            // The longer it's held, the faster it goes.
+            handler.postDelayed(this, TextSteps.repeatDelay(SystemClock.uptimeMillis() - p.downAt))
         }
     }
 
@@ -777,6 +787,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
                     if (it.gliding) listener.onGlideEnd()
                     if (it.sliding || it.deleting) listener.onSlideEnd(cancelled = true)
                 }
+                if (deleteHeld) { deleteHeld = false; listener.onDeleteHoldEnd() }
                 handler.removeCallbacks(slideCheck)
                 pointers.clear()
                 menu = null
@@ -831,6 +842,18 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             p.gliding -> {
                 p.trail += x; p.trail += y
                 listener.onGlideMove(toPageX(x), toPageY(y))
+                invalidate()
+            }
+            // Slid up off backspace: everything in the text box is picked, and goes when the finger lifts.
+            // Coming back down onto the key keeps it all.
+            p.deleteUp -> if (y > pageY(key.y)) abandon(p)
+            key.code == KeyCode.DELETE && !p.deleting && abs(dy) > abs(dx) &&
+                y < pageY(key.y) - (pageY(key.y + key.h) - pageY(key.y)) * DELETE_UP -> {
+                p.deleting = true; p.deleteUp = true; p.fired = true
+                handler.removeCallbacks(longPress); handler.removeCallbacks(repeat)
+                deleteHeld = false
+                p.deleteWords = DELETE_ALL
+                listener.onDeleteSlide(DELETE_ALL, false)
                 invalidate()
             }
             (p.sliding || p.deleting) && strayed(key, y) -> abandon(p)
@@ -893,7 +916,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     private fun strayed(key: Key, y: Float) = y < pageY(key.y) - slideSlack || y > pageY(key.y + key.h) + slideSlack
 
     private fun abandon(p: Pointer) {
-        p.sliding = false; p.deleting = false
+        p.sliding = false; p.deleting = false; p.deleteUp = false
         p.dead = true; p.fired = true
         listener.onSlideEnd(cancelled = true)
         invalidate()
@@ -914,6 +937,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             p.gliding -> listener.onGlideEnd()
             p.sliding -> listener.onSlideEnd(cancelled = false)
             p.deleting -> listener.onDeleteSlide(p.deleteWords, true)
+            p.repeating -> { deleteHeld = false; listener.onDeleteHoldEnd() }
             !p.fired && !p.longDone -> fire(p)
         }
     }
