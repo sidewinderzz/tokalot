@@ -6,6 +6,13 @@ the text of each GitHub release. Add a "## <versionName>" section, newest first,
 versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per change.
 -->
 
+## 1.66 · 2026-12-07
+- Words now show up while you talk. On Android 13 and newer, the phone's own speech engine writes a rough draft as you speak, on the phone, with no signal needed. When you stop, the clean text replaces it.
+- With Tokalot Keyboard the draft goes right into the text box, underlined. The floating mic shows it in a small caption above the button, and Record shows it on Home.
+- On older phones, long dictations show what's come back from the speech service each time you pause.
+- If a dictation can't finish (no signal, timed out, cancelled while it works), the rough draft isn't lost: the keyboard leaves it in the box, and the floating mic and Record copy it.
+- Turn it off in Settings › Recording › Show words as I talk.
+
 ## 1.63 · 2026-11-21
 - Tapping the speed button under a voice note opens the speed wheel and leaves it open, instead of a row of buttons underneath. Drag anywhere on it, or tap a speed to pick it. Auto and 1× sit on top of the wheel, and a tap anywhere else closes it.
 - Dragging sideways changes speed too: right is faster, left is slower. That helps when the button is near the bottom of the screen and there's no room to drag down.

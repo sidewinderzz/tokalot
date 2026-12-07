@@ -345,6 +345,15 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         glide?.refreshWords()
     }
 
+    override fun onFinishInput() {
+        // Moving to another text box mid-dictation: the draft comes out of this one (it's still the current box here).
+        if (draftInBox) {
+            draftInBox = false
+            currentInputConnection?.let { it.setComposingText("", 1); it.finishComposingText() }
+        }
+        super.onFinishInput()
+    }
+
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
         session++
@@ -444,6 +453,8 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         shown = false
         OfflineFlowService.instance?.keyboardChanged()
         kv?.reset()
+        // Leaving the text box mid-dictation: the draft comes out of it, and the clean text is copied when it's ready.
+        dropDraft()
         if (micState == Mic.RECORDING) stopMic()
         commitWord() // or the app keeps the word underlined
         endSlides()
@@ -1938,6 +1949,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         recorder = r
         micState = Mic.RECORDING
         micSession = session
+        startDraft(r)
         dictation.warmUp()
         Haptics.play(this, Haptics.Kind.START)
         k.recording = true
@@ -1952,6 +1964,9 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         main.removeCallbacks(levelTick)
         Haptics.play(this, Haptics.Kind.STOP)
         val speech = r.speechSamples
+        val voiceEnd = r.lastVoiceSample
+        val early = draft?.stopRecording()
+        early?.lastVoice = voiceEnd
         val taken = r.stopMic()
         RecordingService.stop(this)
         micState = Mic.WORKING
@@ -1959,7 +1974,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         // A long recording is put together off the main thread so the keys stay responsive.
         Thread {
             val audio = taken.audio()
-            main.post { transcribe(audio, speech) }
+            main.post { if (micState == Mic.WORKING) transcribe(audio, speech, early) else early?.cancel() }
         }.start()
     }
 
@@ -1967,6 +1982,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         when (micState) {
             Mic.RECORDING -> {
                 main.removeCallbacks(levelTick)
+                dropDraft()
                 recorder?.stop()
                 recorder = null
                 RecordingService.stop(this)
@@ -1979,8 +1995,8 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         }
     }
 
-    private fun transcribe(audio: Recorder.Audio, speech: Int) {
-        if (micState != Mic.WORKING) return
+    private fun transcribe(audio: Recorder.Audio, speech: Int, early: LiveStt? = null) {
+        if (micState != Mic.WORKING) { early?.cancel(); return }
         val samples = audio.samples
         val heard = speech >= Recorder.SAMPLE_RATE * 3 / 10
         val problem = when {
@@ -1990,22 +2006,28 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
             else -> null
         }
         if (problem != null) {
+            early?.cancel()
+            dropDraft()
             micState = Mic.IDLE
             endBusy()
             if (problem.isNotEmpty()) notice(problem, 3000)
             return
         }
         val ic = currentInputConnection
+        // The spot is where the dictation starts, so the draft (still in the box) is left out.
         val spot = if (prefs.fitSentence && ic != null) {
-            TextTools.spot(ic.getTextBeforeCursor(AROUND, 0) ?: "", ic.getTextAfterCursor(AROUND, 0) ?: "")
+            TextTools.spot(draftBefore ?: ic.getTextBeforeCursor(AROUND, 0) ?: "", draftAfter ?: ic.getTextAfterCursor(AROUND, 0) ?: "")
         } else null
-        dictation.process(samples, currentInputEditorInfo?.packageName, sparse = !heard, spot = spot) { outcome, err ->
+        dictation.process(samples, currentInputEditorInfo?.packageName, sparse = !heard, live = early, spot = spot) { outcome, err ->
             micState = Mic.IDLE
             endBusy()
+            // When it couldn't finish, the rough draft stays in the box as typed text, so nothing said is lost.
+            val kept = err != null && keepDraft()
+            if (err == null) dropDraft()
             when {
-                err == Dictation.CANCELLED -> Haptics.play(this, Haptics.Kind.CANCEL)
-                err == Dictation.TIMED_OUT -> { Haptics.play(this, Haptics.Kind.ERROR); notice("Timed out. It's in Tokalot's history to try again.", 5000) }
-                err != null -> { Haptics.play(this, Haptics.Kind.ERROR); notice(err, 5000) }
+                err == Dictation.CANCELLED -> { Haptics.play(this, Haptics.Kind.CANCEL); if (kept) notice("Kept the rough draft", 3000) }
+                err == Dictation.TIMED_OUT -> { Haptics.play(this, Haptics.Kind.ERROR); notice("Timed out. ${if (kept) "Kept the rough draft. " else ""}It's in Tokalot's history to try again.", 5000) }
+                err != null -> { Haptics.play(this, Haptics.Kind.ERROR); notice(if (kept) "$err Kept the rough draft." else err, 5000) }
                 outcome == null || outcome.text.isEmpty() -> notice("Didn't catch anything", 3000)
                 else -> {
                     typeDictation(outcome.text, outcome.fitted)
@@ -2014,6 +2036,53 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
                 }
             }
         }
+    }
+
+    // ------------------------------------------------------------------ live draft
+
+    /** The words shown while talking (see [LiveDraft]); null when not dictating. */
+    private var draft: LiveDraft? = null
+    /** The draft is in the text box now, as underlined (composing) text. */
+    private var draftInBox = false
+    /** The text around the cursor when the mic started, to space the draft and fit the result. */
+    private var draftBefore: String? = null
+    private var draftAfter: String? = null
+
+    private fun startDraft(r: Recorder) {
+        draft?.close()
+        draftInBox = false
+        val ic = currentInputConnection
+        draftBefore = ic?.getTextBeforeCursor(AROUND, 0)?.toString()
+        draftAfter = ic?.getTextAfterCursor(AROUND, 0)?.toString()
+        draft = LiveDraft(this, r, dictation.newLive()) { showDraft(it) }.also { it.start() }
+    }
+
+    /** Puts the draft in the text box as underlined text, replacing the last one. */
+    private fun showDraft(text: String) {
+        if (micState == Mic.IDLE || !shown || session != micSession || text.isBlank()) return
+        val ic = currentInputConnection ?: return
+        val t = TextTools.pad(text, draftBefore?.lastOrNull(), draftAfter?.firstOrNull())
+        if (ic.setComposingText(t, 1)) draftInBox = true
+    }
+
+    /** Takes the draft back out of the text box, and stops it. */
+    private fun dropDraft() {
+        if (draftInBox) {
+            draftInBox = false
+            currentInputConnection?.let { it.setComposingText("", 1); it.finishComposingText() }
+        }
+        draft?.close()
+        draft = null
+    }
+
+    /** Leaves the draft in the text box as ordinary text. True when there was one to leave. */
+    private fun keepDraft(): Boolean {
+        val had = draftInBox && shown && session == micSession
+        if (draftInBox) currentInputConnection?.finishComposingText()
+        draftInBox = false
+        draft?.close()
+        draft = null
+        return had
     }
 
     /** Types a dictation at the cursor, fitted to the sentence around it, or copies it if the text box is gone. */

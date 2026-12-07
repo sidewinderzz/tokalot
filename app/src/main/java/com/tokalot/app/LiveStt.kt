@@ -1,6 +1,8 @@
 package com.tokalot.app
 
+import java.util.concurrent.Callable
 import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
 import java.util.concurrent.Future
 import kotlin.math.sqrt
 
@@ -82,7 +84,26 @@ class LiveStt(private val transcribe: (FloatArray, Call) -> String) {
     private val call = Call()
     private var sent = 0 // samples already handed to a piece
 
-    val pieceCount: Int get() = pieces.size
+    val pieceCount: Int get() = synchronized(pieces) { pieces.size }
+
+    /**
+     * Called (on a background thread) each time more of the recording has come back from the speech service,
+     * with the text of every piece so far, in order. Shows the words while the user is still talking.
+     */
+    @Volatile var onProgress: ((String) -> Unit)? = null
+    private var shown = 0 // pieces already in the last progress report
+
+    private fun report() {
+        val cb = onProgress ?: return
+        val text = synchronized(pieces) {
+            var n = 0
+            while (n < pieces.size && pieces[n].isDone && !pieces[n].isCancelled) n++
+            if (n <= shown) return
+            shown = n
+            (0 until n).mapNotNull { runCatching { pieces[it].get() }.getOrNull() }.filter { it.isNotEmpty() }.joinToString(" ")
+        }
+        if (text.isNotEmpty()) runCatching { cb(text) }
+    }
 
     /**
      * Where speech was last heard in the finished recording (a sample index), when the recorder knows.
@@ -100,7 +121,10 @@ class LiveStt(private val transcribe: (FloatArray, Call) -> String) {
         val piece = snapshot(sent, cut)
         if (piece.isEmpty()) return
         sent += piece.size
-        pieces.add(exec.submit<String> { one(piece) })
+        // done() runs once the piece's text is in (or it failed), so the words can be shown straight away.
+        val task = object : FutureTask<String>(Callable { one(piece) }) { override fun done() { report() } }
+        synchronized(pieces) { pieces.add(task) }
+        exec.execute(task)
     }
 
     @Volatile private var failed = false
@@ -158,16 +182,17 @@ class LiveStt(private val transcribe: (FloatArray, Call) -> String) {
      * Blocks until the pieces are in; call it off the main thread, after the last feed().
      */
     fun finish(all: FloatArray): String? {
-        if (pieces.isEmpty()) return null
+        onProgress = null
+        if (pieceCount == 0) return null
         // A piece has already failed: don't make the user wait for the tail before starting over.
         if (failed) { cancel(); exec.shutdown(); return null }
         return try {
             if (sent < all.size && (lastVoice < 0 || lastVoice > sent)) {
                 val tail = all.copyOfRange(sent, all.size)
                 val heard = lastVoice > sent
-                pieces.add(exec.submit<String> { one(tail, tail = true, heard = heard) })
+                synchronized(pieces) { pieces.add(exec.submit<String> { one(tail, tail = true, heard = heard) }) }
             }
-            pieces.map { it.get() }.filter { it.isNotEmpty() }.joinToString(" ")
+            synchronized(pieces) { pieces.toList() }.map { it.get() }.filter { it.isNotEmpty() }.joinToString(" ")
         } catch (_: Exception) {
             cancel() // stop the pieces still on their way, so they don't compete with the whole recording
             null
