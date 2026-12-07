@@ -1084,13 +1084,18 @@ class SettingsScreen(private val a: MainActivity) {
         col.addView(styleCard, lp().margins(this, t = 8))
         col.addView(text("Keyboard colour (enter key, mic, swipe trail)", 14f, C.SUB), lp().margins(this, t = 16, b = 8, l = 4))
         val kbSwatches = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        (listOf("Same as the app" to 0) + Accents.all).forEach { (name, color) ->
+        val phone = if (Accents.phoneColours) listOf("Phone colours" to Accents.PHONE) else emptyList()
+        (phone + listOf("Same as the app" to 0) + Accents.all).forEach { (name, color) ->
             val on = prefs.kbAccent == color
             val disc = View(this).apply {
                 background = android.graphics.drawable.GradientDrawable().apply {
                     shape = android.graphics.drawable.GradientDrawable.OVAL
-                    // "Same as the app": the app's colour as a ring.
-                    setColor(if (color == 0) android.graphics.Color.TRANSPARENT else color)
+                    // "Same as the app": the app's colour as a ring. "Phone colours": the wallpaper colour, half filled.
+                    if (color == Accents.PHONE && android.os.Build.VERSION.SDK_INT >= 31) {
+                        val wall = getColor(android.R.color.system_accent1_400)
+                        orientation = android.graphics.drawable.GradientDrawable.Orientation.TL_BR
+                        colors = intArrayOf(wall, wall, getColor(android.R.color.system_accent3_300), getColor(android.R.color.system_accent3_300))
+                    } else setColor(if (color == 0) android.graphics.Color.TRANSPARENT else color)
                     setStroke(dp(if (on) 4 else if (color == 0) 3 else 1), if (on) C.TEXT else if (color == 0) prefs.accent else C.PILL)
                 }
             }

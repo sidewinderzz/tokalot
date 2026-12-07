@@ -9,6 +9,7 @@ versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per 
 ## 1.72 · 2026-12-07
 - Tokalot Keyboard is laid out like Gboard: rows a little further apart than the keys, a taller number row, bigger letters, round ?123 and action keys, the top bar's buttons spread evenly, and the mic in a round button.
 - New keyboard looks: Material (the new default: a soft wash of the keyboard colour, stronger on shift, backspace and ?123, as on Pixel phones) and three gradients, Sunset, Ocean and Aurora, with the colours running across the keyboard and its letters. Keys have no shadow, as on Gboard; the softly raised look is still there as Classic. Pick one in the keyboard's menu or Settings › Keyboard.
+- The keyboard now takes its colour from your wallpaper on Android 12 and newer (Phone colours, the new default under Settings › Keyboard › Keyboard colour), the way Material You apps do.
 
 ## 1.71 · 2026-12-07
 - Switches in Settings draw in full again. On some newer phones the right half of each switch, knob included, was cut off.
