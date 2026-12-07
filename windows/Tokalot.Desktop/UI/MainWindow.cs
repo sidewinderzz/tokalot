@@ -3076,7 +3076,7 @@ public sealed class MainWindow : Window
 
         // --- AI assistants (optional)
         Section(col, "AI assistants");
-        var mcpInfo = Ui.Button("", () => Ui.Dialog(this, NotesMcp.Help, "Got it", cancel: null, title: "Connect an AI assistant"), icon: "info");
+        var mcpInfo = Ui.Button("", () => Ui.Dialog(this, NotesMcp.Help, "Got it", cancel: null, title: "Connect an AI assistant"), icon: "info", bare: true);
         mcpInfo.Margin = new Thickness(0, 0, 8, 0);
         mcpInfo.ToolTip = "How to connect an AI assistant";
         System.Windows.Automation.AutomationProperties.SetName(mcpInfo, "How to connect an AI assistant");
@@ -3297,7 +3297,7 @@ public sealed class MainWindow : Window
     /** Optional: share dictionary, snippets, styles, instructions and voice notes between devices through one file in a synced folder. */
     private void BuildSync(StackPanel col)
     {
-        var info = Ui.Button("", () => Ui.Dialog(this, SyncInfo, "Got it", cancel: null, title: "How sync works"), icon: "info");
+        var info = Ui.Button("", () => Ui.Dialog(this, SyncInfo, "Got it", cancel: null, title: "How sync works"), icon: "info", bare: true);
         info.ToolTip = "How sync works";
         System.Windows.Automation.AutomationProperties.SetName(info, "How sync works");
 

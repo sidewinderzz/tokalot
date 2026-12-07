@@ -141,36 +141,99 @@ fun Context.iconButton(res: Int, desc: String, sizeDp: Int = 20, tint: Int = C.T
 /**
  * A switch drawn from the app palette instead of the stock Android tint, which comes out
  * almost the same color as the card in dark mode (so the switch vanished when on).
- * On = accent-colored track; off = neutral track. The thumb flips dark/white so it stays
+ * On = accent-colored track; off = neutral track. The knob flips dark/white so it stays
  * visible against any accent, including white.
+ *
+ * Drawn by hand rather than with android.widget.Switch: newer Android versions measure a
+ * Switch with custom drawables narrower than it draws, which cut the knob and track in half.
  */
-fun Context.themedSwitch(on: Boolean, accent: Int): android.widget.Switch {
-    val trackW = dp(52); val trackH = dp(32); val inset = dp(4)
-    fun track(color: Int) = GradientDrawable().apply {
-        setColor(color); cornerRadius = trackH / 2f; setSize(trackW, trackH)
-    }
-    fun thumb(color: Int) = InsetDrawable(
-        GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(color); setSize(trackH - inset * 2, trackH - inset * 2) },
-        inset
-    )
+fun Context.themedSwitch(on: Boolean, accent: Int): ToggleSwitch {
     // A white accent on the light theme would be a white track on a white card.
     val trackOn = C.visible(accent)
     val lightTrack = (0.299 * Color.red(trackOn) + 0.587 * Color.green(trackOn) + 0.114 * Color.blue(trackOn)) / 255.0 > 0.6
-    val thumbOn = if (lightTrack) 0xFF1C1C1E.toInt() else 0xFFFFFFFF.toInt()
-    val thumbOff = if (C.dark) 0xFFB5B5BA.toInt() else 0xFFFFFFFF.toInt()
-    val trackOff = if (C.dark) 0xFF48484A.toInt() else 0xFFC7C7CC.toInt()
-
-    return android.widget.Switch(this).apply {
-        trackDrawable = StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_checked), track(trackOn))
-            addState(intArrayOf(), track(trackOff))
-        }
-        thumbDrawable = StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_checked), thumb(thumbOn))
-            addState(intArrayOf(), thumb(thumbOff))
-        }
-        showText = false
+    return ToggleSwitch(this).apply {
+        colors(
+            trackOn = trackOn,
+            trackOff = if (C.dark) 0xFF48484A.toInt() else 0xFFC7C7CC.toInt(),
+            knobOn = if (lightTrack) 0xFF1C1C1E.toInt() else 0xFFFFFFFF.toInt(),
+            knobOff = if (C.dark) 0xFFB5B5BA.toInt() else 0xFFFFFFFF.toInt(),
+        )
         isChecked = on
+    }
+}
+
+/** The on/off switch [themedSwitch] makes: a 52×32dp track with a round knob that slides across. */
+class ToggleSwitch(context: Context) : View(context), android.widget.Checkable {
+    private val trackW = context.dp(52).toFloat()
+    private val trackH = context.dp(32).toFloat()
+    private val inset = context.dp(4).toFloat()
+    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    private var trackOn = Color.GREEN; private var trackOff = Color.GRAY
+    private var knobOn = Color.WHITE; private var knobOff = Color.WHITE
+    private var checked = false
+    private var pos = 0f // 0 = off, 1 = on; animated between them
+    private var anim: android.animation.ValueAnimator? = null
+    private var listener: ((ToggleSwitch, Boolean) -> Unit)? = null
+
+    init {
+        isClickable = true
+        isFocusable = true
+        setOnClickListener { toggle() }
+    }
+
+    fun colors(trackOn: Int, trackOff: Int, knobOn: Int, knobOff: Int) {
+        this.trackOn = trackOn; this.trackOff = trackOff; this.knobOn = knobOn; this.knobOff = knobOff; invalidate()
+    }
+
+    fun setOnCheckedChangeListener(l: (ToggleSwitch, Boolean) -> Unit) { listener = l }
+
+    override fun isChecked() = checked
+    override fun setChecked(value: Boolean) {
+        if (value == checked) return
+        checked = value
+        anim?.cancel()
+        if (isAttachedToWindow && isLaidOut) {
+            anim = android.animation.ValueAnimator.ofFloat(pos, if (value) 1f else 0f).apply {
+                duration = 160
+                addUpdateListener { pos = it.animatedValue as Float; invalidate() }
+                start()
+            }
+        } else { pos = if (value) 1f else 0f; invalidate() }
+        refreshDrawableState()
+        listener?.invoke(this, value)
+    }
+    override fun toggle() { isChecked = !checked }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        setMeasuredDimension(
+            resolveSize((trackW + paddingLeft + paddingRight).toInt(), widthMeasureSpec),
+            resolveSize((trackH + paddingTop + paddingBottom).toInt(), heightMeasureSpec),
+        )
+    }
+
+    override fun onDraw(canvas: android.graphics.Canvas) {
+        val left = paddingLeft + (width - paddingLeft - paddingRight - trackW) / 2f
+        val top = paddingTop + (height - paddingTop - paddingBottom - trackH) / 2f
+        paint.color = blend(trackOff, trackOn, pos)
+        canvas.drawRoundRect(left, top, left + trackW, top + trackH, trackH / 2, trackH / 2, paint)
+        val r = trackH / 2 - inset
+        val cx = left + trackH / 2 + (trackW - trackH) * pos
+        paint.color = blend(knobOff, knobOn, pos)
+        canvas.drawCircle(cx, top + trackH / 2, r, paint)
+    }
+
+    private fun blend(a: Int, b: Int, t: Float): Int = Color.argb(
+        (Color.alpha(a) + (Color.alpha(b) - Color.alpha(a)) * t).toInt(),
+        (Color.red(a) + (Color.red(b) - Color.red(a)) * t).toInt(),
+        (Color.green(a) + (Color.green(b) - Color.green(a)) * t).toInt(),
+        (Color.blue(a) + (Color.blue(b) - Color.blue(a)) * t).toInt(),
+    )
+
+    override fun getAccessibilityClassName(): CharSequence = android.widget.Switch::class.java.name
+    override fun onInitializeAccessibilityNodeInfo(info: android.view.accessibility.AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        info.isCheckable = true
+        info.isChecked = checked
     }
 }
 
