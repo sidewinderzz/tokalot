@@ -6,7 +6,7 @@ the text of each GitHub release. Add a "## <versionName>" section, newest first,
 versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per change.
 -->
 
-## 1.70 · 2026-12-07
+## 1.71 · 2026-12-07
 - Switches in Settings draw in full again. On some newer phones the right half of each switch, knob included, was cut off.
 
 ## 1.66 · 2026-12-07
