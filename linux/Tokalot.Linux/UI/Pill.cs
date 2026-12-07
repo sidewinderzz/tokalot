@@ -235,9 +235,24 @@ public sealed class Pill : Window
     private PixelRect? anchorRect;
     private string anchorDock = "bottom";
 
+    /**
+     * The words so far while the user talks: wraps onto up to three lines, the newest words kept, and stays
+     * until the next message or FadeOut.
+     */
+    public void WordsNear(string text, PixelRect anchor, string dock)
+    {
+        wrapNext = true;
+        FlashNear(text.Length > 240 ? "…" + text[^240..].TrimStart() : text, anchor, dock, 15 * 60 * 1000);
+    }
+
+    private bool wrapNext;
+
     /** Shows a short message, then hides. */
     public void Flash(string text, int ms = 2600)
     {
+        label.TextWrapping = wrapNext ? TextWrapping.Wrap : TextWrapping.NoWrap;
+        label.MaxWidth = wrapNext ? 440 : double.PositiveInfinity;
+        wrapNext = false;
         EndHint();
         bars.BarBrush = Brushes.White;
         bars.CurrentMode = Bars.Mode.Idle;

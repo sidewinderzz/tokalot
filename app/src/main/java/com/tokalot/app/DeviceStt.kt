@@ -9,7 +9,7 @@ import android.os.ParcelFileDescriptor
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
-import androidx.annotation.RequiresApi
+import android.annotation.TargetApi
 import java.io.OutputStream
 import java.util.concurrent.LinkedBlockingQueue
 
@@ -21,7 +21,7 @@ import java.util.concurrent.LinkedBlockingQueue
  * Create, feed and stop it on the main thread. [onText] gets the whole draft so far, on the main thread.
  * Any failure just ends the draft quietly ([failed]); dictation itself never depends on it.
  */
-@RequiresApi(33)
+@TargetApi(33)
 class DeviceStt private constructor(ctx: Context, private val onText: (String) -> Unit) {
     companion object {
         /** True when this phone has an on-device engine Tokalot can feed. */

@@ -1,5 +1,10 @@
 **Beta.** This is the first Linux build of Tokalot. It is a port of the Windows app with the same pages, settings and dictation pipeline.
 
+## New in 0.23.0
+
+- Words show up while you talk. In a long dictation, what's come back from the speech service each time you pause shows in the pill near the indicator, a sentence or two at a time, and the clean text is pasted when you finish. Turn it off in Settings › Recording › Show words as I talk (it needs Transcribe while I talk).
+- If a dictation can't finish (timed out, no connection, cancelled while it works), the words shown so far are copied, so they aren't lost.
+
 ## New in 0.21.0
 
 - Quiet microphones are heard properly. When a microphone records speech much softer than normal, Tokalot raises it to a normal level before it's transcribed, so soft words and soft endings are no longer missed. Your saved recordings stay as they were.
