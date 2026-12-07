@@ -155,16 +155,18 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     private val deleteSecond by lazy { pt(41f) }
     private val deleteStep by lazy { pt(16f) }
     private val slideSlack by lazy { mm(4f) }
-    val stripHeight get() = dp(46f)
+    val stripHeight get() = dp(48f)
+    /** Space between keys across, and between rows: as on Gboard, rows sit further apart than keys do. */
     private val gap get() = dp(5f)
+    private val rowGap get() = dp(9f)
     private val sidePad get() = dp(3f)
     /** The keys' top edge in this view. */
     val keysTop get() = stripHeight
     private val rowHeight: Float
         get() {
             val land = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
-            // 50 dp a row (54 before 1.67, which felt a little tall); Settings' keyboard height scales it.
-            val base = if (land) 37f else 50f
+            // 49 dp a row as on Gboard (54 before 1.67, which felt a little tall); Settings' keyboard height scales it.
+            val base = if (land) 37f else 49f
             // The number pad's keys are a little taller; the number row's are shorter (see Layouts.NUMBER_ROW).
             return dp(heightScale * if (page.kind == PageKind.NUMBERS || page.kind == PageKind.PHONE) base * 1.1f else base)
         }
@@ -179,7 +181,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
 
     fun relayout() {
         if (width == 0) return
-        page.layout(width - 2 * sidePad, rowHeight, gap)
+        page.layout(width - 2 * sidePad, rowHeight, gap, rowGap)
         listener.onLayoutChanged()
     }
 
@@ -211,8 +213,10 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             fill.shader = null
         } else canvas.drawColor(t.background)
         drawStrip(canvas)
-        val radius = dp(6f)
+        val corner = dp(6f)
         for (k in page.keys) {
+            // ?123 / ABC and the action key are pills, as on Gboard.
+            val radius = if (k.code == KeyCode.ENTER || k.code == KeyCode.SYMBOLS || k.code == KeyCode.LETTERS) k.h / 2 else corner
             val pressed = pointers.values.any { it.key === k && !it.gliding }
             if (t.borderless && !pressed && k.code != KeyCode.ENTER) {
                 drawLabel(canvas, k, t.text)
@@ -226,8 +230,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             rect.set(pageX(k.x), pageY(k.y), pageX(k.x + k.w), pageY(k.y + k.h))
             if (t.depth) drawRaised(canvas, rect, radius, bg, pressed)
             else {
-                fill.color = t.shadow
-                canvas.drawRoundRect(rect.left, rect.top + dp(1f), rect.right, rect.bottom + dp(1f), radius, radius, fill)
+                // Flat keys, no shadow (as Gboard).
                 fill.color = bg
                 canvas.drawRoundRect(rect, radius, radius, fill)
             }
@@ -302,13 +305,14 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         if (k.code == KeyCode.SPACE) return
         var label = k.label
         if (k.isLetter && shift != Shift.OFF) label = label.uppercase()
-        val big = k.isLetter || (label.length == 1 && page.kind != PageKind.LETTERS) || k.width > 2f && label.length == 1
+        val big = k.isLetter || label.length == 1 && (page.kind != PageKind.LETTERS || label[0].isDigit()) || k.width > 2f && label.length == 1
         text.color = color
-        text.typeface = if (k.isFunction) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+        text.typeface = Typeface.DEFAULT
+        // Gboard's sizes: big letters and digits, a plain smaller "?123".
         text.textSize = when {
-            k.isFunction -> dp(14f)
-            big -> dp(if (page.kind == PageKind.NUMBERS || page.kind == PageKind.PHONE) 24f else 22f)
-            else -> dp(20f)
+            k.isFunction -> dp(16f)
+            big -> dp(if (page.kind == PageKind.NUMBERS || page.kind == PageKind.PHONE) 26f else 25f)
+            else -> dp(22f)
         }
         canvas.drawText(label, cx, cy - (text.descent() + text.ascent()) / 2, text)
         val hint = k.hint
@@ -346,8 +350,15 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         val out = ArrayList<Part>()
         out += Part(0f, side, if (cancelable) SLOT_CANCEL else SLOT_MENU)
         if (message == null && suggestions.isEmpty()) {
-            val each = (w - side) / toolbar.size.coerceAtLeast(1)
-            toolbar.forEachIndexed { i, item -> out += Part(side + i * each, side + (i + 1) * each, TOOL, item) }
+            // As on Gboard: the menu and the buttons spread evenly across the bar, the first and last near the edges.
+            val n = toolbar.size + 1
+            val each = (w - side) / (n - 1).coerceAtLeast(1)
+            out.clear()
+            out += Part(0f, side, if (cancelable) SLOT_CANCEL else SLOT_MENU)
+            toolbar.forEachIndexed { i, item ->
+                val c = side / 2 + (i + 1) * (w - side) / (n - 1)
+                out += Part(c - each / 2, minOf(w, c + each / 2), TOOL, item)
+            }
             return out
         }
         val micLeft = KeyboardToolbar.micOnLeft(toolbar)
@@ -467,6 +478,10 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         if (active) {
             fill.color = 0xFF2C2C2E.toInt()
             canvas.drawRoundRect(rect, dp(10f), dp(10f), fill)
+        } else {
+            // Idle, it sits in a round button the colour of a key, as Gboard's mic does.
+            fill.color = if (t.borderless) t.keyPressed else t.key
+            canvas.drawCircle(cx, cy, dp(19f), fill)
         }
         val time = (System.nanoTime() - micFrom) / 1e9f
         if (recording) {

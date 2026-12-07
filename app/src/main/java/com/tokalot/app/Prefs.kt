@@ -693,7 +693,7 @@ class Prefs(ctx: Context) {
         set(v) = sp.edit().putString("kb_theme", v).apply()
     /** How keys look: one of [KeyboardTheme.STYLES]. */
     var kbStyle: String
-        get() = sp.safeString("kb_style", KeyboardTheme.CLASSIC)?.takeIf { it in KeyboardTheme.STYLES } ?: KeyboardTheme.CLASSIC
+        get() = sp.safeString("kb_style", KeyboardTheme.FLAT)?.takeIf { it in KeyboardTheme.STYLES } ?: KeyboardTheme.FLAT
         set(v) = sp.edit().putString("kb_style", v).apply()
     /** The keyboard's key height, in percent of the usual (80-130). */
     var kbHeight: Int

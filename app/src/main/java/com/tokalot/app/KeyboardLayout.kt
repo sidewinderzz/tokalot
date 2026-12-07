@@ -65,10 +65,10 @@ class KeyboardPage(val kind: PageKind, val rows: List<KeyRow>) {
     val keys get() = rows.flatMap { it.keys }
 
     /**
-     * Places every key in a [width] × [heightFor] area, ordinary rows [rowHeight] high. [gap] is the space between keys; each
+     * Places every key in a [width] × [heightFor] area, ordinary rows [rowHeight] high. [gap] is the space between keys across, [rowGap] between rows; each
      * key's touch area takes in half the gap around it, so there is no dead space between keys.
      */
-    fun layout(width: Float, rowHeight: Float, gap: Float) {
+    fun layout(width: Float, rowHeight: Float, gap: Float, rowGap: Float = gap) {
         this.width = width
         this.rowHeight = rowHeight
         height = heightFor(rowHeight)
@@ -84,7 +84,7 @@ class KeyboardPage(val kind: PageKind, val rows: List<KeyRow>) {
             row.keys.forEachIndexed { i, k ->
                 val kw = k.width * unit
                 k.x = x + gap / 2; k.w = kw - gap
-                k.y = rowTops[r] + gap / 2; k.h = rowHeight * row.heightScale - gap
+                k.y = rowTops[r] + rowGap / 2; k.h = rowHeight * row.heightScale - rowGap
                 k.hitLeft = if (i == 0) 0f else x
                 k.hitRight = if (i == row.keys.size - 1) width else x + kw
                 x += kw
@@ -128,7 +128,7 @@ class KeyboardPage(val kind: PageKind, val rows: List<KeyRow>) {
 
 object Layouts {
     /** The number row's height against a letter row's. */
-    const val NUMBER_ROW = 0.78f
+    const val NUMBER_ROW = 0.93f
     /** The space bar row's height against a letter row's: a little taller, so it's easier to hit. */
     const val SPACE_ROW = 1.08f
     /** How far (in rows) the space bar's touch area reaches up into the keys above it while a word is being typed. */
