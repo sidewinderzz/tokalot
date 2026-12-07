@@ -1060,6 +1060,7 @@ class SettingsScreen(private val a: MainActivity) {
         kbSwitch("Offer codes from texts and emails", "A sign-in code that just came in a text, or in an email whose notification shows it, is on the bar for a few minutes, ready to paste. Needs Codes from texts and emails above. Tokalot only looks for the code, keeps nothing and sends nothing.", prefs.kbCodes) { prefs.kbCodes = it }
         kbSwitch("Suggest what I copied", "Something you just copied shows on the bar, ready to paste. A link, email address or phone number in it gets its own button.", prefs.kbClipSuggest) { prefs.kbClipSuggest = it }
         col.addView(kb)
+        keyCalibrationCard(col)
 
         col.addView(text("On the keyboard itself, the four-squares button at the left of its top bar opens its menu: move, remove or add the top bar's buttons, change its height, and switch its look.", 13f, C.SUB), lp().margins(this, t = 8))
 
@@ -1202,8 +1203,15 @@ class SettingsScreen(private val a: MainActivity) {
         rc.addView(switchRow("Show words as I talk", "A rough draft fills in while you speak, then the clean text replaces it", prefs.liveWords,
             "Android 13 and newer: the phone's own speech engine writes a rough draft as you talk, on the phone, with no signal needed. " +
                 "Older phones show what's come back from the speech service at each pause instead. The keyboard puts the draft in the text box, " +
-                "the floating mic shows it above the button, and Record shows it on Home. When you stop, the clean text replaces it.") {
+                "the floating mic shows it above the button, and Record shows it on Home. When you stop, the clean text replaces it.\n\n" +
+                DeviceStt.describe(this)) {
             prefs.liveWords = it
+        })
+        rc.addView(divider())
+        rc.addView(switchRow("Caption above the floating mic", "Shows those words in a small bubble by the button while you talk", prefs.liveCaption,
+            "Off: the floating mic shows no words while you talk and just types the clean text when you stop. The keyboard and Record still show them. " +
+                "Needs Show words as I talk.") {
+            prefs.liveCaption = it
         })
         rc.addView(divider())
         rc.addView(switchRow("Haptics", "A small buzz when recording starts, stops, finishes or fails.", prefs.haptics) {

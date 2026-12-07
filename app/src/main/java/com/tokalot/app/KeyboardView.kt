@@ -227,7 +227,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
                 k.isFunction -> if (pressed) t.keyPressed else t.functionKey
                 else -> if (pressed) t.keyPressed else t.key
             }
-            rect.set(pageX(k.x), pageY(k.y), pageX(k.x + k.w), pageY(k.y + k.h))
+            rect.set(pageX(k.x) + ox(k), pageY(k.y) + oy(k), pageX(k.x + k.w) + ox(k), pageY(k.y + k.h) + oy(k))
             if (t.depth) drawRaised(canvas, rect, radius, bg, pressed)
             else {
                 // Flat keys, no shadow (as Gboard).
@@ -285,8 +285,8 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     }
 
     private fun drawLabel(canvas: Canvas, k: Key, color: Int) {
-        val cx = pageX(k.cx)
-        val cy = pageY(k.cy)
+        val cx = pageX(k.cx) + ox(k)
+        val cy = pageY(k.cy) + oy(k)
         val iconRes = when (k.code) {
             KeyCode.SHIFT -> when (shift) { Shift.OFF -> R.drawable.ic_kb_shift; Shift.ON -> R.drawable.ic_kb_shift_on; Shift.LOCKED -> R.drawable.ic_kb_caps }
             KeyCode.DELETE -> R.drawable.ic_kb_delete
@@ -320,11 +320,17 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             text.color = theme.hint
             text.typeface = Typeface.DEFAULT
             text.textSize = dp(10.5f)
-            canvas.drawText(hint, pageX(k.x + k.w) - dp(7f), pageY(k.y) + dp(13f), text)
+            canvas.drawText(hint, pageX(k.x + k.w) + ox(k) - dp(7f), pageY(k.y) + oy(k) + dp(13f), text)
         }
     }
 
     var symbolHints = true
+
+    /** Draw each letter where its calibrated touch spot is (see [KeyboardPage.calibration]), not in its plain place. */
+    var showCalibration = false
+        set(v) { if (field != v) { field = v; invalidate() } }
+    private fun ox(k: Key) = if (showCalibration) (page.calibration[k.code.toChar()]?.get(0) ?: 0f) * page.unit else 0f
+    private fun oy(k: Key) = if (showCalibration) (page.calibration[k.code.toChar()]?.get(1) ?: 0f) * page.rowHeight else 0f
 
     /** The keys' height against the usual (Settings' keyboard height, 0.8-1.3). */
     /** True while a word is being typed (space is then the likely next key, see [KeyboardPage.keyAt]). */
@@ -568,8 +574,8 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         val k = p.key ?: return
         val w = max(k.w * 1.1f, dp(44f))
         val h = k.h * 1.25f
-        val cx = pageX(k.cx)
-        val top = pageY(k.y) - h - dp(4f)
+        val cx = pageX(k.cx) + ox(k)
+        val top = pageY(k.y) + oy(k) - h - dp(4f)
         rect.set(cx - w / 2, top, cx + w / 2, top + h)
         fill.color = theme.shadow
         canvas.drawRoundRect(rect.left, rect.top + dp(2f), rect.right, rect.bottom + dp(2f), dp(8f), dp(8f), fill)
@@ -891,9 +897,9 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         val items = k.popup
         val cell = max(k.w, dp(36f))
         val h = k.h * 1.1f
-        var left = pageX(k.cx) - cell / 2
+        var left = pageX(k.cx) + ox(k) - cell / 2
         left = left.coerceIn(dp(2f), width - cell * items.size - dp(2f))
-        val top = pageY(k.y) - h - dp(4f)
+        val top = pageY(k.y) + oy(k) - h - dp(4f)
         menu = Menu(k, items, left, top, cell, h).also { m ->
             // Start on the item nearest the finger.
             m.selected = ((p.x - left) / cell).toInt().coerceIn(0, items.size - 1)

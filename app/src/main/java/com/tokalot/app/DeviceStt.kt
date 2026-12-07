@@ -22,17 +22,32 @@ import java.util.concurrent.LinkedBlockingQueue
  * Any failure just ends the draft quietly ([failed]); dictation itself never depends on it.
  */
 @TargetApi(33)
-class DeviceStt private constructor(ctx: Context, private val onText: (String) -> Unit) {
+class DeviceStt private constructor(ctx: Context, english: Boolean, private val onText: (String) -> Unit) {
     companion object {
         /** True when this phone has an on-device engine Tokalot can feed. */
         fun available(ctx: Context): Boolean =
             Build.VERSION.SDK_INT >= 33 && runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx) }.getOrDefault(false)
 
+        /** For Settings: where the live words come from on this phone. */
+        fun describe(ctx: Context): String = when {
+            Build.VERSION.SDK_INT < 33 -> "This phone (Android ${Build.VERSION.RELEASE}) shows the words each time you pause. Word by word needs Android 13 or newer."
+            !available(ctx) -> "This phone has no on-device speech engine Tokalot can use, so the words show each time you pause."
+            else -> "This phone's own speech engine writes the words as you talk."
+        }
+
+        private var checked = false
+
         /** Starts a draft session, or returns null when the phone can't do one. */
-        fun start(ctx: Context, onText: (String) -> Unit): DeviceStt? {
-            if (!available(ctx)) return null
+        fun start(ctx: Context, english: Boolean, onText: (String) -> Unit): DeviceStt? {
+            if (!available(ctx)) {
+                if (!checked) {
+                    checked = true
+                    MicLog.add(ctx, "Live draft: no on-device speech engine on this phone (Android ${Build.VERSION.SDK_INT}); showing words at each pause")
+                }
+                return null
+            }
             return try {
-                DeviceStt(ctx, onText).also { it.begin() }
+                DeviceStt(ctx, english, onText).also { it.begin() }
             } catch (e: Throwable) {
                 MicLog.add(ctx, "Live draft: couldn't start the phone's speech engine (${e.javaClass.simpleName})")
                 null
@@ -47,6 +62,10 @@ class DeviceStt private constructor(ctx: Context, private val onText: (String) -
     private val pipe = ParcelFileDescriptor.createPipe()
     private val out: OutputStream = ParcelFileDescriptor.AutoCloseOutputStream(pipe[1])
     private val queue = LinkedBlockingQueue<ByteArray>()
+    /** Tokalot's language setting: English only unless "Detect language automatically" is on. */
+    private val language = if (english) "en-US" else java.util.Locale.getDefault().toLanguageTag()
+    private val began = android.os.SystemClock.elapsedRealtime()
+    private var firstWords = false
 
     /** Segments the engine has finished with, and the one it's still working on. */
     private var done = ""
@@ -68,6 +87,11 @@ class DeviceStt private constructor(ctx: Context, private val onText: (String) -
         sr.setRecognitionListener(object : RecognitionListener {
             override fun onPartialResults(results: Bundle?) {
                 partial = best(results) ?: return
+                if (!firstWords) {
+                    firstWords = true
+                    val ms = android.os.SystemClock.elapsedRealtime() - began
+                    if (ms > 4000) MicLog.add(app, "Live draft: first words took ${ms / 1000.0} s")
+                }
                 publish()
             }
             override fun onSegmentResults(segmentResults: Bundle) {
@@ -86,7 +110,7 @@ class DeviceStt private constructor(ctx: Context, private val onText: (String) -
                 // Once the pipe is closed the engine may report "no match" or "client": that's just the end.
                 if (!closed) {
                     failed = true
-                    MicLog.add(app, "Live draft: the phone's speech engine stopped (error $error)")
+                    MicLog.add(app, "Live draft: the phone's speech engine stopped (${errorName(error)}, $language); showing words at each pause instead")
                 }
                 stopWriter()
                 ended()
@@ -100,6 +124,7 @@ class DeviceStt private constructor(ctx: Context, private val onText: (String) -
         })
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, pipe[0])
@@ -115,6 +140,21 @@ class DeviceStt private constructor(ctx: Context, private val onText: (String) -
         sr.startListening(intent)
         pipe[0].close() // the engine holds its own copy now
         writer.start()
+    }
+
+    private fun errorName(e: Int) = when (e) {
+        SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED -> "language not supported"
+        SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> "language not downloaded on this phone"
+        SpeechRecognizer.ERROR_CANNOT_CHECK_SUPPORT -> "can't check support"
+        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "busy"
+        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "no permission"
+        SpeechRecognizer.ERROR_NO_MATCH -> "no match"
+        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "speech timeout"
+        SpeechRecognizer.ERROR_CLIENT -> "client error"
+        SpeechRecognizer.ERROR_SERVER, SpeechRecognizer.ERROR_SERVER_DISCONNECTED -> "engine error"
+        SpeechRecognizer.ERROR_AUDIO -> "audio error"
+        SpeechRecognizer.ERROR_TOO_MANY_REQUESTS -> "too many requests"
+        else -> "error $e"
     }
 
     private fun best(b: Bundle?): String? =

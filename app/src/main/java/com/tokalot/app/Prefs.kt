@@ -190,7 +190,7 @@ class Prefs(ctx: Context) {
     companion object {
         /** Synced on/off settings: name in the sync file -> key here. */
         private val BOOLEANS = mapOf(
-            "autoStop" to "autostop", "quickSkip" to "quick_skip", "liveStt" to "live_stt", "liveWords" to "live_words", "weakSignal" to "weak_signal",
+            "autoStop" to "autostop", "quickSkip" to "quick_skip", "liveStt" to "live_stt", "liveWords" to "live_words", "liveCaption" to "live_caption", "weakSignal" to "weak_signal",
             "autoLanguage" to "autolang", "polish" to "polish", "sounds" to "sounds", "learnWords" to "learn_words",
             "notesBeta" to "notes_beta", "holdToTalk" to "hold", "haptics" to "haptics", "fitSentence" to "fit_sentence",
             "noteSkipSilence" to "note_skip_silence", "noteSkipUms" to "note_skip_ums", "noteAutoSpeed" to "note_auto_speed",
@@ -436,6 +436,7 @@ class Prefs(ctx: Context) {
             "quickSkip" to quickSkip,
             "liveStt" to liveStt,
             "liveWords" to liveWords,
+            "liveCaption" to liveCaption,
             "weakSignal" to weakSignal,
             "autoLanguage" to autoLanguage,
             "polish" to polish,
@@ -654,6 +655,18 @@ class Prefs(ctx: Context) {
     var kbNumberRow: Boolean
         get() = sp.safeBoolean("kb_number_row", false)
         set(v) = sp.edit().putBoolean("kb_number_row", v).apply()
+    /** Key calibration: watch where taps land on each letter (this phone only, not synced; see [TapCalibration]). */
+    var kbCalWatch: Boolean
+        get() = sp.safeBoolean("kb_cal_watch", true)
+        set(v) = sp.edit().putBoolean("kb_cal_watch", v).apply()
+    /** Key calibration: draw the letters where their moved touch spots are (this phone only, not synced). */
+    var kbCalibrationShow: Boolean
+        get() = sp.safeBoolean("kb_cal_show", false)
+        set(v) = sp.edit().putBoolean("kb_cal_show", v).apply()
+    /** Taps watched when a calibration was last offered on the keyboard's bar (0: never). */
+    var kbCalibrationOffered: Int
+        get() = sp.safeInt("kb_cal_offered", 0)
+        set(v) = sp.edit().putInt("kb_cal_offered", v).apply()
     /** Each letter shows its long-press symbol in the corner. */
     var kbSymbolHints: Boolean
         get() = sp.safeBoolean("kb_symbol_hints", true)
@@ -751,6 +764,11 @@ class Prefs(ctx: Context) {
     var liveWords: Boolean
         get() = sp.safeBoolean("live_words", true)
         set(v) = sp.edit().putBoolean("live_words", v).apply()
+
+    /** The floating mic shows those words in a caption above the button (Show words as I talk must be on too). */
+    var liveCaption: Boolean
+        get() = sp.safeBoolean("live_caption", true)
+        set(v) = sp.edit().putBoolean("live_caption", v).apply()
 
     /** Which on-device model to use (see [ModelManager.active] for when it isn't downloaded yet). */
     var localModel: LocalModel

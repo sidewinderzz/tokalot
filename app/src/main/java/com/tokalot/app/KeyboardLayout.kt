@@ -109,10 +109,39 @@ class KeyboardPage(val kind: PageKind, val rows: List<KeyRow>) {
             val space = rows[r + 1].keys.firstOrNull { it.code == KeyCode.SPACE }
             if (space != null && x >= space.hitLeft && x < space.hitRight) return space
         }
-        return rows[r].keys.firstOrNull { x >= it.hitLeft && x < it.hitRight } ?: rows[r].keys.lastOrNull()
+        val hit = rows[r].keys.firstOrNull { x >= it.hitLeft && x < it.hitRight } ?: rows[r].keys.lastOrNull()
+        return if (hit != null && hit.isLetter && calibration.isNotEmpty()) calibrated(x, yy, r) ?: hit else hit
     }
 
-    /** Letter key centres in key widths and rows, for [Autocorrect.centers]. */
+    /**
+     * Each letter's touch spot moved by this much (key widths across, rows down; see [TapCalibration]). The drawn
+     * keys stay where they are.
+     */
+    var calibration: Map<Char, FloatArray> = emptyMap()
+
+    /** With a [calibration]: the letter, in row [r] or the rows either side, whose moved spot is nearest. */
+    private fun calibrated(x: Float, y: Float, r: Int): Key? {
+        var best: Key? = null
+        var bestD = Float.MAX_VALUE
+        for (rr in maxOf(0, r - 1)..minOf(rows.size - 1, r + 1)) for (k in rows[rr].keys) {
+            if (!k.isLetter) continue
+            val o = calibration[k.code.toChar()]
+            val dx = (x - (k.cx + (o?.get(0) ?: 0f) * unit)) / unit
+            val dy = (y - (k.cy + (o?.get(1) ?: 0f) * rowHeight)) / rowHeight
+            val d = dx * dx + dy * dy
+            if (d < bestD) { bestD = d; best = k }
+        }
+        return best
+    }
+
+    /** Letter key centres in key widths and rows, moved by the [calibration], for [Autocorrect.centers]. */
+    fun aimCenters(): Map<Char, FloatArray> {
+        val plain = letterCenters()
+        if (calibration.isEmpty() || unit <= 0f) return plain
+        return plain.mapValues { (c, p) -> calibration[c]?.let { o -> floatArrayOf(p[0] + o[0], p[1] + o[1]) } ?: p }
+    }
+
+    /** Letter key centres in key widths and rows, as drawn. */
     fun letterCenters(): Map<Char, FloatArray> {
         val out = HashMap<Char, FloatArray>()
         if (unit <= 0f) return Qwerty.centers
