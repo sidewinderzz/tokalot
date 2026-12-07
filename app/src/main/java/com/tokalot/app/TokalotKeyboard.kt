@@ -94,6 +94,26 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         private const val AROUND = 200
         private const val FIX_MAX = 6000
 
+        /** Where taps land on each letter, and the calibration in use (see [TapCalibration]): this phone only. */
+        private const val CAL_FILE = "keyboard_calibration.txt"
+        private var calibration: TapCalibration? = null
+        private val CAL_LOCK = Any()
+
+        /** The key calibration, loaded from this phone on first use (Settings and the keyboard share it). */
+        fun calibration(ctx: Context): TapCalibration = synchronized(CAL_LOCK) {
+            calibration ?: (runCatching {
+                File(ctx.noBackupFilesDir, CAL_FILE).takeIf { it.exists() }?.readText()?.let { TapCalibration.parse(it) }
+            }.getOrNull() ?: TapCalibration()).also { calibration = it }
+        }
+
+        /** Settings changed the calibration (applied, reset or forgotten): saved, and the keyboard follows at once. */
+        fun calibrationChanged(ctx: Context) {
+            val c = calibration(ctx)
+            val text = synchronized(c) { c.saved(); c.serialize() }
+            runCatching { File(ctx.noBackupFilesDir, CAL_FILE).writeText(text) }
+            instance?.useCalibration()
+        }
+
         /** Settings: forgets the words and pairs the keyboard learned from typing. */
         fun clearHistory(ctx: Context) {
             synchronized(LOCK) { history?.clear(); learnLog?.clear() }
@@ -144,6 +164,8 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     private var swipe = false
     /** Typing may be remembered (not a password, not an incognito tab). */
     private var personal = false
+    /** Taps in this box may go into the key calibration (Settings › Keyboard › Learn where I tap). */
+    private var aim = false
     /** What's said in dictations may steer suggestions here: switched on, and not a password box or an incognito tab. */
     private var spokenHere = false
     private var autocorrect = true
@@ -206,6 +228,12 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
      */
     private class Pending(val word: String, val prev: String?, val prev2: String?)
     private var pending: Pending? = null
+    /**
+     * The taps of the word just finished, waiting to go into the [calibration] once the next word is finished
+     * (so a correction that is undone, or a word gone back into, never counts).
+     */
+    private class CalTaps(val word: String, val xs: FloatArray, val ys: FloatArray, val centers: Map<Char, FloatArray>)
+    private var calTaps: CalTaps? = null
     /** Something to tap at the left of the bar that stays while typing goes on: Save a word, or undo a learned one. */
     private class Offer(val text: String, val action: () -> Unit)
     private var offer: Offer? = null
@@ -423,6 +451,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         // turns suggestions off.
         swipe = cls == InputType.TYPE_CLASS_TEXT && !password
         personal = !password && info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0 && prefs.kbLearn
+        aim = !password && info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0 && prefs.kbCalWatch
         autocorrect = prefs.kbAutocorrect && plainBox
         spokenHere = !password && info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0 && prefs.kbSpoken
         refreshSpoken()
@@ -433,6 +462,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         applyLook()
         k.keyPopups = prefs.kbPopup
         k.symbolHints = prefs.kbSymbolHints
+        k.showCalibration = prefs.kbCalibrationShow
         k.enterKind = enterKind(info)
 
         if (!restarting || emojiMode != EmojiMode.OFF || clipOpen || menuOpen) {
@@ -552,6 +582,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
 
     private fun showPage(p: KeyboardPage) {
         val k = kv ?: return
+        if (p.kind == PageKind.LETTERS) p.calibration = calibration(this).applied
         k.page = p
         k.glideEnabled = canGlide()
         k.relayout()
@@ -560,7 +591,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     override fun onLayoutChanged() {
         val p = kv?.page ?: return
         if (p.kind != PageKind.LETTERS || p.unit <= 0f) return
-        ac?.centers = p.letterCenters()
+        ac?.centers = p.aimCenters()
         glide?.setLayout(p.letterPixels(), p.unit, p.rowHeight)
     }
 
@@ -785,6 +816,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
                 forgetUse(c.corrected, c.prev, c.prev2)
                 fixes.remove(c.corrected)
                 if (personal) synchronized(LOCK) { learnLog?.undid(c.typed) }
+                calTaps = null
                 undone = c
                 showStrip()
                 return
@@ -865,6 +897,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         glided = false
         // Gone back into: a new word that was waiting to count never did.
         if (pending?.word.equals(w, ignoreCase = true)) pending = null
+        if (calTaps?.word.equals(w, ignoreCase = true)) calTaps = null
     }
 
     // ------------------------------------------------------------------ ending words
@@ -891,12 +924,45 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
             if (fixes.size > FIXES_MAX) fixes.remove(fixes.keys.first())
         }
         if (!chosen) keepAsTyped = null
+        watchTaps(typed, final, untouched)
         if (!untouched) {
             if (final == typed) ownEdit(typed)
             remember(final, prev, prev2, kept = final == typed && !glided && (fix == null || chosen),
                 nearest = res?.nearest ?: Float.POSITIVE_INFINITY, autoCap = wordAutoCap)
         }
         resetWord()
+    }
+
+    /**
+     * Key calibration: the word just finished ([typed], committed as [final]) says where this person aims, if it
+     * was tapped (not swiped), is a real word, and autocorrect left it or fixed it to a word of the same length.
+     * Its taps wait in [calTaps] until the next word is finished; the ones waiting before go in now.
+     */
+    private fun watchTaps(typed: String, final: String, untouched: Boolean) {
+        calTaps?.let { t ->
+            val cal = calibration(this)
+            val ready = synchronized(cal) { cal.add(t.word, t.xs, t.ys, t.centers); cal.ready() }
+            // Suggested once on the bar when a calibration is ready, and again only after much more typing.
+            if (ready && offer == null && (prefs.kbCalibrationOffered == 0 || cal.taps - prefs.kbCalibrationOffered >= TapCalibration.MIN_TAPS * 3)) {
+                prefs.kbCalibrationOffered = cal.taps
+                offer("Calibrate keys to your typing?") { openApp(settings = true) }
+            }
+        }
+        calTaps = null
+        if (!aim || glided || untouched || final.length != typed.length || final.length < 2) return
+        val list = words ?: return
+        if (list.probOf(final) < 0 && list.probOf(final.lowercase()) < 0) return
+        val p = kv?.page ?: return
+        if (p.kind != PageKind.LETTERS || p.unit <= 0f || xs.size != typed.length) return
+        calTaps = CalTaps(final, xs.toFloatArray(), ys.toFloatArray(), p.letterCenters())
+    }
+
+    /** The calibration changed in Settings: the letters' touch spots, and how they're drawn, follow. */
+    fun useCalibration() {
+        val k = kv ?: return
+        lettersPage?.calibration = calibration(this).applied
+        k.showCalibration = prefs.kbCalibrationShow
+        if (k.page.kind == PageKind.LETTERS) { k.relayout(); k.invalidate() }
     }
 
     /**
@@ -1778,13 +1844,13 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     /** A small copy of the picture for the bar: Android's ready-made thumbnail, or else the picture read small. */
     private fun thumbnail(ctx: Context, uri: Uri): Bitmap? {
         if (android.os.Build.VERSION.SDK_INT >= 29) {
-            runCatching { ctx.contentResolver.loadThumbnail(uri, android.util.Size(160, 160), null) }.getOrNull()?.let { return it }
+            runCatching { ctx.contentResolver.loadThumbnail(uri, android.util.Size(320, 320), null) }.getOrNull()?.let { return it }
         }
         return runCatching {
             val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
             ctx.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, bounds) }
             var sample = 1
-            while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 160) sample *= 2
+            while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 320) sample *= 2
             ctx.contentResolver.openInputStream(uri)?.use {
                 android.graphics.BitmapFactory.decodeStream(it, null, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
             }
@@ -2427,6 +2493,13 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     }
 
     private fun saveHistory() {
+        calibration?.let { c ->
+            if (c.changed) {
+                val text = synchronized(c) { c.saved(); c.serialize() }
+                val file = File(noBackupFilesDir, CAL_FILE)
+                Thread { runCatching { file.writeText(text) } }.start()
+            }
+        }
         learnLog?.let { l ->
             if (l.changed) {
                 val text = synchronized(LOCK) { l.serialize() }

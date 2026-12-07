@@ -71,7 +71,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         const val SLOT_MESSAGE = -3
         const val SLOT_CANCEL = -4
         private const val TOOL = -10
-        /** A chip that pastes a picture: drawn as a tiny [chipThumb] and [chipImageLabel], always the same width. */
+        /** A chip that pastes a picture: drawn as just its [chipThumb], always the same width. */
         const val IMAGE_CHIP = "\u0001image"
         /** A backspace slide that reached the keyboard's left edge: everything in the text box. */
         const val DELETE_ALL = Int.MAX_VALUE
@@ -116,7 +116,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     /** The picture an [IMAGE_CHIP] shows. */
     var chipThumb: android.graphics.Bitmap? = null
         set(v) { field = v; invalidate() }
-    /** The word beside the picture on an [IMAGE_CHIP]: "Screenshot", or "Image" for a copied picture. */
+    /** What an [IMAGE_CHIP] is ("Screenshot", or "Image" for a copied picture); no longer drawn, only the picture shows. */
     var chipImageLabel = "Screenshot"
         set(v) { field = v; invalidate() }
     /** The toolbar's buttons in the user's order (see [KeyboardToolbar]). */
@@ -163,7 +163,8 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     private val rowHeight: Float
         get() {
             val land = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
-            val base = if (land) 40f else 54f
+            // 50 dp a row (54 before 1.67, which felt a little tall); Settings' keyboard height scales it.
+            val base = if (land) 37f else 50f
             // The number pad's keys are a little taller; the number row's are shorter (see Layouts.NUMBER_ROW).
             return dp(heightScale * if (page.kind == PageKind.NUMBERS || page.kind == PageKind.PHONE) base * 1.1f else base)
         }
@@ -222,7 +223,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
                 k.isFunction -> if (pressed) t.keyPressed else t.functionKey
                 else -> if (pressed) t.keyPressed else t.key
             }
-            rect.set(pageX(k.x), pageY(k.y), pageX(k.x + k.w), pageY(k.y + k.h))
+            rect.set(pageX(k.x) + ox(k), pageY(k.y) + oy(k), pageX(k.x + k.w) + ox(k), pageY(k.y + k.h) + oy(k))
             if (t.depth) drawRaised(canvas, rect, radius, bg, pressed)
             else {
                 fill.color = t.shadow
@@ -281,8 +282,8 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     }
 
     private fun drawLabel(canvas: Canvas, k: Key, color: Int) {
-        val cx = pageX(k.cx)
-        val cy = pageY(k.cy)
+        val cx = pageX(k.cx) + ox(k)
+        val cy = pageY(k.cy) + oy(k)
         val iconRes = when (k.code) {
             KeyCode.SHIFT -> when (shift) { Shift.OFF -> R.drawable.ic_kb_shift; Shift.ON -> R.drawable.ic_kb_shift_on; Shift.LOCKED -> R.drawable.ic_kb_caps }
             KeyCode.DELETE -> R.drawable.ic_kb_delete
@@ -315,11 +316,17 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             text.color = theme.hint
             text.typeface = Typeface.DEFAULT
             text.textSize = dp(10.5f)
-            canvas.drawText(hint, pageX(k.x + k.w) - dp(7f), pageY(k.y) + dp(13f), text)
+            canvas.drawText(hint, pageX(k.x + k.w) + ox(k) - dp(7f), pageY(k.y) + oy(k) + dp(13f), text)
         }
     }
 
     var symbolHints = true
+
+    /** Draw each letter where its calibrated touch spot is (see [KeyboardPage.calibration]), not in its plain place. */
+    var showCalibration = false
+        set(v) { if (field != v) { field = v; invalidate() } }
+    private fun ox(k: Key) = if (showCalibration) (page.calibration[k.code.toChar()]?.get(0) ?: 0f) * page.unit else 0f
+    private fun oy(k: Key) = if (showCalibration) (page.calibration[k.code.toChar()]?.get(1) ?: 0f) * page.rowHeight else 0f
 
     /** The keys' height against the usual (Settings' keyboard height, 0.8-1.3). */
     /** True while a word is being typed (space is then the likely next key, see [KeyboardPage.keyAt]). */
@@ -363,11 +370,12 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             message != null -> out += Part(from, to, SLOT_MESSAGE)
             chips -> {
                 // A picture's chip is always the same width; copied things and codes share the rest.
-                val fixed = minOf(dp(124f), (to - from) / 2)
+                val fixed = minOf(dp(72f), (to - from) / 2)
                 val pictures = suggestions.count { it == IMAGE_CHIP }
                 val others = suggestions.size - pictures
                 val each = if (others > 0) (to - from - pictures * fixed) / others else 0f
-                var x = from
+                // Only pictures: they sit in the middle of the bar instead of hugging its left side.
+                var x = if (others == 0) (w / 2 - pictures * fixed / 2).coerceIn(from, maxOf(from, to - pictures * fixed)) else from
                 suggestions.forEachIndexed { i, s ->
                     val w = if (s == IMAGE_CHIP) fixed else each
                     out += Part(x, x + w, i)
@@ -471,7 +479,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             val raw = kotlin.math.sqrt((level * 6f).coerceIn(0f, 1f))
             micLevel += (raw - micLevel) * 0.4f
         }
-        val unit = size / 108f * 1.25f // the icon's 108-unit grid, its bars a little larger here
+        val unit = size / 108f * 1.55f // the icon's 108-unit grid, its bars larger here to match the bar's other buttons
         var moving = false
         for (i in 0 until 5) {
             val target = when {
@@ -503,34 +511,29 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
      */
     private fun drawPictureChip(canvas: Canvas, chip: RectF, cy: Float, baseline: Float) {
         val t = theme
-        val box = dp(20f)
-        val gap = dp(7f)
-        text.color = t.text
-        text.typeface = Typeface.DEFAULT
-        text.textSize = dp(14f)
-        val label = ellipsize(chipImageLabel, chip.width() - box - gap - dp(20f))
-        val textW = text.measureText(label)
-        val left = chip.centerX() - (box + gap + textW) / 2
+        // Just the picture, no word beside it: a square thumbnail says what it is.
+        val box = dp(26f)
+        val left = chip.centerX() - box / 2
         val thumb = chipThumb
         val dst = RectF()
         if (thumb != null && thumb.width > 0 && thumb.height > 0) {
-            val scale = minOf(box / thumb.width, box / thumb.height)
-            val w = thumb.width * scale
-            val h = thumb.height * scale
-            dst.set(left + (box - w) / 2, cy - h / 2, left + (box + w) / 2, cy + h / 2)
+            // A square cut from the middle of the picture, filling the box.
+            val side = minOf(thumb.width, thumb.height)
+            val src = android.graphics.Rect((thumb.width - side) / 2, (thumb.height - side) / 2,
+                (thumb.width + side) / 2, (thumb.height + side) / 2)
+            dst.set(left, cy - box / 2, left + box, cy + box / 2)
             canvas.save()
             thumbPath.reset()
-            thumbPath.addRoundRect(dst, dp(2.5f), dp(2.5f), android.graphics.Path.Direction.CW)
+            thumbPath.addRoundRect(dst, dp(5f), dp(5f), android.graphics.Path.Direction.CW)
             canvas.clipPath(thumbPath)
-            canvas.drawBitmap(thumb, null, dst, bitmapPaint)
+            canvas.drawBitmap(thumb, src, dst, bitmapPaint)
             canvas.restore()
         } else {
             // No preview yet (still being read): a small picture-shaped frame in its place.
-            dst.set(left + box * 0.25f, cy - box / 2, left + box * 0.75f, cy + box / 2)
+            dst.set(left, cy - box / 2, left + box, cy + box / 2)
             fill.color = t.hint
-            canvas.drawRoundRect(dst, dp(2.5f), dp(2.5f), fill)
+            canvas.drawRoundRect(dst, dp(5f), dp(5f), fill)
         }
-        canvas.drawText(label, left + box + gap + textW / 2, baseline, text)
     }
 
     private fun ellipsize(s: String, maxW: Float): String {
@@ -556,8 +559,8 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         val k = p.key ?: return
         val w = max(k.w * 1.1f, dp(44f))
         val h = k.h * 1.25f
-        val cx = pageX(k.cx)
-        val top = pageY(k.y) - h - dp(4f)
+        val cx = pageX(k.cx) + ox(k)
+        val top = pageY(k.y) + oy(k) - h - dp(4f)
         rect.set(cx - w / 2, top, cx + w / 2, top + h)
         fill.color = theme.shadow
         canvas.drawRoundRect(rect.left, rect.top + dp(2f), rect.right, rect.bottom + dp(2f), dp(8f), dp(8f), fill)
@@ -879,9 +882,9 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         val items = k.popup
         val cell = max(k.w, dp(36f))
         val h = k.h * 1.1f
-        var left = pageX(k.cx) - cell / 2
+        var left = pageX(k.cx) + ox(k) - cell / 2
         left = left.coerceIn(dp(2f), width - cell * items.size - dp(2f))
-        val top = pageY(k.y) - h - dp(4f)
+        val top = pageY(k.y) + oy(k) - h - dp(4f)
         menu = Menu(k, items, left, top, cell, h).also { m ->
             // Start on the item nearest the finger.
             m.selected = ((p.x - left) / cell).toInt().coerceIn(0, items.size - 1)
