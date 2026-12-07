@@ -52,11 +52,16 @@ public sealed class Dictation : IDisposable
         });
     }
 
-    /** The dictionary as a hint for the speech model. Its prompt holds ~224 tokens; this stays well under that (newest words win). */
+    /**
+     * The dictionary as a hint for the speech model. Its prompt holds ~224 tokens; this stays well under that (newest
+     * words win). Words the phone's keyboard learned from typing go after the ones added by hand, like on Android.
+     */
     public static string Hint(Settings s)
     {
         var hint = new StringBuilder();
-        foreach (var w in Enumerable.Reverse(s.Words))
+        var typed = new HashSet<string>(s.KeyboardLearned);
+        var newest = Enumerable.Reverse(s.Words).ToList();
+        foreach (var w in newest.Where(w => !typed.Contains(w)).Concat(newest.Where(typed.Contains)))
         {
             if (hint.Length + w.Length + 2 > 600) break;
             if (hint.Length > 0) hint.Append(", ");

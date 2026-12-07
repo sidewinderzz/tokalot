@@ -82,6 +82,8 @@ public sealed class Settings
     /** Windows-only features; kept here so a backup that passes through this app doesn't lose them. */
     public bool LearnWords { get; set; }
     public List<string> LearnedWords { get; set; } = new();
+    /** Words the Android keyboard learned from typing (synced as keyboardLearned). The speech hint lists them after the words added by hand. */
+    public List<string> KeyboardLearned { get; set; } = new();
     /** Beta: skip the AI cleanup when a short dictation has nothing for it to fix. */
     public bool QuickSkip { get; set; }
     /** Send long dictations to the speech service in pieces while they are still being spoken. */

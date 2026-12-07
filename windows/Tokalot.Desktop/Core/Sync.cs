@@ -270,7 +270,7 @@ public static class Sync
     public static readonly string[] SettingNames =
     {
         "stt", "cleanup", "sttModels", "cleanupModels", "autoStop", "quickSkip", "liveStt", "liveWords", "weakSignal", "autoLanguage",
-        "polish", "sounds", "soundSet", "theme", "accent", "learnWords", "learnedWords", "dismissedWords", "notesBeta",
+        "polish", "sounds", "soundSet", "theme", "accent", "learnWords", "learnedWords", "dismissedWords", "keyboardLearned", "notesBeta",
         "indicatorStyle", "showIdleIndicator", "appOverrides", "noteSkipSilence", "noteSkipUms", "noteSummaryLevel", "noteSpeed",
         "noteAutoSpeed", "noteTargetWpm", "shellCommands", "shellCue",
     };
