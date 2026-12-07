@@ -71,7 +71,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         const val SLOT_MESSAGE = -3
         const val SLOT_CANCEL = -4
         private const val TOOL = -10
-        /** A chip that pastes a picture: drawn as a tiny [chipThumb] and [chipImageLabel], always the same width. */
+        /** A chip that pastes a picture: drawn as just its [chipThumb], always the same width. */
         const val IMAGE_CHIP = "\u0001image"
         /** A backspace slide that reached the keyboard's left edge: everything in the text box. */
         const val DELETE_ALL = Int.MAX_VALUE
@@ -116,7 +116,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     /** The picture an [IMAGE_CHIP] shows. */
     var chipThumb: android.graphics.Bitmap? = null
         set(v) { field = v; invalidate() }
-    /** The word beside the picture on an [IMAGE_CHIP]: "Screenshot", or "Image" for a copied picture. */
+    /** What an [IMAGE_CHIP] is ("Screenshot", or "Image" for a copied picture); no longer drawn, only the picture shows. */
     var chipImageLabel = "Screenshot"
         set(v) { field = v; invalidate() }
     /** The toolbar's buttons in the user's order (see [KeyboardToolbar]). */
@@ -364,7 +364,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             message != null -> out += Part(from, to, SLOT_MESSAGE)
             chips -> {
                 // A picture's chip is always the same width; copied things and codes share the rest.
-                val fixed = minOf(dp(124f), (to - from) / 2)
+                val fixed = minOf(dp(72f), (to - from) / 2)
                 val pictures = suggestions.count { it == IMAGE_CHIP }
                 val others = suggestions.size - pictures
                 val each = if (others > 0) (to - from - pictures * fixed) / others else 0f
@@ -505,14 +505,9 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
      */
     private fun drawPictureChip(canvas: Canvas, chip: RectF, cy: Float, baseline: Float) {
         val t = theme
-        val box = dp(20f)
-        val gap = dp(7f)
-        text.color = t.text
-        text.typeface = Typeface.DEFAULT
-        text.textSize = dp(14f)
-        val label = ellipsize(chipImageLabel, chip.width() - box - gap - dp(20f))
-        val textW = text.measureText(label)
-        val left = chip.centerX() - (box + gap + textW) / 2
+        // Just the picture, no word beside it: the thumbnail says what it is.
+        val box = dp(26f)
+        val left = chip.centerX() - box / 2
         val thumb = chipThumb
         val dst = RectF()
         if (thumb != null && thumb.width > 0 && thumb.height > 0) {
@@ -532,7 +527,6 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             fill.color = t.hint
             canvas.drawRoundRect(dst, dp(2.5f), dp(2.5f), fill)
         }
-        canvas.drawText(label, left + box + gap + textW / 2, baseline, text)
     }
 
     private fun ellipsize(s: String, maxW: Float): String {
