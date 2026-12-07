@@ -184,6 +184,9 @@ class NoteScreen(private val a: MainActivity, private val id: Long, private val 
                 items += "Skip ums: ${if (skipUms()) "on" else "off"}" to {
                     setForThisNote("skipUms", !skipUms(), prefs.noteSkipUms)
                 }
+                // Auto speed lives in the player too; here it's one tap away without opening the wheel.
+                items += "Auto speed: ${if (prefs.noteAutoSpeed) "on" else "off"}" to { setAuto(!prefs.noteAutoSpeed) }
+                if (prefs.noteAutoSpeed) items += "Auto speed aims for: ${prefs.noteTargetWpm} wpm" to { pickTargetWpm() }
             }
             // Shared in to read or play back, it sits on Home; Move to Notes files it, and any note can go back.
             val onHome = Notes.all(this).firstOrNull { it.id == id }?.home ?: note.home
@@ -501,6 +504,24 @@ class NoteScreen(private val a: MainActivity, private val id: Long, private val 
         }
     }
 
+    /** Auto speed on or off, from the wheel or the ⋮ menu. It's the same setting as Settings › Notes, for every note. */
+    private fun setAuto(on: Boolean) {
+        a.prefs.noteAutoSpeed = on
+        autoNow = a.prefs.noteSpeed.coerceAtLeast(1f)
+        autoAt = 0L
+        showSpeed()
+    }
+
+    /** The pace Auto speed aims for, picked from a list. Takes effect while it plays. */
+    private fun pickTargetWpm(): Unit = with(a) {
+        val paces = NoteMedia.TARGET_WPM
+        choose("Auto speed aims for", paces.map { "$it words a minute" }, paces.indexOf(prefs.noteTargetWpm).coerceAtLeast(0)) {
+            prefs.noteTargetWpm = paces[it]
+            autoAt = 0L
+        }
+        Unit
+    }
+
     private val wheelSpeeds = NoteMedia.WHEEL_SPEEDS
     private fun wheelIndex() = wheelSpeeds.indices.minByOrNull { Math.abs(wheelSpeeds[it] - speed()) } ?: 5
 
@@ -584,7 +605,8 @@ class NoteScreen(private val a: MainActivity, private val id: Long, private val 
                         // Grow the wheel out of the button only once it's a drag, so a tap opens the other one cleanly.
                         val w = newWheel(i0)
                         val loc = IntArray(2); v.getLocationOnScreen(loc)
-                        val width = maxOf(v.width + dp(8), dp(70))
+                        // Wide enough for the Auto pace ("230 wpm ▾") under Auto.
+        val width = maxOf(v.width + dp(8), dp(84))
                         val height = wheelHeight(v, loc, dp(260))
                         w.anchor = height - v.height / 2f
                         val pw = wheelPopup(w, width, height, touchable = false)
@@ -627,7 +649,8 @@ class NoteScreen(private val a: MainActivity, private val id: Long, private val 
         val i0 = wheelIndex()
         val w = newWheel(i0)
         val loc = IntArray(2); v.getLocationOnScreen(loc)
-        val width = maxOf(v.width + dp(8), dp(70))
+        // Wide enough for the Auto pace ("230 wpm ▾") under Auto.
+        val width = maxOf(v.width + dp(8), dp(84))
         val height = wheelHeight(v, loc, dp(320))
         lateinit var pw: android.widget.PopupWindow
         fun tool(label: String, on: Boolean, click: () -> Unit) = text(label, 13f, if (on) C.CARD else C.TEXT, bold = true).apply {
@@ -644,12 +667,12 @@ class NoteScreen(private val a: MainActivity, private val id: Long, private val 
             tools.removeAllViews()
             val auto = prefs.noteAutoSpeed
             tools.addView(tool("Auto", auto) {
-                prefs.noteAutoSpeed = !prefs.noteAutoSpeed
-                autoNow = prefs.noteSpeed.coerceAtLeast(1f)
-                autoAt = 0L
-                showSpeed()
+                setAuto(!prefs.noteAutoSpeed)
                 fillTools()
             }.apply { contentDescription = if (auto) "Auto speed is on. Turn off" else "Auto speed is off. Turn on" }, lp())
+            // With Auto on, the pace it aims for sits right under it: tap to change it.
+            if (auto) tools.addView(tool("${prefs.noteTargetWpm} wpm ▾", false) { pw.dismiss(); pickTargetWpm() }
+                .apply { contentDescription = "Auto speed aims for ${prefs.noteTargetWpm} words a minute. Change" }, lp().margins(this@with, t = 4))
             tools.addView(tool("1×", false) { pickSpeed(wheelSpeeds.indexOfFirst { it == 1f }.coerceAtLeast(0)); pw.dismiss() }
                 .apply { contentDescription = "Normal speed" }, lp().margins(this@with, t = 4))
         }

@@ -49,7 +49,8 @@ object SettingsSearch {
         "Skip silence" to "also in each note's ⋮ menu",
         "Skip ums" to "also in each note's ⋮ menu",
         "Playback speed" to "also the speed button on a note",
-        "Auto speed" to "also the speed button on a note",
+        "Auto speed" to "also the speed button and ⋮ menu on a note",
+        "Auto speed aims for" to "also the speed button and ⋮ menu on a note",
         "Summary length" to "also on a note's Summary card",
     )
 

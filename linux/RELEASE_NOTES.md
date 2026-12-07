@@ -1,5 +1,9 @@
 **Beta.** This is the first Linux build of Tokalot. It is a port of the Windows app with the same pages, settings and dictation pipeline.
 
+## New in 0.24.0
+
+- A voice note's ⋮ menu now has Auto speed (on or off) and "Auto speed aims for" with the paces to pick from, so you don't have to open the speed drawer or Settings. It's the same setting as Settings › Notes, for every note.
+
 ## New in 0.23.0
 
 - Words show up while you talk. In a long dictation, what's come back from the speech service each time you pause shows in the pill near the indicator, a sentence or two at a time, and the clean text is pasted when you finish. Turn it off in Settings › Recording › Show words as I talk (it needs Transcribe while I talk).
