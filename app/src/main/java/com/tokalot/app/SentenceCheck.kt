@@ -1,5 +1,7 @@
 package com.tokalot.app
 
+import kotlin.math.max
+
 /**
  * A second look at words already typed, once the words after them are in.
  *
@@ -14,7 +16,8 @@ package com.tokalot.app
  * the user's own words, anything the model doesn't know and anything the user has put back are never touched.
  *
  * Pure Kotlin. Called under the keyboard's lock, off the main thread.
- */
+ */import kotlin.math.max
+
 class SentenceCheck(private val words: KeyboardWords, private val model: SentenceModel, private val ac: Autocorrect) {
 
     /** A word that reads better as another. [sure]: enough to change it without asking. */
@@ -40,7 +43,11 @@ class SentenceCheck(private val words: KeyboardWords, private val model: Sentenc
         /** A stand-in found by its closeness on the keys must be at least this common. */
         private const val NEAR_PROB = 110
         /** What one whole slip costs, as in [Autocorrect]'s scores. */
-        private const val EDIT = 3.5f
+        private const val EDIT = 3.0f
+        /** Words this short may have every letter a key off; how far that search reaches, and how common the word found must be. */
+        private const val SHORT = 3
+        private const val BOTH = 1.7f
+        private const val BOTH_PROB = 140
         /** A sound-alike wasn't a slip of the finger, but swapping one still has to be earned. */
         private const val SET_COST = 0.5f
 
@@ -56,7 +63,7 @@ class SentenceCheck(private val words: KeyboardWords, private val model: Sentenc
             listOf("see", "sea"), listOf("one", "won"), listOf("which", "witch"), listOf("would", "wood"),
             listOf("whole", "hole"), listOf("threw", "through"), listOf("advice", "advise"), listOf("lead", "led"),
             listOf("bare", "bear"), listOf("desert", "dessert"), listOf("lets", "let's"), listOf("were", "where"),
-            listOf("its", "it's"), listOf("thing", "think"), listOf("want", "what", "went"), listOf("this", "thus"),
+            listOf("its", "it's"), listOf("thing", "think"), listOf("a", "and"), listOf("want", "what", "went"), listOf("this", "thus"),
         )
         private val setOf: Map<String, List<String>> = HashMap<String, List<String>>().also { m ->
             for (s in SETS) for (w in s) m[w] = (m[w] ?: emptyList()) + s.filter { it != w }
@@ -98,9 +105,13 @@ class SentenceCheck(private val words: KeyboardWords, private val model: Sentenc
         setOf[lower]?.forEach { tries[it] = SET_COST }
         if (lower.length >= 2) {
             val k = KeyboardWords.key(lower)
-            ac.fuzzy(k, typed.xs?.takeIf { it.size == k.length }, typed.ys?.takeIf { it.size == k.length }) { id, cost ->
+            // A short word can be wrong at every letter and still be a word ("hi" for "go", each tap one key
+            // off): those are looked for too, at the price of both slips.
+            val short = k.length <= SHORT
+            val reach = if (short) max(BOTH, Autocorrect.budget(k.length)) else Autocorrect.budget(k.length)
+            ac.fuzzy(k, typed.xs?.takeIf { it.size == k.length }, typed.ys?.takeIf { it.size == k.length }, reach) { id, cost ->
                 val f = words.form(id)
-                if (cost <= 1.05f && f.length >= 1 && f[0].isLowerCase() || f == "I") {
+                if ((cost <= 1.05f || short && f.length == k.length && words.prob(id) >= BOTH_PROB) && f.length >= 1 && f[0].isLowerCase() || f == "I") {
                     if (words.prob(id) >= NEAR_PROB && !words.offensive(id) && KeyboardWords.key(f) != k) {
                         val was = tries[f]
                         if (was == null || cost < was) tries[f] = cost

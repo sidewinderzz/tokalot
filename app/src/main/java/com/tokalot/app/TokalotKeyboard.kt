@@ -309,15 +309,17 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     /** The correction a backspace just undid: the bar offers it back, one tap, until anything else is typed. */
     private var undone: Correction? = null
     /**
-     * A new word just typed and left as it is. It only counts as used once it has survived: the next word is
-     * finished, or the message goes. Backspacing into it, or deleting it, and it never counted.
-     */
-    /**
-     * The last space came from the space bar's reach over [letter] (a low tap on c, v, b or n), after the word
-     * [typed], which went in as [final]. What is typed next can show the letter was meant: see [space], [rejoin].
+     * The last space came from the space bar's reach over [letter] (a low tap on c, v, b or n), or from the bar
+     * itself ([NO_LETTER]: it may still have been aimed at a letter above it), after the word [typed], which went
+     * in as [final]. What is typed next can show the letter was meant: see [space], [rejoin].
      */
     private class Reach(val letter: Char, val typed: String, val final: String, val prev: String?, val prev2: String?, val sentence: List<String>)
     private var reach: Reach? = null
+    private val NO_LETTER = '\u0000'
+    /**
+     * A new word just typed and left as it is. It only counts as used once it has survived: the next word is
+     * finished, or the message goes. Backspacing into it, or deleting it, and it never counted.
+     */
     private class Pending(val word: String, val prev: String?, val prev2: String?)
     private var pending: Pending? = null
     /**
@@ -375,7 +377,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
                 w == null -> false
                 // The second low tap in one word ("ha", v, "i", n, "g" is "having"): with the pieces before it,
                 // this letter carries on a common word, so they are put back together and the letter goes in.
-                r != null && ic != null && word.isNotEmpty() && wordPrev.equals(r.final, ignoreCase = true) &&
+                r != null && r.letter != NO_LETTER && ic != null && word.isNotEmpty() && wordPrev.equals(r.final, ignoreCase = true) &&
                     KeyboardLearn.letterMeant(r.typed + r.letter + word, c, w) -> { rejoin(ic, force = true); true }
                 else -> synchronized(LOCK) { KeyboardLearn.letterFits(word.toString(), c, w, m?.after(sentence)) }
             }
@@ -907,12 +909,14 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         reach = null
         if (word.isNotEmpty()) {
             val typed = word.toString()
-            val r = if (over != null && !glided && typed != resumedAs) Reach(over, typed, typed, wordPrev, wordPrev2, wordSentence) else null
+            // A tap on the space bar itself may have been aimed at a letter just above it too: which one isn't known.
+            val r = if (!glided && typed != resumedAs) Reach(over ?: NO_LETTER, typed, typed, wordPrev, wordPrev2, wordSentence) else null
             endWord(" ", correct = true)
-            // What it went in as, if autocorrect changed it.
-            reach = r?.let { Reach(it.letter, it.typed, lastCorrection?.corrected ?: it.typed, it.prev, it.prev2, it.sentence) }
+            // What it went in as, if autocorrect changed it (then only a known letter can still be put back).
+            val went = lastCorrection?.corrected ?: typed
+            reach = r?.takeIf { over != null || went.equals(typed, ignoreCase = true) }?.let { Reach(it.letter, it.typed, went, it.prev, it.prev2, it.sentence) }
             lastSpaceAt = now
-        } else if (was != null && over == null && ic.getTextBeforeCursor(was.final.length + 1, 0)?.toString() == was.final + " ") {
+        } else if (was != null && was.letter != NO_LETTER && over == null && ic.getTextBeforeCursor(was.final.length + 1, 0)?.toString() == was.final + " ") {
             // A space straight after a space the reach made: the low tap was the letter ("i", n, space is "in ").
             ic.deleteSurroundingText(was.final.length + 1, 0)
             forgetUse(was.final, was.prev, was.prev2)
@@ -1147,7 +1151,9 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         if (glided || second == resumedAs || second.isEmpty() || !wordPrev.equals(r.final, ignoreCase = true)) return
         val list = words ?: return
         val m = if (smart) model else null
-        val fits = force || synchronized(LOCK) {
+        // An ordinary space: only a letter that makes the pieces one common word, where the second is no word.
+        val letter = if (r.letter != NO_LETTER) r.letter else synchronized(LOCK) { KeyboardLearn.joinLetter(r.typed, second, list, m?.after(r.sentence)) } ?: return
+        val fits = force || r.letter == NO_LETTER || synchronized(LOCK) {
             KeyboardLearn.joinFits(r.typed, r.letter, second, list, m?.after(r.sentence)) ||
                 // Neither the second piece nor the whole is a word, but the whole is a typo autocorrect can fix
                 // and the piece alone is not ("ha", v, "ibg" is "having").
@@ -1164,7 +1170,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         ic.deleteSurroundingText(whole.length, 0)
         forgetUse(r.final, r.prev, r.prev2)
         if (recent.lastOrNull()?.word == r.final) recent.removeLast()
-        word.setLength(0); word.append(r.typed).append(r.letter).append(second)
+        word.setLength(0); word.append(r.typed).append(letter).append(second)
         xs.clear(); ys.clear()
         repeat(word.length) { xs += Float.NaN; ys += Float.NaN }
         wordPrev = r.prev; wordPrev2 = r.prev2; wordSentence = r.sentence

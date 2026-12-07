@@ -531,9 +531,8 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
      * Damerau-Levenshtein distance computed down the trie one row per letter, so a whole branch is dropped as
      * soon as every way through it costs too much.
      */
-    fun fuzzy(k: String, xs: FloatArray?, ys: FloatArray?, found: (id: Int, cost: Float) -> Unit) {
+    fun fuzzy(k: String, xs: FloatArray?, ys: FloatArray?, limit: Float = budget(k.length), found: (id: Int, cost: Float) -> Unit) {
         val n = k.length
-        val limit = budget(n)
         val costs = EditCosts(k, xs, ys, centers)
         val maxDepth = n + 4
         val rows = Array(maxDepth + 2) { FloatArray(n + 1) }
@@ -693,6 +692,27 @@ object KeyboardLearn {
         val one = before.logProb(joined) ?: return false
         val two = (before.logProb(first) ?: -14f) + (before.then(first).logProb(second) ?: -14f)
         return one - two >= JOIN_EDGE
+    }
+
+    /** The letters above the space bar: a tap meant for one of them can land on the bar itself. */
+    const val OVER_SPACE = "cvbnm"
+    /** What's left of a word typed without its apostrophe ("he s", "don t"): never a piece to join. */
+    private val TAILS = setOf("s", "t", "m", "d", "ll", "re", "ve")
+
+    /**
+     * After an ordinary space between [first] and [second]: the letter the space was meant to be, if there is
+     * one. A tap aimed at c, v, b, n or m that lands on the space bar leaves a piece that is no word ("a solutely",
+     * "I k"); with one of those letters back in, the two pieces make a common word. Of several, the one that fits
+     * the sentence best ([before]: the model's view before [first]).
+     */
+    fun joinLetter(first: String, second: String, words: KeyboardWords, before: SentenceModel.NextWords?): Char? {
+        if (first.isEmpty() || second.isEmpty() || !first.all { it.isLetter() } || !second.all { it.isLetter() }) return null
+        val low = second.lowercase()
+        if (low in TAILS) return null
+        val piece = maxOf(words.probOf(second), words.probOf(low))
+        if (piece >= 0 && !(second.length == 1 && low !in setOf("a", "i"))) return null
+        return OVER_SPACE.filter { c -> (first + c + second).lowercase().let { maxOf(words.probOf(it), words.probOf(first + c + second)) } >= ON_PROB }
+            .maxByOrNull { c -> val j = (first + c + second).lowercase(); (before?.logProb(j) ?: -14f) + words.probOf(j) / 1000f }
     }
 
     fun counts(word: String, nearest: Float) = word.length >= MIN_AUTO && nearest > NEAR

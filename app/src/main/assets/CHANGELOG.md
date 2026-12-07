@@ -18,6 +18,8 @@ versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per 
 - New: Sync my typing habits. How often you type your most used words goes in your sync file, so another phone knows them too. Single words and counts only, never sentences.
 - A low tap on c, v, b or n no longer breaks a word in two ("ha e" for "have", "ha I g" for "having"). The sentence now helps decide between the letter and the space bar, pieces split by a stray space are put back together when the next letters show it was one word, and a space typed right after such a stray space puts the letter back instead of typing a period.
 - A short typo the keys can't explain ("mj" for "my") is fixed when the sentence is plainly waiting for a word one letter off.
+- A tap meant for c, v, b, n or m that lands on the space bar itself is put back too ("a solutely" becomes "absolutely", "I k" becomes "ink"): when the piece after a space is no word and one of those letters makes the two a common word, they are joined.
+- Fix earlier words now also reads short words where every tap was one key off ("walking to hi to church" becomes "go to church"), and "a" typed for "and" ("turn around a go back").
 - Holding backspace now speeds up the longer you hold it.
 - New: slide up from backspace to clear the whole text box. Everything is picked first and the bar says so; let go to delete it, or slide back down to keep it. Deleted all · tap to undo brings it back.
 - While backspace is held, the bar stays quiet instead of searching for suggestions at every letter. They come back when you let go.

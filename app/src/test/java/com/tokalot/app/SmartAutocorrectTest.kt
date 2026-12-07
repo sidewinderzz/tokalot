@@ -186,6 +186,29 @@ class SpaceReachTest {
         assertTrue(KeyboardLearn.joinFits("so", 'u', "nds", words, null))
     }
 
+    /** From a phone test: "drank the I k", "it was a solutely crazy". The taps landed on the space bar itself. */
+    @Test fun anOrdinarySpaceCanHaveBeenALetter() {
+        assertEquals('n', KeyboardLearn.joinLetter("i", "k", words, after("they ate the markers and drank the")))
+        assertEquals('b', KeyboardLearn.joinLetter("a", "solutely", words, after("it was")))
+        assertEquals('v', KeyboardLearn.joinLetter("ha", "e", words, null))
+        // Two words stay two words, and so does a word and what's left of one typed without its apostrophe.
+        assertNull(KeyboardLearn.joinLetter("a", "lot", words, after("thanks")))
+        assertNull(KeyboardLearn.joinLetter("he", "s", words, after("i think")))
+        assertNull(KeyboardLearn.joinLetter("plan", "b", words, after("we need a")))
+        assertNull(KeyboardLearn.joinLetter("i", "a", words, null))
+        assertNull(KeyboardLearn.joinLetter("the", "qzx", words, null))
+    }
+
+    /** From the same test: real words, wrong in the sentence. "hi" is "go" with both taps one key off. */
+    @Test fun aShortWordWrongAtEveryLetterIsRead() {
+        val c = SmartAutocorrectTest.check()
+        val fixes = c.check(SmartAutocorrectTest.typed("when i was walking to hi to church and then turn around a go back to school"), 0, true)
+        assertEquals(listOf("hi->go", "a->and"), fixes.filter { it.sure }.map { it.from + "->" + it.to })
+        for (fine in listOf("i said hi to her", "hi how are you", "we can go to the store", "it was a good day for it"))
+            assertTrue(fine, c.check(SmartAutocorrectTest.typed(fine), 0, true).none { it.sure })
+        assertEquals("lot", c.check(SmartAutocorrectTest.typed("a pot better"), 0, true).single().to)
+    }
+
     /** From a phone test: "what I was wanting to do with mj life". j is too far from y for the keys to explain it. */
     @Test fun theSentenceFixesAShortTypoTheKeysCant() {
         val a = SmartAutocorrectTest.ac()
