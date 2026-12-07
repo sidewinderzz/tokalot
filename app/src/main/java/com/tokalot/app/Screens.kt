@@ -1112,6 +1112,12 @@ class SettingsScreen(private val a: MainActivity) {
             prefs.holdToTalk = it
         })
         rc.addView(divider())
+        rc.addView(switchRow("Hold for Note, Reminder or List", "Tap mode, with voice notes on. Hold the mic button, slide toward one and let go.", prefs.flickMenu,
+            "Hold the floating mic still for a moment and three choices fan out around it: Note, Reminder and List. Slide your finger toward one and let go, then talk; tap the button when you're done. Near the edge of the screen they fan out the other way. Let go without sliding to close it. Moving the button right away still drags it.") {
+            prefs.flickMenu = it
+            if (it) prefs.flickHintShown = false // show the pulse once more
+        })
+        rc.addView(divider())
         rc.addView(switchRow("Auto-stop after 30 s of silence", "Tap mode only. Long pauses to think are fine.", prefs.autoStop) {
             prefs.autoStop = it
         })

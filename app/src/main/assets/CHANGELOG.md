@@ -6,6 +6,12 @@ the text of each GitHub release. Add a "## <versionName>" section, newest first,
 versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per change.
 -->
 
+## 1.66 · 2026-12-07
+- Hold the floating mic button still for a moment and three choices fan out around it: Note, Reminder and List. Slide toward one, let go and talk, then tap the button to finish. Reminder sets up a reminder from what you say ("lock the shop at 7:30"), List makes a checklist. Let go without sliding to close it.
+- Near the edge of the screen the choices fan out away from it, so they're always reachable.
+- The first time the button shows after this update, the choices pulse around it once so you know they're there.
+- Screen readers get the same three as actions on the button. Turn it off in Settings › Recording › Hold for Note, Reminder or List. Tap mode only, with voice notes on.
+
 ## 1.63 · 2026-11-21
 - Tapping the speed button under a voice note opens the speed wheel and leaves it open, instead of a row of buttons underneath. Drag anywhere on it, or tap a speed to pick it. Auto and 1× sit on top of the wheel, and a tap anywhere else closes it.
 - Dragging sideways changes speed too: right is faster, left is slower. That helps when the button is near the bottom of the screen and there's no room to drag down.

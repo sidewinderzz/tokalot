@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Screen-reader actions on the floating mic: the flick menu's choices. -->
+    <item name="flick_note" type="id" />
+    <item name="flick_reminder" type="id" />
+    <item name="flick_list" type="id" />
+</resources>
