@@ -1,6 +1,6 @@
 **Beta.** This is the first Linux build of Tokalot. It is a port of the Windows app with the same pages, settings and dictation pipeline.
 
-## New in 0.23.1
+## New in 0.25.0
 
 - The ⓘ buttons next to switches (How sync works, Connect an AI assistant) are just the icon now, without a circle around them.
 

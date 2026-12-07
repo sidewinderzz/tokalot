@@ -2,7 +2,7 @@
 
 **Mac testers wanted:** if you try it, please comment on the ["Mac testers wanted" issue](https://github.com/sidewinderzz/tokalot/issues/6), even if everything works.
 
-## New in 0.19.1
+## New in 0.21.0
 
 - The ⓘ buttons next to switches (How sync works, Connect an AI assistant) are just the icon now, without a circle around them.
 
