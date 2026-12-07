@@ -958,6 +958,11 @@ class Prefs(ctx: Context) {
         get() = sp.safeBoolean("welcome_started", false)
         set(v) = sp.edit().putBoolean("welcome_started", v).apply()
 
+    /** The one-time Home card that shows off Tokalot Keyboard's looks and key calibration (1.72). Local, per phone. */
+    var keyboardNewsSeen: Boolean
+        get() = sp.safeBoolean("kb_news_seen", false)
+        set(v) = sp.edit().putBoolean("kb_news_seen", v).apply()
+
     /** The one-time Home card that introduces privacy levels to people who updated (see [Welcome]). */
     var privacyCardSeen: Boolean
         get() = sp.safeBoolean("privacy_card_seen", false)

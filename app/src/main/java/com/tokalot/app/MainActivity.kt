@@ -957,6 +957,7 @@ class MainActivity : Activity() {
         }
 
         needsYouCard()?.let { col.addView(it, lp().margins(this, b = 16)) }
+        if (!prefs.keyboardNewsSeen && setupComplete()) col.addView(keyboardNewsCard(), lp().margins(this, b = 16))
         // Nothing dictated yet: offer a first try right here, in every mode, since the mic button or keyboard may not be set up yet.
         val firstTry = History.all(this).isEmpty()
         if (useMode() == UseMode.APP || AppMic.state != AppMic.State.IDLE || firstTry) col.addView(recordCard(firstTry && useMode() != UseMode.APP), lp().margins(this, b = 16))
@@ -1062,6 +1063,59 @@ class MainActivity : Activity() {
                 tick.run()
             }
         }
+        return c
+    }
+
+    /**
+     * One-time "what's new" for Tokalot Keyboard: pictures of the looks and the key calibration's touch map, side by
+     * side to swipe through, and a way into Settings › Keyboard. Gone once opened or closed.
+     */
+    private fun keyboardNewsCard(): View {
+        val c = card()
+        val title = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(text("New: Tokalot Keyboard", 17f, bold = true))
+            addView(text("Swipe typing, autocorrect that learns, a clipboard and the mic, now with Gboard-style keys, new looks and key calibration.", 14f, C.SUB))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        c.addView(row(title, iconButton(R.drawable.ic_close, "Dismiss", 20, C.SUB) { prefs.keyboardNewsSeen = true; render() }).apply {
+            gravity = Gravity.TOP
+            setPadding(dp(20), dp(16), dp(4), dp(8))
+        })
+        val shots = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(20), 0, dp(8), 0)
+        }
+        listOf(
+            R.drawable.whatsnew_kb_material to "Material: your phone's colours",
+            R.drawable.whatsnew_kb_sunset to "Sunset",
+            R.drawable.whatsnew_kb_ocean to "Ocean",
+            R.drawable.whatsnew_kb_aurora to "Aurora",
+            R.drawable.whatsnew_kb_calibration to "Key calibration: learns where you tap and moves each key to match",
+        ).forEach { (res, caption) ->
+            shots.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(android.widget.ImageView(this@MainActivity).apply {
+                    setImageResource(res)
+                    adjustViewBounds = true
+                    scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+                    background = rounded(C.BG, 14)
+                    clipToOutline = true
+                    contentDescription = caption
+                }, LinearLayout.LayoutParams(dp(236), ViewGroup.LayoutParams.WRAP_CONTENT))
+                addView(text(caption, 13f, C.SUB).apply { setPadding(dp(2), dp(6), dp(2), 0) },
+                    LinearLayout.LayoutParams(dp(236), ViewGroup.LayoutParams.WRAP_CONTENT))
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(12) })
+        }
+        c.addView(android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(shots)
+        })
+        val on = TokalotKeyboard.isEnabled(this)
+        c.addView(row(pill(if (on) "Pick a look" else "Try the keyboard", filled = true) {
+            prefs.keyboardNewsSeen = true
+            openSettings(SettingsScreen.KEYBOARD)
+        }).apply { setPadding(dp(16), dp(8), dp(16), dp(12)) })
         return c
     }
 
