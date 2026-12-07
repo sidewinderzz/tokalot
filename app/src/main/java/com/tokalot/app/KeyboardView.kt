@@ -350,8 +350,8 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         if (hint != null && symbolHints) {
             text.color = theme.hint
             text.typeface = Typeface.DEFAULT
-            text.textSize = dp(10.5f)
-            canvas.drawText(hint, pageX(k.x + k.w) + ox(k) - dp(7f), pageY(k.y) + oy(k) + dp(13f), text)
+            text.textSize = dp(10f)
+            canvas.drawText(hint, pageX(k.x + k.w) + ox(k) - dp(6f), pageY(k.y) + oy(k) + dp(11f), text)
         }
     }
 
