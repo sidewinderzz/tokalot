@@ -479,7 +479,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             val raw = kotlin.math.sqrt((level * 6f).coerceIn(0f, 1f))
             micLevel += (raw - micLevel) * 0.4f
         }
-        val unit = size / 108f * 1.25f // the icon's 108-unit grid, its bars a little larger here
+        val unit = size / 108f * 1.55f // the icon's 108-unit grid, its bars larger here to match the bar's other buttons
         var moving = false
         for (i in 0 until 5) {
             val target = when {
