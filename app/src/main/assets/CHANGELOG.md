@@ -11,6 +11,18 @@ versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per 
 - Settings › Recording › Show words as I talk now says where the words come from on your phone: its own speech engine (word by word) or the speech service at each pause.
 - The live words use Tokalot's language setting (English unless Detect language is on), and the Mic button log now says why the phone's own engine wasn't used and how long the first words took.
 
+## 1.68 · 2026-12-07
+- Tokalot Keyboard can calibrate its keys to how you type. It watches where your finger lands on each letter in words you meant, and once it has seen enough the bar offers to calibrate. Each letter then reacts where you actually tap it.
+- Settings › Keyboard › Key calibration shows a touch map (a dot where you tap each letter on average), with Calibrate, Undo and Start over, and a typing test to get started faster.
+- Show the moved keys draws each letter where its touch spot moved to. Turn it off to keep the keys looking as always.
+- Only the average spot for each letter is kept, on this phone only. Turn it off with Privacy › Keyboard: learn where I tap.
+
+## 1.67 · 2026-12-07
+- Tokalot Keyboard is a little shorter by default: each row of keys is about 7% lower, so more of the app shows above it. If you liked it taller, use the keyboard menu's Keyboard height + button.
+- A new screenshot's button on the keyboard bar is now just a square cut from the picture, in the middle of the bar.
+- New, rounder shift, caps lock, backspace and enter icons on Tokalot Keyboard.
+- The mic on the keyboard's bar is bigger, to match the bar's other buttons.
+
 ## 1.66 · 2026-12-07
 - Words now show up while you talk. On Android 13 and newer, the phone's own speech engine writes a rough draft as you speak, on the phone, with no signal needed. When you stop, the clean text replaces it.
 - With Tokalot Keyboard the draft goes right into the text box, underlined. The floating mic shows it in a small caption above the button, and Record shows it on Home.
