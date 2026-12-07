@@ -1,0 +1,158 @@
+package com.tokalot.app
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+/** The on-phone language model and what the keyboard does with it: ranking, next words, the second look, strength. */
+class SmartAutocorrectTest {
+    companion object {
+        val words: KeyboardWords by lazy { KeyboardTest.fresh() }
+        val model: SentenceModel by lazy {
+            val net = NextWordModel.parse(File("src/main/assets/keyboard/en.nwp.bin").readBytes())!!
+            SentenceModel(net, File("src/main/assets/keyboard/en.nwp.usual").readBytes())
+        }
+        fun ac() = Autocorrect(words, null)
+        fun check(a: Autocorrect = ac()) = SentenceCheck(words, model, a)
+        fun typed(s: String) = s.split(' ').map { SentenceCheck.Typed(it) }
+    }
+
+    @Test fun modelFileIsTheOneCredited() {
+        val bytes = File("src/main/assets/keyboard/en.nwp.bin").readBytes()
+        val sha = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        assertEquals("d0fd7da65f8b9f12f2375f329e764d74db7556878097709def424b1dd79f710b", sha)
+        assertEquals(model.net.size + 3, File("src/main/assets/keyboard/en.nwp.usual").readBytes().size) // one a word, and the three markers
+        assertTrue(File("src/main/assets/keyboard/en.nwp.NOTICE.md").readText().contains("Destin Moss"))
+        assertTrue(File("src/main/assets/keyboard/en.nwp.CONTRIBUTORS.txt").length() > 1000)
+    }
+
+    @Test fun damagedModelIsRefused() {
+        assertNull(NextWordModel.parse(ByteArray(64)))
+        assertNull(NextWordModel.parse(File("src/main/assets/keyboard/en.nwp.bin").readBytes().copyOf(5000)))
+    }
+
+    @Test fun modelKnowsWhatComesNext() {
+        // The reference answer from OpenSwipe's own reader for this context.
+        assertEquals(listOf("thank", "know", "see"), model.after(listOf("i", "would", "like", "to")).top(3))
+        val next = model.after(listOf("see", "you"))
+        assertTrue(next.logProb("tomorrow")!! > next.logProb("yesterday")!!)
+        assertNull(next.logProb("zzyzx"))
+    }
+
+    @Test fun sentenceIsCutAtItsStart() {
+        assertEquals(listOf("See", "you"), SentenceModel.sentence("Thanks. See you "))
+        // A full stop inside a number doesn't end the sentence.
+        assertEquals(listOf("it", "costs", "3", "5", "now"), SentenceModel.sentence("it costs 3.5 now"))
+        assertEquals(emptyList<String>(), SentenceModel.sentence("Done. "))
+        val spans = SentenceModel.spans("ok. well, don't go")
+        assertEquals(listOf("well", "don't", "go"), spans.map { it.word })
+        assertEquals("don't", "ok. well, don't go".substring(spans[1].start, spans[1].end))
+    }
+
+    @Test fun theSentenceDecidesBetweenCloseWords() {
+        val a = ac()
+        fun fix(sentence: String, typed: String): String? {
+            val ctx = sentence.split(' ')
+            return a.suggest(typed, ctx.last(), null, null, true, prev2 = ctx.getOrNull(ctx.size - 2), next = model.after(ctx)).correction
+        }
+        assertEquals("time", fix("what", "tine"))
+        // The same letters where they are the word meant stay.
+        assertNull(fix("the middle", "tine"))
+    }
+
+    @Test fun nextWordsComeFromTheModelToo() {
+        val a = ac()
+        val ctx = listOf("i", "would", "like", "to")
+        val with = a.predict("to", 3, "like", model.after(ctx))
+        assertEquals(3, with.size)
+        assertTrue(with.any { it in setOf("thank", "know", "see") })
+    }
+
+    @Test fun earlierWordIsFixedOnceTheSentenceGoesOn() {
+        val c = check()
+        val fixes = c.check(typed("I need to by a new phone"))
+        val f = fixes.single()
+        assertEquals("by", f.from); assertEquals("buy", f.to); assertEquals(3, f.index)
+        assertTrue(f.sure)
+        assertEquals(Autocorrect.Why.SOUND, f.why)
+    }
+
+    @Test fun rightWordsAreLeftAlone() {
+        val c = check()
+        for (s in listOf("I will be there by nine tomorrow", "they went there to see their friends", "it is too late to go now",
+            "we need to buy a new one", "your phone is on the table")) {
+            assertEquals(s, emptyList<String>(), c.check(typed(s), last = true).filter { it.sure }.map { "${it.from}>${it.to}" })
+        }
+    }
+
+    @Test fun lastWordOnlyWhenTheSentenceIsDone() {
+        val c = check()
+        val s = typed("I will see you their")
+        assertTrue(c.check(s).none { it.index == 4 })
+        assertTrue(c.check(s, last = true).any { it.index == 4 && it.to == "there" })
+    }
+
+    @Test fun namesNumbersAndKeptWordsAreNeverTouched() {
+        val c = check()
+        assertTrue(c.check(typed("I met By at the new place"), last = true).none { it.from == "By" })
+        c.keep = { it == "by" }
+        assertTrue(c.check(typed("I need to by a new phone")).isEmpty())
+    }
+
+    @Test fun gentleNeverChangesAnEarlierWordByItself() {
+        val a = ac(); val c = check(a)
+        Strength.GENTLE.apply(a, c)
+        val f = c.check(typed("I need to by a new phone")).single()
+        assertFalse(f.sure)
+        Strength.BOLD.apply(a, c)
+        assertTrue(c.check(typed("I need to by a new phone")).single().sure)
+        Strength.NORMAL.apply(a, c)
+        assertEquals(Autocorrect.SURE_ENOUGH, a.sureEnough, 0f); assertEquals(SentenceCheck.SURE, c.sure, 0f)
+        assertEquals(Strength.NORMAL, Strength.of("nonsense")); assertEquals(Strength.BOLD, Strength.of("bold"))
+        assertEquals(Strength.GENTLE, Strength.NORMAL.gentler())
+    }
+
+    @Test fun strengthMovesTheBarForSplits() {
+        val gentle = ac().also { Strength.GENTLE.apply(it, null) }
+        val bold = ac().also { Strength.BOLD.apply(it, null) }
+        assertTrue(gentle.sureEnough > bold.sureEnough)
+        assertTrue(gentle.closeEnough < bold.closeEnough)
+        // A plain slip is fixed at every strength.
+        for (a in listOf(gentle, bold)) assertEquals("the", a.suggest("teh", null, null, null, true).correction)
+    }
+
+    @Test fun formalStyleWritesShortFormsOut() {
+        val a = ac()
+        assertNull(a.suggest("thx", null, null, null, true).correction)
+        a.formal = true
+        val r = a.suggest("thx", null, null, null, true)
+        assertEquals("thanks", r.correction)
+        assertEquals(Autocorrect.Why.STYLE, r.why)
+        a.keep = { it == "thx" }
+        assertNull(a.suggest("thx", null, null, null, true).correction)
+    }
+
+    @Test fun correctionsSayWhy() {
+        val r = ac().suggest("teh", null, null, null, true)
+        assertNotNull(r.why)
+        assertTrue(Autocorrect.Why.say(r.why).isNotBlank())
+        assertTrue(Autocorrect.Why.say(null).isNotBlank())
+    }
+
+    @Test fun wordsOnScreenAreKnownAndWinCloseCalls() {
+        val seen = ScreenWords("Zorblat said: are you coming to the Quenby's party? Password1 here")
+        assertTrue(seen.has("zorblat")); assertTrue(seen.has("party")); assertFalse(seen.has("pizza"))
+        val names = seen.unknown(words).map { it.first }
+        assertTrue(names.toString(), "Zorblat" in names)
+        assertFalse(names.any { it.any { c -> c.isDigit() } })
+        assertTrue(names.none { it.equals("party", ignoreCase = true) })
+        assertEquals(0, ScreenWords("").size)
+        // A long text is cut, not read whole.
+        assertTrue(ScreenWords("word ".repeat(5000) + "tailword").has("word"))
+        assertFalse(ScreenWords("word ".repeat(5000) + "tailword").has("tailword"))
+    }
+}

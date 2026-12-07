@@ -76,6 +76,9 @@ class SentenceCheck(private val words: KeyboardWords, private val model: Sentenc
         return out
     }
 
+    /** The same for the one word at [i], so a long sentence can be read a word at a time without holding the keyboard up. */
+    fun checkAt(sentence: List<Typed>, i: Int): Fix? = if (i < 0 || i >= sentence.size) null else one(sentence, sentence.map { it.word }, i)
+
     private fun one(sentence: List<Typed>, plain: List<String>, i: Int): Fix? {
         val typed = sentence[i]
         val w = typed.word
@@ -122,7 +125,7 @@ class SentenceCheck(private val words: KeyboardWords, private val model: Sentenc
             val gain = lp + follow(left, alt, rest) - base - EDIT * cost
             if (gain >= hint && (best == null || gain > best.gain)) {
                 val form = Autocorrect.matchCase(alt, w)
-                best = Fix(i, w, form, gain, gain >= sure, if (setOf[lower]?.contains(alt) == true) "sound-alike" else "slip")
+                best = Fix(i, w, form, gain, gain >= sure, if (setOf[lower]?.contains(alt) == true) Autocorrect.Why.SOUND else Autocorrect.Why.BACK)
             }
         }
         return best

@@ -53,6 +53,43 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         private var learnLog: LearnLog? = null
         private var emoji: EmojiData? = null
         private var loading = false
+        /** The small language model that reads the sentence (see [SentenceModel]); null if it didn't load. */
+        private var model: SentenceModel? = null
+        /** How autocorrect fares in each app (see [AppStyle]) and the autocorrect diary (see [FixLog]): this phone only. */
+        private var appStyle: AppStyle? = null
+        private var fixLog: FixLog? = null
+        private const val APPS_FILE = "keyboard_apps.txt"
+        private const val DIARY_FILE = "keyboard_fixes.txt"
+        /** A pause this long after a word, and the sentence is read again (see [proofread]). */
+        private const val PROOF_MS = 1300L
+        /** How much text before the cursor is read for the sentence. */
+        private const val SENTENCE_CHARS = 240
+        /** [Prefs.kbCounts] as last taken into [history]. */
+        private var countsSeen: Map<String, Int>? = null
+
+        /** The autocorrect diary, for Settings (newest first), and what Settings does to it. */
+        fun diary(ctx: Context): List<FixLog.Entry> = synchronized(LOCK) { log(ctx).entries() }
+        private fun log(ctx: Context): FixLog = fixLog ?: (runCatching {
+            File(ctx.noBackupFilesDir, DIARY_FILE).takeIf { it.exists() }?.readText()?.let { FixLog.parse(it) }
+        }.getOrNull() ?: FixLog()).also { fixLog = it }
+        private fun apps(ctx: Context): AppStyle = appStyle ?: (runCatching {
+            File(ctx.noBackupFilesDir, APPS_FILE).takeIf { it.exists() }?.readText()?.let { AppStyle.parse(it) }
+        }.getOrNull() ?: AppStyle()).also { appStyle = it }
+        /** Per app: package, corrections counted, how many were undone (see [AppStyle]). */
+        fun appCounts(ctx: Context): List<Triple<String, Int, Int>> = synchronized(LOCK) { apps(ctx).all() }
+        fun clearDiary(ctx: Context) {
+            synchronized(LOCK) { log(ctx).clear(); fixLog?.saved() }
+            File(ctx.noBackupFilesDir, DIARY_FILE).delete()
+        }
+        /** "Never again" in the diary: [typed] is left as typed from now on. */
+        fun neverFix(ctx: Context, typed: String) {
+            val l = learnLog ?: (runCatching {
+                File(ctx.filesDir, LEARN_FILE).takeIf { it.exists() }?.readText()?.let { LearnLog.parse(it) }
+            }.getOrNull() ?: LearnLog()).also { learnLog = it }
+            val text = synchronized(LOCK) { l.never(typed); l.serialize() }
+            runCatching { File(ctx.filesDir, LEARN_FILE).writeText(text) }
+            instance?.found = null
+        }
         /** The dictionary words already added to [words] (removed ones stay until the app restarts). */
         private val userWords = HashSet<String>()
         /** What the user says in dictations (see [SpokenWords]), and the [History.version] it was read at. */
@@ -92,36 +129,55 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
          * history while one may be running.
          */
         private val searcher = java.util.concurrent.Executors.newSingleThreadExecutor()
+        /**
+         * The second look at a sentence ([lookBack], [proofread]) runs here, a word at a time, taking [LOCK] for
+         * each word only, so the bar's own search never waits behind a whole sentence.
+         */
+        private val reader = java.util.concurrent.Executors.newSingleThreadExecutor()
         private val LOCK = Any()
         private const val AROUND = 200
         private const val FIX_MAX = 6000
 
         /** Where taps land on each letter, and the calibration in use (see [TapCalibration]): this phone only. */
         private const val CAL_FILE = "keyboard_calibration.txt"
+        /** The same for typing with one hand, which lands differently (see [Hands]). */
+        private const val CAL_ONE_FILE = "keyboard_calibration_one.txt"
         private var calibration: TapCalibration? = null
+        private var calibrationOne: TapCalibration? = null
         private val CAL_LOCK = Any()
 
-        /** The key calibration, loaded from this phone on first use (Settings and the keyboard share it). */
-        fun calibration(ctx: Context): TapCalibration = synchronized(CAL_LOCK) {
-            calibration ?: (runCatching {
-                File(ctx.noBackupFilesDir, CAL_FILE).takeIf { it.exists() }?.readText()?.let { TapCalibration.parse(it) }
-            }.getOrNull() ?: TapCalibration()).also { calibration = it }
+        /**
+         * The key calibration, loaded from this phone on first use (Settings and the keyboard share it).
+         * [oneHanded]: the one kept for typing with one hand.
+         */
+        fun calibration(ctx: Context, oneHanded: Boolean = false): TapCalibration = synchronized(CAL_LOCK) {
+            fun read(name: String) = runCatching {
+                File(ctx.noBackupFilesDir, name).takeIf { it.exists() }?.readText()?.let { TapCalibration.parse(it) }
+            }.getOrNull() ?: TapCalibration()
+            if (oneHanded) calibrationOne ?: read(CAL_ONE_FILE).also { calibrationOne = it }
+            else calibration ?: read(CAL_FILE).also { calibration = it }
         }
 
         /** Settings changed the calibration (applied, reset or forgotten): saved, and the keyboard follows at once. */
         fun calibrationChanged(ctx: Context) {
-            val c = calibration(ctx)
-            val text = synchronized(c) { c.saved(); c.serialize() }
-            runCatching { File(ctx.noBackupFilesDir, CAL_FILE).writeText(text) }
+            for (one in listOf(false, true)) {
+                val c = calibration(ctx, one)
+                val text = synchronized(c) { c.saved(); c.serialize() }
+                runCatching { File(ctx.noBackupFilesDir, if (one) CAL_ONE_FILE else CAL_FILE).writeText(text) }
+            }
             instance?.useCalibration()
         }
 
         /** Settings: forgets the words and pairs the keyboard learned from typing. */
         fun clearHistory(ctx: Context) {
-            synchronized(LOCK) { history?.clear(); learnLog?.clear() }
+            synchronized(LOCK) { history?.clear(); learnLog?.clear(); appStyle?.clear(); fixLog?.clear(); appStyle?.saved(); fixLog?.saved() }
             instance?.pending = null
             File(ctx.filesDir, HISTORY_FILE).delete()
             File(ctx.filesDir, LEARN_FILE).delete()
+            File(ctx.noBackupFilesDir, APPS_FILE).delete()
+            File(ctx.noBackupFilesDir, DIARY_FILE).delete()
+            Prefs(ctx).kbCounts = emptyMap()
+            countsSeen = null
         }
 
         /** The Dictionary page took [word] out: the keyboard, if it is running, stops knowing it at once. */
@@ -155,6 +211,33 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
 
     private var ac: Autocorrect? = null
     private var glide: Glide? = null
+    /** The second look at words already typed (see [SentenceCheck]); null without the language model. */
+    private var check: SentenceCheck? = null
+    /** The language model is used in this text box (Settings › Keyboard › Smart autocorrect, and not a password). */
+    private var smart = false
+    /** Earlier words may be fixed here, and the sentence read again on a pause. */
+    private var fixBack = false
+    private var proof = false
+    /** Corrections here go in the diary, and count for this app. */
+    private var diary = false
+    private var fitApps = false
+    /** The app being typed in. */
+    private var pkg: String? = null
+    /** One hand or two, by the rhythm of the taps, and which calibration is in use for it. */
+    private val hands = Hands()
+    private var oneHanded = false
+    /** Words left alone for the rest of this text box: put back by the user, or picked by them. Lower case; under [LOCK]. */
+    private val sessionKeep = HashSet<String>()
+    /** The last few words tapped out and where their taps landed, for [SentenceCheck]. */
+    private val recent = ArrayDeque<SentenceCheck.Typed>()
+    /** Suspect words already underlined or offered in this text box. */
+    private val proofSeen = HashSet<String>()
+    @Volatile private var backGen = 0
+    /** The words on screen around this text box, and the ones of them added to the word list (see [ScreenWords]). */
+    private var screenAdded: List<String> = emptyList()
+    private var screenGen = 0
+    /** The words of the sentence before the word being typed. */
+    private var wordSentence: List<String> = emptyList()
 
     // ------------------------------------------------------------------ what this text box allows
 
@@ -218,7 +301,8 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     private var lastSpaceAt = 0L
 
     /** The last autocorrection, which a backspace straight after undoes. */
-    private class Correction(val typed: String, val corrected: String, val sep: String, val prev: String?, val prev2: String?)
+    private class Correction(val typed: String, val corrected: String, val sep: String, val prev: String?, val prev2: String?,
+                             val why: String? = null, val entry: FixLog.Entry? = null)
     private var lastCorrection: Correction? = null
     /** A word whose correction was undone: left alone if it's ended again. */
     private var keepAsTyped: String? = null
@@ -234,7 +318,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
      * The taps of the word just finished, waiting to go into the [calibration] once the next word is finished
      * (so a correction that is undone, or a word gone back into, never counts).
      */
-    private class CalTaps(val word: String, val xs: FloatArray, val ys: FloatArray, val centers: Map<Char, FloatArray>)
+    private class CalTaps(val word: String, val xs: FloatArray, val ys: FloatArray, val centers: Map<Char, FloatArray>, val oneHanded: Boolean = false)
     private var calTaps: CalTaps? = null
     /** Something to tap at the left of the bar that stays while typing goes on: Save a word, or undo a learned one. */
     private class Offer(val text: String, val action: () -> Unit)
@@ -314,9 +398,17 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
                 File(app.filesDir, LEARN_FILE).takeIf { it.exists() }?.readText()?.let { LearnLog.parse(it) }
             }.getOrNull() ?: LearnLog()
             val e = runCatching { app.assets.open("keyboard/emoji.txt").bufferedReader().use { EmojiData.load(it) } }.getOrNull()
+            // The language model (en.nwp.bin, see Licenses) and how likely it finds each word anywhere.
+            val m = runCatching {
+                val net = NextWordModel.parse(app.assets.open("keyboard/en.nwp.bin").use { it.readBytes() })
+                val usual = runCatching { app.assets.open("keyboard/en.nwp.usual").use { it.readBytes() } }.getOrNull()
+                net?.let { SentenceModel(it, usual) }
+            }.onFailure { android.util.Log.w("TokalotKeyboard", "language model didn't load", it) }.getOrNull()
+            synchronized(LOCK) { apps(app); log(app) }
             main.post {
                 loading = false
                 words = w; emoji = e
+                if (model == null) model = m
                 if (history == null) history = h
                 if (learnLog == null) learnLog = l
                 instance?.loaded()
@@ -328,11 +420,19 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     private fun loaded() {
         val w = words ?: return
         addUserWords()
-        if (ac == null) ac = Autocorrect(w, history).also { a ->
-            // Asked from the search thread, which holds LOCK; the log is only changed under it.
-            a.keep = { typed -> learnLog?.keeps(typed) == true }
-            a.ownFix = { typed -> learnLog?.fixFor(typed) }
+        if (ac == null) {
+            ac = Autocorrect(w, history).also { a ->
+                // Asked from the search thread, which holds LOCK; the log is only changed under it.
+                a.keep = { typed -> learnLog?.keeps(typed) == true }
+                a.ownFix = { typed -> learnLog?.fixFor(typed) }
+            }
+            check = null
         }
+        if (check == null) check = model?.let { m -> ac?.let { a -> SentenceCheck(w, m, a).also { c ->
+            c.keep = { word -> learnLog?.keeps(word) == true || word in sessionKeep }
+        } } }
+        absorbCounts()
+        fitApp()
         if (glide == null) glide = Glide(w)
         emoji?.let { e -> panel?.let { if (it.data == null) it.data = e } }
         onLayoutChanged()
@@ -347,7 +447,8 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
      */
     private fun refreshSpoken() {
         if (words == null) return
-        if (!prefs.kbSpoken) {
+        val notes = prefs.kbNotes
+        if (!prefs.kbSpoken && !notes) {
             if (spoken == null) return
             spoken = null
             spokenAt = -1L
@@ -361,17 +462,25 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
             }
             return
         }
-        val version = History.version
+        val dictations = prefs.kbSpoken
+        // Voice notes count like dictations with "Learn from my notes" on: read again when the notes file changes.
+        val version = History.version * 4 + (if (dictations) 1 else 0) + (if (notes) 2 else 0) +
+            if (notes) File(filesDir, Notes.FILE).lastModified() * 8 else 0L
         if (spokenBusy || (spoken != null && version == spokenAt)) return
         spokenBusy = true
         val app = applicationContext
         Thread {
-            val read = runCatching { SpokenWords.build(History.all(app).filter { !it.pending }.map { it.text to it.time }) }
+            val read = runCatching {
+                SpokenWords.build(
+                    (if (dictations) History.all(app).filter { !it.pending }.map { it.text to it.time } else emptyList()) +
+                        (if (notes) Notes.all(app).map { it.text to it.time } else emptyList())
+                )
+            }
                 .onFailure { android.util.Log.w("TokalotKeyboard", "couldn't read dictations", it) }.getOrNull()
             main.post {
                 spokenBusy = false
                 val w = words
-                if (read == null || w == null || !Prefs(app).kbSpoken) return@post
+                if (read == null || w == null || !Prefs(app).let { it.kbSpoken || it.kbNotes }) return@post
                 spoken = read
                 spokenAt = version
                 val names = read.unknown(w)
@@ -425,6 +534,11 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         dropOffer()
         lastCorrection = null; keepAsTyped = null; undone = null
         autoSpaced = false; phantomSpace = false
+        main.removeCallbacks(proofTick)
+        backGen++
+        synchronized(LOCK) { sessionKeep.clear() }
+        recent.clear(); proofSeen.clear()
+        hands.gap()
     }
 
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
@@ -456,7 +570,16 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         personal = !password && info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0 && prefs.kbLearn
         aim = !password && info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0 && prefs.kbCalWatch
         autocorrect = prefs.kbAutocorrect && plainBox
-        spokenHere = !password && info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0 && prefs.kbSpoken
+        spokenHere = !password && info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0 && (prefs.kbSpoken || prefs.kbNotes)
+        pkg = info.packageName
+        smart = predictive && prefs.kbSmart
+        fixBack = smart && autocorrect && prefs.kbRetro
+        proof = smart && plainBox && prefs.kbProof
+        diary = personal && prefs.kbDiary
+        fitApps = personal && prefs.kbAppStyle
+        absorbCounts()
+        fitApp()
+        readScreen(info)
         refreshSpoken()
         useSpoken()
         vibrate = prefs.kbVibrate
@@ -585,7 +708,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
 
     private fun showPage(p: KeyboardPage) {
         val k = kv ?: return
-        if (p.kind == PageKind.LETTERS) p.calibration = calibration(this).applied
+        if (p.kind == PageKind.LETTERS) p.calibration = appliedCalibration()
         k.page = p
         k.glideEnabled = canGlide()
         k.relayout()
@@ -679,6 +802,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     private fun letter(c: Char, x: Float, y: Float) {
         val ic = currentInputConnection ?: return
         val k = kv ?: return
+        main.removeCallbacks(proofTick)
         if (glided || phantomSpace) {
             // A word typed after a swiped one starts with a space.
             val space = phantomSpace
@@ -706,9 +830,10 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
                 showStrip()
                 return
             }
-            val before = ic.getTextBeforeCursor(64, 0)
+            val before = ic.getTextBeforeCursor(if (smart) SENTENCE_CHARS else 64, 0)
             wordPrev = prevWord(before)
             wordPrev2 = prevWord2(before)
+            wordSentence = if (smart) SentenceModel.sentence(before) else emptyList()
             wordAutoCap = autoCap
             wordLocked = locked
             resumedAs = null
@@ -716,6 +841,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         word.append(ch)
         val p = k.page
         val tapped = !x.isNaN() && p.kind == PageKind.LETTERS && p.unit > 0f && c.isLetter()
+        if (tapped) hands.tap(x / p.unit, SystemClock.uptimeMillis()) else hands.gap()
         xs += if (tapped) x / p.unit else Float.NaN
         ys += if (tapped) (y - p.lettersTop) / p.rowHeight - 0.5f else Float.NaN
         ic.setComposingText(word, 1)
@@ -744,6 +870,8 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         phantomSpace = owed
         updateShift()
         showStrip()
+        lookBack()
+        pauseSoon()
     }
 
     private fun space() {
@@ -774,6 +902,8 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         if (kind == PageKind.SYMBOLS || kind == PageKind.MORE_SYMBOLS) showPage(letters())
         updateShift()
         showStrip()
+        lookBack()
+        pauseSoon()
     }
 
     private fun enter() {
@@ -799,6 +929,8 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
 
     private fun delete() {
         val ic = currentInputConnection ?: return
+        main.removeCallbacks(proofTick)
+        backGen++ // a look back still running is for text that is changing
         val c = lastCorrection
         lastCorrection = null
         spaceTyped = false
@@ -819,6 +951,14 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
                 forgetUse(c.corrected, c.prev, c.prev2)
                 fixes.remove(c.corrected)
                 if (personal) synchronized(LOCK) { learnLog?.undid(c.typed) }
+                synchronized(LOCK) {
+                    // Left as typed for the rest of this text box, whatever comes after it.
+                    sessionKeep += c.typed.lowercase()
+                    if (fitApps) appStyle?.undid(pkg, c.why == Autocorrect.Why.STYLE)
+                    fixLog?.undone(c.entry)
+                }
+                if (fitApps) fitApp()
+                if (recent.lastOrNull()?.word == c.corrected) recent.removeLast()
                 calTaps = null
                 undone = c
                 showStrip()
@@ -894,6 +1034,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         repeat(w.length) { xs += Float.NaN; ys += Float.NaN }
         wordPrev = prevWord(before)
         wordPrev2 = prevWord2(before)
+        wordSentence = if (smart) SentenceModel.sentence(before) else emptyList()
         wordAutoCap = false
         wordLocked = false
         resumedAs = w
@@ -920,7 +1061,20 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         val chosen = typed == keepAsTyped
         if (correct && autocorrect && !chosen && fix != null) final = fix
         ic.commitText(final + sep, 1)
-        lastCorrection = if (final != typed) Correction(typed, final, sep, prev, prev2) else null
+        lastCorrection = if (final != typed) {
+            val entry = synchronized(LOCK) {
+                if (fitApps) appStyle?.fixed(pkg)
+                if (diary) fixLog?.add(System.currentTimeMillis(), pkg, typed, final, res?.why) else null
+            }
+            Correction(typed, final, sep, prev, prev2, res?.why, entry)
+        } else null
+        // Kept for the look back: the word as it went in and, if it wasn't changed in length, where its taps landed.
+        if (chosen) synchronized(LOCK) { sessionKeep += typed.lowercase() }
+        if (!glided && !final.contains(' ')) {
+            val taps = final.length == typed.length && xs.size == typed.length && xs.none { it.isNaN() }
+            recent += SentenceCheck.Typed(final, if (taps) xs.toFloatArray() else null, if (taps) ys.toFloatArray() else null)
+            while (recent.size > 6) recent.removeFirst()
+        }
         if (final != typed && !final.contains(' ')) {
             fixes.remove(final)
             fixes[final] = typed
@@ -943,29 +1097,41 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
      */
     private fun watchTaps(typed: String, final: String, untouched: Boolean) {
         calTaps?.let { t ->
-            val cal = calibration(this)
+            val cal = calibration(this, t.oneHanded)
             val ready = synchronized(cal) { cal.add(t.word, t.xs, t.ys, t.centers); cal.ready() }
             // Suggested once on the bar when a calibration is ready, and again only after much more typing.
-            if (ready && offer == null && (prefs.kbCalibrationOffered == 0 || cal.taps - prefs.kbCalibrationOffered >= TapCalibration.MIN_TAPS * 3)) {
+            if (ready && !t.oneHanded && offer == null && (prefs.kbCalibrationOffered == 0 || cal.taps - prefs.kbCalibrationOffered >= TapCalibration.MIN_TAPS * 3)) {
                 prefs.kbCalibrationOffered = cal.taps
                 offer("Calibrate keys to your typing?") { openApp(settings = true) }
             }
         }
         calTaps = null
+        // The grip changed: the other calibration takes over between words.
+        if (hands.oneHanded != oneHanded) useCalibration()
         if (!aim || glided || untouched || final.length != typed.length || final.length < 2) return
         val list = words ?: return
         if (list.probOf(final) < 0 && list.probOf(final.lowercase()) < 0) return
         val p = kv?.page ?: return
         if (p.kind != PageKind.LETTERS || p.unit <= 0f || xs.size != typed.length) return
-        calTaps = CalTaps(final, xs.toFloatArray(), ys.toFloatArray(), p.letterCenters())
+        calTaps = CalTaps(final, xs.toFloatArray(), ys.toFloatArray(), p.letterCenters(), oneHanded)
     }
 
     /** The calibration changed in Settings: the letters' touch spots, and how they're drawn, follow. */
     fun useCalibration() {
         val k = kv ?: return
-        lettersPage?.calibration = calibration(this).applied
+        oneHanded = hands.oneHanded
+        lettersPage?.calibration = appliedCalibration()
         k.showCalibration = prefs.kbCalibrationShow
         if (k.page.kind == PageKind.LETTERS) { k.relayout(); k.invalidate() }
+    }
+
+    /**
+     * The calibration for the way the phone is held now: the one-handed one once it has been applied (Calibrate
+     * in Settings applies both), otherwise the usual one.
+     */
+    private fun appliedCalibration(): Map<Char, FloatArray> {
+        if (oneHanded) calibration(this, true).applied.takeIf { it.isNotEmpty() }?.let { return it }
+        return calibration(this).applied
     }
 
     /**
@@ -993,7 +1159,260 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
      */
     private fun searched(): Autocorrect.Result? {
         found?.let { if (it.gen == stripGen && it.auto) return it.result }
-        return ac?.suggest(word.toString(), wordPrev, xs.toFloatArray(), ys.toFloatArray(), true, wordAutoCap, wordLocked, wordPrev2)
+        val a = ac ?: return null
+        val m = if (smart) model else null
+        val sentence = wordSentence
+        return synchronized(LOCK) {
+            a.suggest(word.toString(), wordPrev, xs.toFloatArray(), ys.toFloatArray(), true, wordAutoCap, wordLocked, wordPrev2, m?.after(sentence))
+        }
+    }
+
+    // ------------------------------------------------------------------ fitting the app, and reading the sentence again
+
+    /** Counts typed on the user's other phones (the sync file's "typing habits") join this phone's, once each. */
+    private fun absorbCounts() {
+        val h = history ?: return
+        if (!prefs.kbSyncCounts || !prefs.kbLearn) return
+        val c = prefs.kbCounts
+        if (c.isEmpty() || c == countsSeen) return
+        countsSeen = c
+        synchronized(LOCK) { h.absorb(c) }
+    }
+
+    /** Autocorrect's strength and writing style for the app being typed in (see [Strength], [AppStyle]). */
+    private fun fitApp() {
+        val a = ac ?: return
+        val base = prefs.kbStrength
+        synchronized(LOCK) {
+            val apps = appStyle
+            val fit = fitApps && apps != null
+            val s = if (fit && prefs.kbStrengthAuto) apps!!.strength(pkg, base) else base
+            s.apply(a, check)
+            a.formal = fit && apps!!.formal(pkg, prefs.styleFor(AppContext.categorize(pkg, prefs)))
+        }
+    }
+
+    /**
+     * With "Read the conversation" on, the words on screen around this text box are read once, in the background
+     * (see [ScreenWords]): names in them count as words while this box is open, and its words win close calls.
+     */
+    private fun readScreen(info: EditorInfo) {
+        val gen = ++screenGen
+        val a = ac
+        val allowed = predictive && !password && info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0 && prefs.kbConvo
+        val service = if (allowed) OfflineFlowService.instance else null
+        if (service == null) { dropScreen(); return }
+        Thread {
+            // A moment for the app's window to settle under the keyboard.
+            runCatching { Thread.sleep(250) }
+            val text = runCatching { service.screenText(ScreenWords.MAX_CHARS) }.getOrNull()
+            main.post {
+                if (gen != screenGen || instance !== this) return@post
+                dropScreen()
+                val w = words ?: return@post
+                if (text.isNullOrBlank()) return@post
+                val seen = ScreenWords(text)
+                val names = seen.unknown(w)
+                synchronized(LOCK) {
+                    if (names.isNotEmpty()) w.addWords(names)
+                    (ac ?: a)?.screen = seen
+                }
+                screenAdded = names.map { it.first }
+            }
+        }.start()
+    }
+
+    private fun dropScreen() {
+        val w = words
+        synchronized(LOCK) {
+            ac?.screen = null
+            // Names taken from the last screen leave the word list again, unless they were learned meanwhile.
+            if (w != null) for (n in screenAdded) if (n !in userWords && (spoken?.count(n) ?: 0) == 0) w.remove(n)
+        }
+        screenAdded = emptyList()
+    }
+
+    private val proofTick = Runnable { proofread() }
+
+    /** Typing stopped at the end of a word: after a moment the sentence is read again. */
+    private fun pauseSoon() {
+        main.removeCallbacks(proofTick)
+        if (proof && check != null) main.postDelayed(proofTick, PROOF_MS)
+    }
+
+    /** The sentence before the cursor as [SentenceCheck] wants it, with the taps of the words still remembered. */
+    private fun typedSentence(spans: List<SentenceModel.Companion.Span>): List<SentenceCheck.Typed> {
+        val left = ArrayList(recent)
+        val out = arrayOfNulls<SentenceCheck.Typed>(spans.size)
+        for (i in spans.indices.reversed()) {
+            val j = left.indexOfLast { it.word == spans[i].word }
+            out[i] = if (j >= 0) left.removeAt(j) else SentenceCheck.Typed(spans[i].word)
+        }
+        return out.map { it!! }
+    }
+
+    /**
+     * A word was just finished: the few words before it are read again now that there is more of the sentence
+     * to go on, and one that is clearly a different word ("I need to by a new phone") is changed, with a flash
+     * and Undo on the bar. Worked out off the main thread; dropped if the text has moved on.
+     */
+    private fun lookBack() {
+        val c = check ?: return
+        if (!fixBack || busy()) return
+        val ic = currentInputConnection ?: return
+        val before = ic.getTextBeforeCursor(SENTENCE_CHARS, 0)?.toString() ?: return
+        val spans = SentenceModel.spans(before)
+        if (spans.size < 2) return
+        val sentence = typedSentence(spans)
+        val gen = ++backGen
+        val box = session
+        reader.execute {
+            val fix = read(c, sentence, maxOf(0, spans.size - 1 - SentenceCheck.AFTER) until spans.size - 1, gen)
+                ?.filter { it.sure }?.maxByOrNull { it.gain } ?: return@execute
+            main.post {
+                if (gen != backGen || box != session || instance !== this || busy()) return@post
+                val span = spans[fix.index]
+                fixEarlier(before.substring(span.start), fix.from, fix.to, fix.why)
+            }
+        }
+    }
+
+    /** The words at [range] of [sentence] that read better as another, or null once the text has moved on ([gen]). */
+    private fun read(c: SentenceCheck, sentence: List<SentenceCheck.Typed>, range: IntRange, gen: Int): List<SentenceCheck.Fix>? {
+        val out = ArrayList<SentenceCheck.Fix>()
+        for (i in range) {
+            if (gen != backGen) return null
+            runCatching { synchronized(LOCK) { c.checkAt(sentence, i) } }
+                .onFailure { android.util.Log.w("TokalotKeyboard", "reading the sentence again failed", it) }.getOrNull()?.let { out += it }
+        }
+        return out
+    }
+
+    /**
+     * Changes the word [from], which starts [tail] (the text from that word to where the cursor was when it was
+     * read), into [to], and offers Undo. Nothing happens if that text is no longer just before the cursor.
+     */
+    private fun fixEarlier(tail: String, from: String, to: String, why: String) {
+        val ic = currentInputConnection ?: return
+        val now = ic.getTextBeforeCursor(SENTENCE_CHARS, 0)?.toString() ?: return
+        val at = now.lastIndexOf(tail)
+        // Only a little may have been typed since, all of it after the word.
+        if (at < 0 || now.length - at - tail.length > 24 || !now.startsWith(from, at)) return
+        if (!swap(ic, now.length - at, from, to, flash = true)) return
+        val entry = synchronized(LOCK) {
+            if (personal) { history?.unused(from, null); history?.used(to, null) }
+            if (fitApps) appStyle?.fixed(pkg)
+            if (diary) fixLog?.add(System.currentTimeMillis(), pkg, from, to, why) else null
+        }
+        offer("Undo “$to”") {
+            val c = currentInputConnection ?: return@offer
+            val text = c.getTextBeforeCursor(SENTENCE_CHARS, 0)?.toString() ?: return@offer
+            val i = lastWord(text, to)
+            if (i < 0 || !swap(c, text.length - i, to, from, flash = false)) return@offer
+            synchronized(LOCK) {
+                // Put back: left alone for the rest of this text box. Only noted, as with any undo; twice and it stays.
+                sessionKeep += from.lowercase()
+                if (personal) { learnLog?.undid(from); history?.unused(to, null); history?.used(from, null) }
+                if (fitApps) appStyle?.undid(pkg)
+                fixLog?.undone(entry)
+            }
+            if (fitApps) fitApp()
+        }
+    }
+
+    /** Where [w] last stands in [text] as a whole word (not part of another), or -1. */
+    private fun lastWord(text: String, w: String): Int {
+        fun inWord(c: Char) = c.isLetterOrDigit() || c == '\'' || c == '’'
+        var i = text.lastIndexOf(w)
+        while (i >= 0) {
+            if ((i == 0 || !inWord(text[i - 1])) && (i + w.length >= text.length || !inWord(text[i + w.length]))) return i
+            i = if (i == 0) -1 else text.lastIndexOf(w, i - 1)
+        }
+        return -1
+    }
+
+    /**
+     * Puts [new] in place of [old], which starts [back] characters before the cursor, leaving the cursor and the
+     * word being typed where they are. [flash]: the app is told it was a correction, so it can flash it.
+     * [new] may carry an underline with a suggestion. False if the app wouldn't have it.
+     */
+    private fun swap(ic: InputConnection, back: Int, old: String, new: CharSequence, flash: Boolean): Boolean {
+        val et = ic.getExtractedText(ExtractedTextRequest(), 0) ?: return false
+        if (et.selectionStart != et.selectionEnd || et.selectionStart < 0) return false
+        val pos = et.startOffset + et.selectionStart
+        val a = pos - back
+        if (a < 0) return false
+        val typing = word.length
+        lastTouch = SystemClock.uptimeMillis() // the cursor moves below are the keyboard's own
+        ic.beginBatchEdit()
+        if (typing > 0) ic.finishComposingText()
+        val ok = ic.setComposingRegion(a, a + old.length)
+        if (ok) {
+            ic.setComposingText(new, 1)
+            ic.finishComposingText()
+            if (flash) ic.commitCorrection(android.view.inputmethod.CorrectionInfo(a, old, new))
+        }
+        val end = pos + if (ok) new.length - old.length else 0
+        ic.setSelection(end, end)
+        if (typing > 0) ic.setComposingRegion(end - typing, end)
+        ic.endBatchEdit()
+        // The word just before the cursor is no longer the one the last correction made.
+        if (ok && back <= (lastCorrection?.let { it.corrected.length + it.sep.length } ?: 0)) lastCorrection = null
+        return ok
+    }
+
+    /**
+     * Typing paused: the whole sentence is read again. A word that is clearly another is changed (as in
+     * [lookBack]); one that only looks wrong gets an underline where the app shows them (tap it there for the
+     * suggestion), and the likeliest is offered on the bar, one tap to fix.
+     */
+    private fun proofread() {
+        val c = check ?: return
+        if (!proof || word.isNotEmpty() || busy() || !shown) return
+        val ic = currentInputConnection ?: return
+        val all = ic.getTextBeforeCursor(SENTENCE_CHARS, 0)?.toString() ?: return
+        // A sentence just ended is still the one to read.
+        val before = all.trimEnd(' ', '.', '!', '?')
+        val spans = SentenceModel.spans(before)
+        if (spans.size < 3) return
+        val sentence = typedSentence(spans)
+        val gen = ++backGen
+        val box = session
+        reader.execute {
+            val fixes = read(c, sentence, spans.indices, gen) ?: return@execute
+            if (fixes.isEmpty()) return@execute
+            main.post {
+                if (gen != backGen || box != session || instance !== this || busy() || word.isNotEmpty()) return@post
+                val conn = currentInputConnection ?: return@post
+                if (conn.getTextBeforeCursor(SENTENCE_CHARS, 0)?.toString() != all) return@post
+                // One clear mistake away from the end is fixed, as it would have been while typing on.
+                val sure = fixes.filter { it.sure && it.index < spans.size - 1 && fixBack }.maxByOrNull { it.gain }
+                if (sure != null) {
+                    val span = spans[sure.index]
+                    fixEarlier(all.substring(span.start), sure.from, sure.to, sure.why)
+                    return@post
+                }
+                val fresh = fixes.filter { proofSeen.add("${it.index}:${it.from}:${spans.size}") }
+                if (fresh.isEmpty()) return@post
+                // Right to left, so the places of the ones still to do don't move.
+                for (f in fresh.sortedByDescending { it.index }.take(3)) {
+                    val span = spans[f.index]
+                    val marked = android.text.SpannableString(f.from).apply {
+                        setSpan(android.text.style.SuggestionSpan(this@TokalotKeyboard, arrayOf(f.to), android.text.style.SuggestionSpan.FLAG_MISSPELLED),
+                            0, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    }
+                    swap(conn, all.length - span.start, f.from, marked, flash = false)
+                }
+                val best = fresh.maxByOrNull { it.gain } ?: return@post
+                val span = spans[best.index]
+                offer("${best.from} → ${best.to}") {
+                    val now = currentInputConnection ?: return@offer
+                    val text = now.getTextBeforeCursor(SENTENCE_CHARS, 0)?.toString() ?: return@offer
+                    val at = lastWord(text, best.from)
+                    if (at >= 0) swap(now, text.length - at, best.from, best.to, flash = false)
+                }
+            }
+        }
     }
 
     /** Commits the word being typed as it stands. [count]: as a word used (not when the keyboard is just closing). */
@@ -1015,6 +1434,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         word.setLength(0); xs.clear(); ys.clear()
         wordPrev = null
         wordPrev2 = null
+        wordSentence = emptyList()
         wordAutoCap = false
         wordLocked = false
         resumedAs = null
@@ -1197,6 +1617,12 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         val s = k.suggestions.getOrNull(slot) ?: return
         if (s.contains(' ') || !s.any { it.isLetter() }) return
         lastTouch = SystemClock.uptimeMillis()
+        // Held on the word space would put in: why autocorrect wants it.
+        val r = found?.takeIf { it.gen == stripGen }?.result
+        if (r != null && r.correction == s && r.why != null && word.isNotEmpty()) {
+            notice("“$s”: ${Autocorrect.Why.say(r.why)} · tap to stop suggesting it", 6000) { forget(s) }
+            return
+        }
         notice("Tap here to stop suggesting “$s”", 5000) { forget(s) }
     }
 
@@ -1312,6 +1738,8 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
             val sep = if (next != null && !next.isLetterOrDigit()) "" else " "
             val original = if (typed == resumedAs) fixes[typed] else null
             ic.commitText(s + sep, 1)
+            // Picked by hand: not second-guessed later in this text box.
+            synchronized(LOCK) { sessionKeep += s.lowercase() }
             if (original != null && s == original) {
                 // Back to what was typed before it was corrected: the correction leaves the typing history, and
                 // it is noted as undone. The word is kept this time, and can be saved from the bar.
@@ -1352,6 +1780,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
             ic.commitText(back.corrected + back.sep, 1)
             ic.endBatchEdit()
             keepAsTyped = null
+            synchronized(LOCK) { sessionKeep -= back.typed.lowercase() }
             if (personal) synchronized(LOCK) { learnLog?.redid(back.typed) }
             if (!back.corrected.contains(' ')) fixes[back.corrected] = back.typed
             remember(back.corrected, back.prev, back.prev2, kept = false)
@@ -1363,6 +1792,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         } else {
             val before = ic.getTextBeforeCursor(64, 0)
             ic.commitText("$s ", 1)
+            synchronized(LOCK) { sessionKeep += s.lowercase() }
             remember(s, prevWord(before), prevWord2(before), kept = false)
         }
         lastCorrection = null
@@ -1412,9 +1842,11 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
             val prev = wordPrev; val prev2 = wordPrev2
             val tx = xs.toFloatArray(); val ty = ys.toFloatArray()
             val autoCap = wordAutoCap; val locked = wordLocked
+            val m = if (smart) model else null
+            val sentence = wordSentence
             searcher.execute {
                 if (gen != stripGen) return@execute
-                val r = runCatching { synchronized(LOCK) { a.suggest(typed, prev, tx, ty, auto, autoCap, locked, prev2) } }
+                val r = runCatching { synchronized(LOCK) { a.suggest(typed, prev, tx, ty, auto, autoCap, locked, prev2, m?.after(sentence)) } }
                     .onFailure { android.util.Log.w("TokalotKeyboard", "suggestions failed", it) }.getOrNull() ?: return@execute
                 main.post {
                     if (gen != stripGen || instance !== this) return@post
@@ -1426,8 +1858,31 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
             return
         }
         val ic = currentInputConnection
-        val before = ic?.getTextBeforeCursor(64, 0)
+        val m = if (smart) model else null
+        val before = ic?.getTextBeforeCursor(if (m != null) SENTENCE_CHARS else 64, 0)
         val prev = prevWord(before)
+        if (m != null && prev != null && before != null && (before.last() == ' ' || before.last() == '\n')) {
+            // The model reads the sentence so far for what comes next, off the main thread like a word search.
+            val gen = stripGen
+            val prev2 = prevWord2(before)
+            val sentence = SentenceModel.sentence(before)
+            val caps = k.shift != KeyboardView.Shift.OFF
+            val u = undone?.takeIf { before.toString().endsWith(it.typed + it.sep) }
+            if (u == null) undone = null
+            searcher.execute {
+                if (gen != stripGen) return@execute
+                val list = runCatching { synchronized(LOCK) { a.predict(prev, 3, prev2, m.after(sentence)) } }
+                    .onFailure { android.util.Log.w("TokalotKeyboard", "next words failed", it) }.getOrNull() ?: emptyList()
+                main.post {
+                    if (gen != stripGen || instance !== this || busy() || notice != null || emojiMode == EmojiMode.SEARCH) return@post
+                    val next = list.map { if (caps) it.replaceFirstChar { c -> c.uppercaseChar() } else it }
+                    if (u == null) bar(next, -1) else bar(listOf(u.corrected) + next.filter { it != u.corrected }.take(2), 0)
+                }
+            }
+            // Until it answers, the bar shows the offer or the correction to put back, not the last word's suggestions.
+            if (u != null) bar(listOf(u.corrected), 0) else bar(emptyList(), -1)
+            return
+        }
         val list = when {
             before != null && before.isNotEmpty() && before.last() != ' ' && before.last() != '\n' -> emptyList<String>()
             prev != null -> a.predict(prev, 3, prevWord2(before))
@@ -1504,6 +1959,8 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         val ic = currentInputConnection ?: return
         dropNotice()
         undone = null
+        hands.gap()
+        main.removeCallbacks(proofTick)
         lastTouch = SystemClock.uptimeMillis()
         spaceTyped = false
         if (word.isNotEmpty()) {
@@ -2535,11 +2992,27 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     }
 
     private fun saveHistory() {
-        calibration?.let { c ->
-            if (c.changed) {
-                val text = synchronized(c) { c.saved(); c.serialize() }
-                val file = File(noBackupFilesDir, CAL_FILE)
-                Thread { runCatching { file.writeText(text) } }.start()
+        for ((c, name) in listOf(calibration to CAL_FILE, calibrationOne to CAL_ONE_FILE)) {
+            if (c == null || !c.changed) continue
+            val text = synchronized(c) { c.saved(); c.serialize() }
+            val file = File(noBackupFilesDir, name)
+            Thread { runCatching { file.writeText(text) } }.start()
+        }
+        val apps = synchronized(LOCK) { appStyle?.takeIf { it.changed }?.let { it.saved(); it.serialize() } }
+        val fixed = synchronized(LOCK) { fixLog?.takeIf { it.changed }?.let { it.saved(); it.serialize() } }
+        if (apps != null || fixed != null) {
+            val dir = noBackupFilesDir
+            Thread {
+                apps?.let { runCatching { File(dir, APPS_FILE).writeText(it) } }
+                fixed?.let { runCatching { File(dir, DIARY_FILE).writeText(it) } }
+            }.start()
+        }
+        // How often the most used words are typed goes to the sync file, with "Sync my typing habits" on.
+        history?.let { h ->
+            if (h.changed && prefs.kbSyncCounts && prefs.kbLearn) {
+                val was = prefs.kbCounts
+                val now = TypingHistory.most(was, synchronized(LOCK) { h.shared() })
+                if (now != was) { prefs.kbCounts = now; countsSeen = now }
             }
         }
         learnLog?.let { l ->

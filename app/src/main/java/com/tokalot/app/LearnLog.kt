@@ -136,6 +136,16 @@ class LearnLog(
         changed = true
     }
 
+    /** "Never again" in the autocorrect diary: [typed] is left as it is from now on, as if its fix had been undone often enough. */
+    fun never(typed: String) {
+        val k = typed.lowercase()
+        val u = undos.getOrPut(k) { Undo(0, today()) }
+        u.n = maxOf(u.n, UNDO_KEEPS); u.last = today()
+        fixes.remove(k)
+        trim(undos) { it.last }
+        changed = true
+    }
+
     /** The undo was itself taken back: the correction was wanted after all. */
     fun redid(typed: String) {
         val k = typed.lowercase()

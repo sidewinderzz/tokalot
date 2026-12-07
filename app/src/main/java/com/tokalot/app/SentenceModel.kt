@@ -29,15 +29,21 @@ class SentenceModel(val net: NextWordModel, usualBytes: ByteArray?) {
         const val USUAL_STEP = 8f
         /** The most words of a sentence that are read: older ones barely matter and typing a long one stays fast. */
         const val MAX_WORDS = 24
-        private const val KEEP = 48
+        private const val KEEP = 96
         /** How many of the kept contexts keep their full list of next-word scores (about 95 kB each). */
-        private const val KEEP_SCORES = 12
+        private const val KEEP_SCORES = 40
 
         /**
          * The words of the sentence that ends [before] (the text before the word being typed), oldest first:
          * everything since the last full stop, question mark, exclamation mark or line break.
          */
-        fun sentence(before: CharSequence?): List<String> {
+        fun sentence(before: CharSequence?): List<String> = spans(before).map { it.word }
+
+        /** A word of the sentence and where it sits in the text it was cut from. */
+        class Span(val word: String, val start: Int, val end: Int)
+
+        /** The words of the sentence the end of [before] is in, with their places in [before]. */
+        fun spans(before: CharSequence?): List<Span> {
             val t = before ?: return emptyList()
             var end = t.length
             while (end > 0 && t[end - 1] == ' ') end--
@@ -49,7 +55,14 @@ class SentenceModel(val net: NextWordModel, usualBytes: ByteArray?) {
                 if (c == '.' && (start == end || !t[start].isLetterOrDigit())) break
                 start--
             }
-            return words(t.subSequence(start, end))
+            val out = ArrayList<Span>()
+            var from = -1
+            for (i in start..end) {
+                val c = if (i < end) t[i] else ' '
+                if (c.isLetterOrDigit() || c == '\'' || c == '’') { if (from < 0) from = i }
+                else if (from >= 0) { out += Span(t.subSequence(from, i).toString(), from, i); from = -1 }
+            }
+            return out
         }
 
         /** [text] cut into words: letters, digits and apostrophes; anything else parts them. */

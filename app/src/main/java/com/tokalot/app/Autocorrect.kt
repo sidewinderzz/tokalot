@@ -36,6 +36,8 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
      * ever protects a real word from being swapped; it never talks autocorrect into swapping one (see [choose]).
      */
     var spoken: SpokenWords? = null
+    /** The words on screen around this text box (see [ScreenWords]), or null. */
+    var screen: ScreenWords? = null
     /** A word whose correction the user has undone more than once: it is left as typed (see [LearnLog.keeps]). */
     var keep: ((String) -> Boolean)? = null
     /** What the user keeps changing a typo into themselves, if anything (see [LearnLog.fixFor]). */
@@ -324,6 +326,8 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
             if (n > 0) s += min(2.5f, 0.8f * ln(1f + n))
         }
         s += said(id)
+        // A common word that is in the conversation on screen is a little likelier here.
+        if (form.length >= 4 && screen?.has(form) == true) s += ScreenWords.BONUS
         // With no word before it there is no sentence to go on: a lone word in a search box or a form isn't the
         // start of one, so the model has no say there.
         if (prev != null) s += context(prev, form, prev2)

@@ -210,6 +210,9 @@ class Prefs(ctx: Context) {
             "keyboardSymbolHints" to "kb_symbol_hints", "keyboardSound" to "kb_sound", "keyboardVibrate" to "kb_vibrate",
             "keyboardPopup" to "kb_popup", "keyboardClipboard" to "kb_clipboard", "keyboardClipSuggest" to "kb_clip_suggest",
             "keyboardScreenshots" to "kb_screenshots", "keyboardCodes" to "kb_codes",
+            "keyboardSmart" to "kb_smart", "keyboardFixBack" to "kb_retro", "keyboardProof" to "kb_proof", "keyboardNotes" to "kb_notes",
+            "keyboardAppStyle" to "kb_app_style", "keyboardDiary" to "kb_diary", "keyboardConversation" to "kb_convo",
+            "keyboardSyncHabits" to "kb_sync_counts", "keyboardStrengthAuto" to "kb_strength_auto",
             "headsetMic" to "headset_mic", "headsetMicAll" to "headset_mic_all",
             "shellCommands" to "shell_commands", "shellCue" to "shell_cue",
         )
@@ -218,6 +221,7 @@ class Prefs(ctx: Context) {
         fun synced(key: String) = key in BOOLEANS.values || key in setOf(
             "stt", "cleanup", "theme", "accent", "sound_set", "note_phrases", "learned_words", "dismissed_words",
             "note_level", "note_speed", "note_wpm", "kb_hidden", "kb_learned", "kb_theme", "kb_style", "kb_accent", "kb_toolbar", "kb_height",
+            "kb_strength", "kb_counts",
         ) || key.startsWith("sttmodel_") || key.startsWith("model_") || key.startsWith("app_")
 
         /** Whether a synced setting's value from the file is one this version can use. */
@@ -235,6 +239,8 @@ class Prefs(ctx: Context) {
                 "keyboardTheme" -> v is String && v in KB_THEMES
                 "keyboardStyle" -> v is String && v in KeyboardTheme.STYLES
                 "keyboardToolbar" -> v is String && KeyboardToolbar.valid(v)
+                "keyboardStrength" -> v is String && Strength.values().any { it.name == v }
+                "keyboardHabits" -> v is JSONObject && v.length() <= TypingHistory.SHARED_MAX * 2 && v.keys().asSequence().all { it.length <= 40 && v.opt(it) is Number }
                 "keyboardHeight" -> v is Number && v.toDouble() == Math.floor(v.toDouble()) && v.toInt() in KB_HEIGHTS
                 "sttModels", "cleanupModels" -> strings()
                 "androidAppOverrides" -> strings { c -> AppCategory.values().any { it.name == c } }
@@ -488,6 +494,16 @@ class Prefs(ctx: Context) {
             "keyboardAccent" to (kbAccent.toLong() and 0xFFFFFFFFL),
             "keyboardToolbar" to kbToolbar,
             "keyboardHeight" to kbHeight,
+            "keyboardSmart" to kbSmart,
+            "keyboardFixBack" to kbRetro,
+            "keyboardProof" to kbProof,
+            "keyboardNotes" to kbNotes,
+            "keyboardAppStyle" to kbAppStyle,
+            "keyboardDiary" to kbDiary,
+            "keyboardConversation" to kbConvo,
+            "keyboardSyncHabits" to kbSyncCounts,
+            "keyboardStrength" to kbStrength.name,
+            "keyboardStrengthAuto" to kbStrengthAuto,
             "headsetMic" to headsetMic,
             "headsetMicAll" to headsetMicAll,
             "shellCommands" to shellCommands,
@@ -498,7 +514,9 @@ class Prefs(ctx: Context) {
             "notePhrases" to notePhrases,
             "androidAppOverrides" to overrides("app_"),
         )
-        return v.mapNotNull { (k, x) -> SyncFormat.canon(x)?.let { k to it } }.toMap().toSortedMap()
+        // How often each word is typed goes in the file only with "Sync my typing habits" on (Settings › Privacy).
+        val habits = if (kbSyncCounts && kbLearn) kbCounts.takeIf { it.isNotEmpty() }?.let { mapOf("keyboardHabits" to JSONObject(it as Map<*, *>)) } else null
+        return (v + (habits ?: emptyMap())).mapNotNull { (k, x) -> SyncFormat.canon(x)?.let { k to it } }.toMap().toSortedMap()
     }
 
     /** Stores a merge result in one go, without counting as a change the user made. */
@@ -540,6 +558,9 @@ class Prefs(ctx: Context) {
             "keyboardStyle" -> ed.putString("kb_style", v as String)
             "keyboardToolbar" -> ed.putString("kb_toolbar", v as String)
             "keyboardHeight" -> ed.putInt("kb_height", (v as Number).toInt())
+            "keyboardStrength" -> ed.putString("kb_strength", v as String)
+            // Counts only ever go up to the most any device has seen, so two phones typing at once both keep theirs.
+            "keyboardHabits" -> ed.putString("kb_counts", TypingHistory.encodeShared(TypingHistory.most(kbCounts, TypingHistory.decodeShared(v.toString()))))
             "noteSummaryLevel" -> ed.putInt("note_level", (v as Number).toInt())
             "noteSpeed" -> ed.putInt("note_speed", Math.round((v as Number).toDouble() * 100).toInt())
             "noteTargetWpm" -> ed.putInt("note_wpm", (v as Number).toInt())
@@ -671,6 +692,54 @@ class Prefs(ctx: Context) {
     var kbCheckWords: Boolean
         get() = if (sp.contains("kb_check_words")) sp.safeBoolean("kb_check_words", true) else kbLearn
         set(v) = sp.edit().putBoolean("kb_check_words", v).apply()
+    /** Autocorrect and suggestions read the whole sentence with the small language model on the phone (see SentenceModel). */
+    var kbSmart: Boolean
+        get() = sp.safeBoolean("kb_smart", true)
+        set(v) = sp.edit().putBoolean("kb_smart", v).apply()
+    /** A word already typed is fixed once the words after it show what was meant (see SentenceCheck). */
+    var kbRetro: Boolean
+        get() = sp.safeBoolean("kb_retro", true)
+        set(v) = sp.edit().putBoolean("kb_retro", v).apply()
+    /** On a pause, the sentence is read again and words that look wrong are underlined and offered on the bar. */
+    var kbProof: Boolean
+        get() = sp.safeBoolean("kb_proof", true)
+        set(v) = sp.edit().putBoolean("kb_proof", v).apply()
+    /** Words and phrases in voice notes count like dictated ones. Until it's set, it goes with "Learn from my dictations". */
+    var kbNotes: Boolean
+        get() = if (sp.contains("kb_notes")) sp.safeBoolean("kb_notes", true) else kbSpoken
+        set(v) = sp.edit().putBoolean("kb_notes", v).apply()
+    /** Autocorrect fits each app (see AppStyle). Until it's set, it goes with "Learn from my typing". */
+    var kbAppStyle: Boolean
+        get() = if (sp.contains("kb_app_style")) sp.safeBoolean("kb_app_style", true) else kbLearn
+        set(v) = sp.edit().putBoolean("kb_app_style", v).apply()
+    /** The autocorrect diary is kept (see FixLog). Until it's set, it goes with "Learn from my typing". */
+    var kbDiary: Boolean
+        get() = if (sp.contains("kb_diary")) sp.safeBoolean("kb_diary", true) else kbLearn
+        set(v) = sp.edit().putBoolean("kb_diary", v).apply()
+    /**
+     * The keyboard reads the words on screen around the text box (see ScreenWords). Until it's set, it goes with
+     * "Learn from my corrections", the other switch that looks at what is on screen, so nobody's privacy level
+     * changes with the update.
+     */
+    var kbConvo: Boolean
+        get() = if (sp.contains("kb_convo")) sp.safeBoolean("kb_convo", false) else learnWords
+        set(v) = sp.edit().putBoolean("kb_convo", v).apply()
+    /** How often each word is typed goes in the sync file. Until it's set, it goes with "Learn from my typing". */
+    var kbSyncCounts: Boolean
+        get() = if (sp.contains("kb_sync_counts")) sp.safeBoolean("kb_sync_counts", true) else kbLearn
+        set(v) = sp.edit().putBoolean("kb_sync_counts", v).apply()
+    /** How often each word is typed, here and on the user's other phones (see [TypingHistory.shared]); empty until the keyboard has saved some. */
+    var kbCounts: Map<String, Int>
+        get() = TypingHistory.decodeShared(sp.safeString("kb_counts", null))
+        set(v) = sp.edit().putString("kb_counts", TypingHistory.encodeShared(v)).apply()
+    /** How hard autocorrect works (see Strength). */
+    var kbStrength: Strength
+        get() = Strength.of(sp.safeString("kb_strength", null))
+        set(v) = sp.edit().putString("kb_strength", v.name).apply()
+    /** An app where corrections keep being undone goes one step gentler by itself. */
+    var kbStrengthAuto: Boolean
+        get() = sp.safeBoolean("kb_strength_auto", true)
+        set(v) = sp.edit().putBoolean("kb_strength_auto", v).apply()
     /** A row of digits above the letters. */
     var kbNumberRow: Boolean
         get() = sp.safeBoolean("kb_number_row", false)

@@ -6,6 +6,20 @@ the text of each GitHub release. Add a "## <versionName>" section, newest first,
 versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per change.
 -->
 
+## 1.74 · 2026-12-07
+- New: smart autocorrect. A small language model on the phone now reads the whole sentence, so the keyboard picks the word that fits, not just the nearest one, and guesses the next word much better. Nothing you type leaves the phone for it. Switch it off with Read the whole sentence under Settings › Keyboard › Smart autocorrect.
+- New: Fix earlier words. A word that turns out wrong once you type on ("I need to by a new phone") is changed to the one you meant, with a flash where the app shows one and Undo on the bar. Undo leaves that word alone for the rest of the text box, and a fix you undo twice is no longer made.
+- New: when you pause, the sentence is read again. Words that look wrong get an underline in apps that draw them (tap the word for the suggestion), and the likeliest fix is offered on the bar, one tap away.
+- New: Autocorrect strength, Gentle, Normal or Bold, with Adjust for each app: an app where you keep undoing corrections goes one step gentler by itself.
+- New: Fit each app. Where the writing style for a kind of app is Formal (Settings › Style), texting short forms like "u" and "thx" are written out. Put one back twice in an app and it stays as typed there.
+- New: the autocorrect diary (Settings › Keyboard › Smart autocorrect) lists the last 300 words the keyboard changed, with why, where and whether you put it back. Never again stops a fix for good. Hold the highlighted word on the bar to see why autocorrect wants it.
+- New: Learn from my notes. Words and phrases in your voice notes count like the ones you dictate.
+- New: Read the conversation (off unless your privacy level is Everything on). When the keyboard opens, it reads the words on screen around the text box, so a reply picks up the names and subject of the message above. Held in memory only: never saved, never sent, never in a password box. Needs Tokalot's accessibility service.
+- New: Sync my typing habits. How often you type your most used words goes in your sync file, so another phone knows them too. Single words and counts only, never sentences.
+- Key calibration now keeps a second map for one-handed typing. The keyboard tells one hand from two by the rhythm of your taps and switches between the maps by itself; Calibrate applies both.
+- Every new switch that keeps or shares anything is also on Settings › Privacy, and follows the privacy level you already picked.
+- Credits: the language model comes from OpenSwipe by Destin Moss (see Settings › About › Open-source licenses).
+
 ## 1.73 · 2026-12-07
 - Typing "sounds" no longer comes out as "Sou D's". A tap that lands low on c, v, b or n counted as the space bar even in the middle of a word; now the letter wins when it carries the word on into a common one.
 - Autocorrect never turns plain letters into a single letter with 's (like "ds" into "D's").
