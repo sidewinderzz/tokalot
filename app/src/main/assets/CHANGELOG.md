@@ -8,6 +8,7 @@ versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per 
 
 ## 1.67 · 2026-12-07
 - Tokalot Keyboard is a little shorter by default: each row of keys is about 7% lower, so more of the app shows above it. If you liked it taller, use the keyboard menu's Keyboard height + button.
+- A new screenshot's button on the keyboard bar now sits in the middle of the bar.
 
 ## 1.66 · 2026-12-07
 - Words now show up while you talk. On Android 13 and newer, the phone's own speech engine writes a rough draft as you speak, on the phone, with no signal needed. When you stop, the clean text replaces it.

@@ -368,7 +368,8 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
                 val pictures = suggestions.count { it == IMAGE_CHIP }
                 val others = suggestions.size - pictures
                 val each = if (others > 0) (to - from - pictures * fixed) / others else 0f
-                var x = from
+                // Only pictures: they sit in the middle of the bar instead of hugging its left side.
+                var x = if (others == 0) (w / 2 - pictures * fixed / 2).coerceIn(from, maxOf(from, to - pictures * fixed)) else from
                 suggestions.forEachIndexed { i, s ->
                     val w = if (s == IMAGE_CHIP) fixed else each
                     out += Part(x, x + w, i)
