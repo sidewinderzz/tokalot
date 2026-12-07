@@ -496,7 +496,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
             "light" -> false
             else -> resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
         }
-        val theme = KeyboardTheme.make(dark, prefs.kbStyle, prefs.kbAccent.takeIf { it != 0 } ?: prefs.accent)
+        val theme = KeyboardTheme.make(dark, prefs.kbStyle, Accents.keyboard(this, prefs, dark))
         k.theme = theme
         panel?.theme = theme
         clipPanel?.theme = theme
