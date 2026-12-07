@@ -654,6 +654,18 @@ class Prefs(ctx: Context) {
     var kbNumberRow: Boolean
         get() = sp.safeBoolean("kb_number_row", false)
         set(v) = sp.edit().putBoolean("kb_number_row", v).apply()
+    /** Key calibration: watch where taps land on each letter (this phone only, not synced; see [TapCalibration]). */
+    var kbCalWatch: Boolean
+        get() = sp.safeBoolean("kb_cal_watch", true)
+        set(v) = sp.edit().putBoolean("kb_cal_watch", v).apply()
+    /** Key calibration: draw the letters where their moved touch spots are (this phone only, not synced). */
+    var kbCalibrationShow: Boolean
+        get() = sp.safeBoolean("kb_cal_show", false)
+        set(v) = sp.edit().putBoolean("kb_cal_show", v).apply()
+    /** Taps watched when a calibration was last offered on the keyboard's bar (0: never). */
+    var kbCalibrationOffered: Int
+        get() = sp.safeInt("kb_cal_offered", 0)
+        set(v) = sp.edit().putInt("kb_cal_offered", v).apply()
     /** Each letter shows its long-press symbol in the corner. */
     var kbSymbolHints: Boolean
         get() = sp.safeBoolean("kb_symbol_hints", true)

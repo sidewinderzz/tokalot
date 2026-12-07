@@ -6,6 +6,12 @@ the text of each GitHub release. Add a "## <versionName>" section, newest first,
 versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per change.
 -->
 
+## 1.68 · 2026-12-07
+- Tokalot Keyboard can calibrate its keys to how you type. It watches where your finger lands on each letter in words you meant, and once it has seen enough the bar offers to calibrate. Each letter then reacts where you actually tap it.
+- Settings › Keyboard › Key calibration shows a touch map (a dot where you tap each letter on average), with Calibrate, Undo and Start over, and a typing test to get started faster.
+- Show the moved keys draws each letter where its touch spot moved to. Turn it off to keep the keys looking as always.
+- Only the average spot for each letter is kept, on this phone only. Turn it off with Privacy › Keyboard: learn where I tap.
+
 ## 1.67 · 2026-12-07
 - Tokalot Keyboard is a little shorter by default: each row of keys is about 7% lower, so more of the app shows above it. If you liked it taller, use the keyboard menu's Keyboard height + button.
 - A new screenshot's button on the keyboard bar is now just a square cut from the picture, in the middle of the bar.
