@@ -19,9 +19,9 @@ enum class Strength(val label: String, val blurb: String) {
     /** Sets [ac] and (where the language model is in use) [check] to this strength. */
     fun apply(ac: Autocorrect, check: SentenceCheck?) {
         when (this) {
-            GENTLE -> { ac.sureEnough = 7.5f; ac.closeEnough = 0.6f; ac.swapLead = 6f; ac.splitEdge = 1f }
-            NORMAL -> { ac.sureEnough = Autocorrect.SURE_ENOUGH; ac.closeEnough = Autocorrect.CLOSE_ENOUGH; ac.swapLead = Autocorrect.SWAP_LEAD; ac.splitEdge = 0f }
-            BOLD -> { ac.sureEnough = 5f; ac.closeEnough = 1.25f; ac.swapLead = 3.5f; ac.splitEdge = -0.5f }
+            GENTLE -> { ac.sureEnough = 7.5f; ac.closeEnough = 0.6f; ac.swapLead = 6f; ac.splitEdge = 1f; ac.ledMin = 0f }
+            NORMAL -> { ac.sureEnough = Autocorrect.SURE_ENOUGH; ac.closeEnough = Autocorrect.CLOSE_ENOUGH; ac.swapLead = Autocorrect.SWAP_LEAD; ac.splitEdge = 0f; ac.ledMin = Autocorrect.LED_MIN }
+            BOLD -> { ac.sureEnough = 5f; ac.closeEnough = 1.25f; ac.swapLead = 3.5f; ac.splitEdge = -0.5f; ac.ledMin = -5f }
         }
         check ?: return
         when (this) {

@@ -378,8 +378,18 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         val key = page.keyAt(x, y, spaceReach())
         if (key?.code != KeyCode.SPACE) return key
         val under = page.keyAt(x, y)
-        return if (under != null && under !== key && under.isLetter && letterMeant(under.code.toChar())) under else key
+        reachedOver = null
+        if (under == null || under === key || !under.isLetter) return key
+        if (letterMeant(under.code.toChar())) return under
+        reachedOver = under.code.toChar()
+        return key
     }
+
+    /**
+     * The letter the last touch down was on when the space bar's reach took it for a space, or null. What comes
+     * next can still show the letter was meant (see [TokalotKeyboard]), so the keyboard remembers it.
+     */
+    var reachedOver: Char? = null
 
     var heightScale = 1f
         set(v) { if (field != v) { field = v; requestLayout(); invalidate() } }

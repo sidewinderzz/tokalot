@@ -312,6 +312,12 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
      * A new word just typed and left as it is. It only counts as used once it has survived: the next word is
      * finished, or the message goes. Backspacing into it, or deleting it, and it never counted.
      */
+    /**
+     * The last space came from the space bar's reach over [letter] (a low tap on c, v, b or n), after the word
+     * [typed], which went in as [final]. What is typed next can show the letter was meant: see [space], [rejoin].
+     */
+    private class Reach(val letter: Char, val typed: String, val final: String, val prev: String?, val prev2: String?, val sentence: List<String>)
+    private var reach: Reach? = null
     private class Pending(val word: String, val prev: String?, val prev2: String?)
     private var pending: Pending? = null
     /**
@@ -358,7 +364,22 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     override fun onCreateInputView(): View {
         val k = KeyboardView(this, this)
         k.wordInProgress = { word.isNotEmpty() }
-        k.letterMeant = { c -> words?.let { KeyboardLearn.letterMeant(word.toString(), c, it) } == true }
+        k.letterMeant = { c ->
+            // A low tap on c, v, b or n while a word is being typed: the letter or the space bar? The sentence helps decide.
+            val m = if (smart) model else null
+            val sentence = wordSentence
+            val w = words
+            val r = reach
+            val ic = currentInputConnection
+            when {
+                w == null -> false
+                // The second low tap in one word ("ha", v, "i", n, "g" is "having"): with the pieces before it,
+                // this letter carries on a common word, so they are put back together and the letter goes in.
+                r != null && ic != null && word.isNotEmpty() && wordPrev.equals(r.final, ignoreCase = true) &&
+                    KeyboardLearn.letterMeant(r.typed + r.letter + word, c, w) -> { rejoin(ic, force = true); true }
+                else -> synchronized(LOCK) { KeyboardLearn.letterFits(word.toString(), c, w, m?.after(sentence)) }
+            }
+        }
         val e = EmojiPanel(this, this).apply { visibility = View.GONE }
         val c = ClipboardPanel(this, this).apply { visibility = View.GONE }
         val m = KeyboardMenuPanel(this, this).apply { visibility = View.GONE }
@@ -538,6 +559,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         backGen++
         synchronized(LOCK) { sessionKeep.clear() }
         recent.clear(); proofSeen.clear()
+        reach = null
         hands.gap()
     }
 
@@ -853,6 +875,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         // A swiped word is owed a space before the next word, and still is after a comma or a full stop.
         val owed = (glided || phantomSpace) && s[0] in SWAP_SPACE
         val typedSpace = spaceTyped && s[0] in SWAP_TYPED
+        if (word.isEmpty()) reach = null
         spaceTyped = false
         var swapped = false
         if (word.isNotEmpty()) {
@@ -878,9 +901,29 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         val ic = currentInputConnection ?: return
         val now = SystemClock.uptimeMillis()
         spaceTyped = true
+        val over = kv?.reachedOver
+        kv?.reachedOver = null
+        val was = reach
+        reach = null
         if (word.isNotEmpty()) {
+            val typed = word.toString()
+            val r = if (over != null && !glided && typed != resumedAs) Reach(over, typed, typed, wordPrev, wordPrev2, wordSentence) else null
             endWord(" ", correct = true)
+            // What it went in as, if autocorrect changed it.
+            reach = r?.let { Reach(it.letter, it.typed, lastCorrection?.corrected ?: it.typed, it.prev, it.prev2, it.sentence) }
             lastSpaceAt = now
+        } else if (was != null && over == null && ic.getTextBeforeCursor(was.final.length + 1, 0)?.toString() == was.final + " ") {
+            // A space straight after a space the reach made: the low tap was the letter ("i", n, space is "in ").
+            ic.deleteSurroundingText(was.final.length + 1, 0)
+            forgetUse(was.final, was.prev, was.prev2)
+            if (recent.lastOrNull()?.word == was.final) recent.removeLast()
+            lastCorrection = null
+            word.append(was.typed).append(was.letter)
+            repeat(word.length) { xs += Float.NaN; ys += Float.NaN }
+            wordPrev = was.prev; wordPrev2 = was.prev2; wordSentence = was.sentence
+            ic.setComposingText(word, 1)
+            endWord(" ", correct = true)
+            lastSpaceAt = 0
         } else {
             val before = ic.getTextBeforeCursor(2, 0)?.toString() ?: ""
             if (prefs.kbDoubleSpace && now - lastSpaceAt < 800 && before.length == 2 && before[1] == ' ' &&
@@ -931,6 +974,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         val ic = currentInputConnection ?: return
         main.removeCallbacks(proofTick)
         backGen++ // a look back still running is for text that is changing
+        reach = null
         val c = lastCorrection
         lastCorrection = null
         spaceTyped = false
@@ -1049,6 +1093,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     /** Ends the word being typed with [sep], autocorrecting it first if [correct] and allowed here. */
     private fun endWord(sep: String, correct: Boolean) {
         val ic = currentInputConnection ?: return
+        rejoin(ic)
         val typed = word.toString()
         val prev = wordPrev
         val prev2 = wordPrev2
@@ -1088,6 +1133,47 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
                 nearest = res?.nearest ?: Float.POSITIVE_INFINITY, autoCap = wordAutoCap)
         }
         resetWord()
+    }
+
+    /**
+     * The word being finished follows a space that the space bar's reach made out of a low tap on a letter
+     * ([reach]). If the word before, that letter and this word make one common word that fits ("ha", v, "e" is
+     * "have"), they are put back together before the word is ended.
+     */
+    private fun rejoin(ic: InputConnection, force: Boolean = false) {
+        val r = reach ?: return
+        reach = null
+        val second = word.toString()
+        if (glided || second == resumedAs || second.isEmpty() || !wordPrev.equals(r.final, ignoreCase = true)) return
+        val list = words ?: return
+        val m = if (smart) model else null
+        val fits = force || synchronized(LOCK) {
+            KeyboardLearn.joinFits(r.typed, r.letter, second, list, m?.after(r.sentence)) ||
+                // Neither the second piece nor the whole is a word, but the whole is a typo autocorrect can fix
+                // and the piece alone is not ("ha", v, "ibg" is "having").
+                (list.probOf(second) < 0 && list.probOf(second.lowercase()) < 0 && second.all { it.isLetter() } && ac?.let { a ->
+                    a.suggest(r.typed + r.letter + second, r.prev, null, null, true, prev2 = r.prev2, next = m?.after(r.sentence)).correction != null &&
+                        a.suggest(second, r.final, null, null, true, prev2 = r.prev, next = m?.after(r.sentence + r.final)).correction == null
+                } == true)
+        }
+        if (!fits) return
+        val whole = r.final + " " + second
+        if (ic.getTextBeforeCursor(whole.length, 0)?.toString() != whole) return
+        ic.beginBatchEdit()
+        ic.finishComposingText()
+        ic.deleteSurroundingText(whole.length, 0)
+        forgetUse(r.final, r.prev, r.prev2)
+        if (recent.lastOrNull()?.word == r.final) recent.removeLast()
+        word.setLength(0); word.append(r.typed).append(r.letter).append(second)
+        xs.clear(); ys.clear()
+        repeat(word.length) { xs += Float.NaN; ys += Float.NaN }
+        wordPrev = r.prev; wordPrev2 = r.prev2; wordSentence = r.sentence
+        wordAutoCap = false
+        found = null
+        stripGen++
+        ic.setComposingText(word, 1)
+        ic.endBatchEdit()
+        lastCorrection = null
     }
 
     /**

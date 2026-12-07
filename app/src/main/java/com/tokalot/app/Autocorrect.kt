@@ -55,6 +55,8 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
     private var next: SentenceModel.NextWords? = null
 
     /** A real word is only swapped for a near miss of it when that is this much likelier (see [choose]). */
+    /** How strongly (natural log of its chance) the model must expect a word for a short non-word one letter off to become it. */
+    var ledMin = LED_MIN
     var swapLead = SWAP_LEAD
     /** Added to what a split into two words must score: more for a gentler autocorrect. */
     var splitEdge = 0f
@@ -91,7 +93,7 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
     object Why {
         const val SLIP = "slip"; const val SPELLING = "spelling"; const val SHORTCUT = "shortcut"; const val SPLIT = "split"
         const val SENTENCE = "sentence"; const val YOURS = "yours"; const val NAME = "name"; const val STYLE = "style"
-        const val BACK = "back"; const val SOUND = "sound"
+        const val BACK = "back"; const val SOUND = "sound"; const val SPACE = "space"
 
         fun say(why: String?): String = when (why) {
             SLIP -> "a slip onto a nearby key"
@@ -104,12 +106,16 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
             STYLE -> "written out, for this app's style"
             BACK -> "the words after it showed what was meant"
             SOUND -> "a sound-alike that fits the sentence better"
+            SPACE -> "a letter that landed on the space bar"
             else -> "it looked like a typo"
         }
     }
 
     companion object {
         const val SWAP_LEAD = 4.5f
+        /** About one chance in fifty: among the ten likeliest next words. */
+        const val LED_MIN = -4f
+        private const val LED_TRIES = 12
         /** Texting short forms and what a formal style writes instead. Only ever applied with [formal]. */
         val WRITTEN_OUT = mapOf("u" to "you", "ur" to "your", "r" to "are", "thx" to "thanks", "pls" to "please", "plz" to "please",
             "bc" to "because", "tmrw" to "tomorrow", "ppl" to "people", "rn" to "right now", "abt" to "about", "msg" to "message")
@@ -444,14 +450,42 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         if (typed.length < 2) return null
         // Something new (a name, an app, a technical term) is as likely as a fairly rare word: a correction has
         // to be clearly likelier than that, or what was typed stays ("kotlin" isn't "kaolin", "venmo" isn't "venom").
-        val best = bestOther ?: return null
+        val best = bestOther ?: return led(typed, typedForm)
         val form = words.form(best.id)
         // A likely slip onto a common word, and never a lower-case word into a name or an abbreviation ("jk" isn't "HK").
         val near = best.whole!! <= closeEnough && best.wholeScore >= CLOSE_SCORE && !(typed[0].isLowerCase() && form[0].isUpperCase())
         // Said to be the sentence's doing when the model's lift is what carried it over the line.
         val lifted = prev != null && (next?.lift(form) ?: 0f) * LIFT >= 1.5f
         reason = if (lifted && !near) Why.SENTENCE else if (best.whole!! <= 1.05f) Why.SLIP else null
-        return if (near || best.wholeScore >= sureEnough) form else null
+        return if (near || best.wholeScore >= sureEnough) form else led(typed, typedForm)
+    }
+
+    /**
+     * A short non-word that the keys alone can't explain ("mj" for "my": j is two keys from y) is still a typo of
+     * the word the sentence is plainly waiting for, when that word is one letter off: "what to do with mj life".
+     * Only the model's few likeliest next words are tried, and only when it expects one strongly ([ledMin]).
+     */
+    private fun led(typed: String, typedForm: Int?): String? {
+        val n = next ?: return null
+        if (typedForm != null || typed.length !in 2..5 || !typed.all { it.isLetter() } || typed.any { it.isUpperCase() }) return null
+        for (w in n.top(LED_TRIES)) {
+            val lp = n.logProb(w) ?: continue
+            if (lp < ledMin) break
+            if (w[0] == typed[0] && oneOff(typed, w)) { reason = Why.SENTENCE; return usualForm(w) ?: continue }
+        }
+        return null
+    }
+
+    /** One letter changed, added or left out. */
+    private fun oneOff(a: String, b: String): Boolean {
+        if (a == b || kotlin.math.abs(a.length - b.length) > 1) return false
+        var i = 0
+        while (i < a.length && i < b.length && a[i] == b[i]) i++
+        return when {
+            a.length == b.length -> a.regionMatches(i + 1, b, i + 1, a.length - i - 1)
+            a.length < b.length -> a.regionMatches(i, b, i + 1, a.length - i)
+            else -> a.regionMatches(i + 1, b, i, b.length - i)
+        }
     }
 
     /**
@@ -622,6 +656,45 @@ object KeyboardLearn {
     }
 
     /** [word], typed and left alone with [nearest] as [Autocorrect.Result.nearest], counts as a use of a new word. */
+    /** How much likelier (natural log) the sentence must find the word carried on than the word ended, for the letter to win. */
+    const val LETTER_EDGE = 2f
+    /** ...and a word put back together than the two pieces as typed, when both pieces are words. */
+    const val JOIN_EDGE = 2f
+
+    /**
+     * [letterMeant], or, with the language model's view of the sentence so far ([next]), the letter also wins
+     * over the space bar's reach when the word carried on fits the sentence far better than the word ended here:
+     * after "and I", "ha" + v is "have", not "ha" and a space.
+     */
+    fun letterFits(soFar: String, c: Char, words: KeyboardWords, next: SentenceModel.NextWords?): Boolean {
+        if (letterMeant(soFar, c, words)) return true
+        if (next == null || soFar.isEmpty() || !soFar.all { it.isLetter() }) return false
+        val on = words.complete(KeyboardWords.key(soFar + c), 6).filter { words.prob(it) >= ON_PROB && !words.offensive(it) }
+            .mapNotNull { next.logProb(words.form(it)) }.maxOrNull() ?: return false
+        // A word the model doesn't list, ended here, is as unlikely as its rarest words.
+        val end = next.logProb(soFar) ?: -14f
+        return on - end >= LETTER_EDGE
+    }
+
+    /**
+     * After the space bar's reach took the letter [c] for a space between [first] and [second]: whether the three
+     * together were one word after all ("ha" + v + "e" is "have"). The joined word has to be a common one, and,
+     * where both pieces are words themselves, fit the sentence clearly better than the two ([before]: the
+     * model's view before [first]).
+     */
+    fun joinFits(first: String, c: Char, second: String, words: KeyboardWords, before: SentenceModel.NextWords?): Boolean {
+        val joined = first + c + second
+        if (!joined.all { it.isLetter() }) return false
+        if (maxOf(words.probOf(joined), words.probOf(joined.lowercase())) < ON_PROB) return false
+        val piece = maxOf(words.probOf(second), words.probOf(second.lowercase()))
+        // A second piece that is no word, or a lone letter that isn't "a" or "I": only the joined word makes sense.
+        if (piece < 0 || (second.length == 1 && second.lowercase() !in setOf("a", "i"))) return true
+        before ?: return false
+        val one = before.logProb(joined) ?: return false
+        val two = (before.logProb(first) ?: -14f) + (before.then(first).logProb(second) ?: -14f)
+        return one - two >= JOIN_EDGE
+    }
+
     fun counts(word: String, nearest: Float) = word.length >= MIN_AUTO && nearest > NEAR
 
     fun worth(word: String, words: KeyboardWords): Boolean {

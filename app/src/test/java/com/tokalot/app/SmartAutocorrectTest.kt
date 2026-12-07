@@ -156,3 +156,54 @@ class SmartAutocorrectTest {
         assertFalse(ScreenWords("word ".repeat(5000) + "tailword").has("tailword"))
     }
 }
+
+/** A low tap on c, v, b or n: the letter or the space bar? (A phone test: "ha e" for "have", "I. The" for "in the".) */
+class SpaceReachTest {
+    private val words get() = SmartAutocorrectTest.words
+    private fun after(s: String) = SmartAutocorrectTest.model.after(if (s.isEmpty()) emptyList() else s.split(' '))
+
+    @Test fun theSentenceLetsTheLetterWin() {
+        assertTrue(KeyboardLearn.letterFits("ha", 'v', words, after("and i")))
+        assertTrue(KeyboardLearn.letterFits("i", 'n', words, after("the best thing that could have happened")))
+        assertTrue(KeyboardLearn.letterFits("sou", 'n', words, null))
+    }
+
+    @Test fun aFinishedWordStillGetsItsSpace() {
+        assertFalse(KeyboardLearn.letterFits("can", 'n', words, after("i")))
+        assertFalse(KeyboardLearn.letterFits("the", 'n', words, after("on")))
+        assertFalse(KeyboardLearn.letterFits("is", 'n', words, after("it")))
+        assertFalse(KeyboardLearn.letterFits("you", 'v', words, after("see")))
+        assertFalse(KeyboardLearn.letterFits("to", 'b', words, after("i want")))
+        assertFalse(KeyboardLearn.letterFits("a", 'n', words, after("it was")))
+        // Without the model, a known short word is finished, as before.
+        assertFalse(KeyboardLearn.letterFits("ha", 'v', words, null))
+    }
+
+    @Test fun piecesArePutBackTogether() {
+        assertTrue(KeyboardLearn.joinFits("ha", 'v', "e", words, after("and i")))
+        assertTrue(KeyboardLearn.joinFits("ha", 'v', "e", words, null))
+        assertTrue(KeyboardLearn.joinFits("e", 'v', "ery", words, after("we go")))
+        assertTrue(KeyboardLearn.joinFits("so", 'u', "nds", words, null))
+    }
+
+    /** From a phone test: "what I was wanting to do with mj life". j is too far from y for the keys to explain it. */
+    @Test fun theSentenceFixesAShortTypoTheKeysCant() {
+        val a = SmartAutocorrectTest.ac()
+        val ctx = "what i was wanting to do with"
+        val r = a.suggest("mj", "with", null, null, true, prev2 = "do", next = after(ctx))
+        assertEquals("my", r.correction)
+        assertEquals(Autocorrect.Why.SENTENCE, r.why)
+        // Not without a sentence to go on, not at Gentle, and never a real word or one typed with a capital.
+        assertNull(a.suggest("mj", null, null, null, true).correction)
+        assertNull(a.suggest("Mj", "with", null, null, true, prev2 = "do", next = after(ctx)).correction?.takeIf { it == "my" })
+        Strength.GENTLE.apply(a, null)
+        assertNull(a.suggest("mj", "with", null, null, true, prev2 = "do", next = after(ctx)).correction)
+    }
+
+    @Test fun twoRealWordsStayTwo() {
+        assertFalse(KeyboardLearn.joinFits("i", 'n', "the", words, after("that happened")))
+        assertFalse(KeyboardLearn.joinFits("a", 'n', "other", words, null))
+        assertFalse(KeyboardLearn.joinFits("so", 'n', "is", words, after("and")))
+        assertFalse(KeyboardLearn.joinFits("ca", 'n', "zzq", words, null))
+    }
+}
