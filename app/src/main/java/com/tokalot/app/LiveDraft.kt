@@ -56,7 +56,7 @@ class LiveDraft(
     fun start() {
         running = true
         if (showWords) {
-            if (Build.VERSION.SDK_INT >= 33) device = DeviceStt.start(app) { show(it, fromDevice = true) }
+            if (Build.VERSION.SDK_INT >= 33) device = DeviceStt.start(app, english = !Prefs(app).autoLanguage) { show(it, fromDevice = true) }
             pieces?.onProgress = { t -> main.post { piecesText = t; show(t, fromDevice = false) } }
         }
         main.postDelayed(tick, TICK)

@@ -190,7 +190,7 @@ class Prefs(ctx: Context) {
     companion object {
         /** Synced on/off settings: name in the sync file -> key here. */
         private val BOOLEANS = mapOf(
-            "autoStop" to "autostop", "quickSkip" to "quick_skip", "liveStt" to "live_stt", "liveWords" to "live_words", "weakSignal" to "weak_signal",
+            "autoStop" to "autostop", "quickSkip" to "quick_skip", "liveStt" to "live_stt", "liveWords" to "live_words", "liveCaption" to "live_caption", "weakSignal" to "weak_signal",
             "autoLanguage" to "autolang", "polish" to "polish", "sounds" to "sounds", "learnWords" to "learn_words",
             "notesBeta" to "notes_beta", "holdToTalk" to "hold", "haptics" to "haptics", "fitSentence" to "fit_sentence",
             "noteSkipSilence" to "note_skip_silence", "noteSkipUms" to "note_skip_ums", "noteAutoSpeed" to "note_auto_speed",
@@ -436,6 +436,7 @@ class Prefs(ctx: Context) {
             "quickSkip" to quickSkip,
             "liveStt" to liveStt,
             "liveWords" to liveWords,
+            "liveCaption" to liveCaption,
             "weakSignal" to weakSignal,
             "autoLanguage" to autoLanguage,
             "polish" to polish,
@@ -763,6 +764,11 @@ class Prefs(ctx: Context) {
     var liveWords: Boolean
         get() = sp.safeBoolean("live_words", true)
         set(v) = sp.edit().putBoolean("live_words", v).apply()
+
+    /** The floating mic shows those words in a caption above the button (Show words as I talk must be on too). */
+    var liveCaption: Boolean
+        get() = sp.safeBoolean("live_caption", true)
+        set(v) = sp.edit().putBoolean("live_caption", v).apply()
 
     /** Which on-device model to use (see [ModelManager.active] for when it isn't downloaded yet). */
     var localModel: LocalModel
