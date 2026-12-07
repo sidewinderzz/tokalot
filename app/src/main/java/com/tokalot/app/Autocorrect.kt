@@ -71,6 +71,8 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         private const val INS = 1.0f
         private const val DEL = 0.9f
         private const val TRANSPOSE = 0.6f
+        /** One letter's possessive or plural: "D's", "x's". */
+        private val LETTER_S = Regex("[A-Za-z]['’]s")
         /** How much likelier an ordinary word must be to beat a name with exactly the typed letters. */
         private const val NAME_EDGE = 1f
         /** What a missed space costs, against a single word; more when a letter was typed in its place. */
@@ -328,7 +330,9 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
             typed.substring(cut + 1).lowercase() in POSSESSIVE) return null
         // Not a word as typed. The same letters with an apostrophe or accent (don't, I'm, café) win outright.
         val key = KeyboardWords.key(typed)
+        // Not a lone letter's possessive, though ("ds" is a slip, never "D's"): that one has to be typed.
         val same = whole.filter { it.whole == 0f && KeyboardWords.key(words.form(it.id)) == key }
+            .filter { typed.contains('\'') || !LETTER_S.matches(words.form(it.id)) }
         val plain = same.filter { val f = words.form(it.id); f[0].isLowerCase() || f.startsWith("I'") || f == "I" || f[0] == typed[0] }
         if (plain.isNotEmpty()) {
             val lower = plain.firstOrNull { words.form(it.id).lowercase() == lowerTyped }
@@ -507,6 +511,25 @@ object KeyboardLearn {
     const val NEAR = 1.3f
     /** ...when that real word is at least this common. */
     const val NEAR_PROB = 60
+
+    /** A word this common, typed so far, is likely finished: a low tap on c v b n after it is the space bar. */
+    const val DONE_PROB = 90
+    /** ...and a word at least this common that the letter would carry on into says the letter was meant. */
+    const val ON_PROB = 100
+
+    /**
+     * A tap landed on the letter [c] but low, where the space bar reaches up while a word is typed. True when
+     * the letter is the likelier aim: [soFar] isn't a common word by itself, and with [c] it starts one
+     * ("sou" + n is "sound"). "the" + n stays a space.
+     */
+    fun letterMeant(soFar: String, c: Char, words: KeyboardWords): Boolean {
+        if (soFar.isEmpty() || !soFar.all { it.isLetter() }) return false
+        val p = words.probOf(soFar)
+        // A word of one or two letters that the list has at all ("ha") is finished too.
+        if (p >= DONE_PROB || (p >= 0 && soFar.length <= 2)) return false
+        val on = words.complete(KeyboardWords.key(soFar + c), 1).firstOrNull() ?: return false
+        return words.prob(on) >= ON_PROB
+    }
 
     /** [word], typed and left alone with [nearest] as [Autocorrect.Result.nearest], counts as a use of a new word. */
     fun counts(word: String, nearest: Float) = word.length >= MIN_AUTO && nearest > NEAR

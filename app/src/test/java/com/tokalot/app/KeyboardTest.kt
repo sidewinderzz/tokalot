@@ -2,6 +2,7 @@ package com.tokalot.app
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -551,5 +552,64 @@ class KeyboardTest {
         assertFalse(log.keeps("hwllo"))
         assertNull(log.fixFor("wrold"))
         assertEquals("", log.serialize())
+    }
+
+    @Test fun aLowTapOnALetterThatCarriesTheWordOnIsThatLetter() {
+        // "sou" + n is "sound(s)": the space bar's reach gives the letter back.
+        assertTrue(KeyboardLearn.letterMeant("sou", 'n', words))
+        assertTrue(KeyboardLearn.letterMeant("Sou", 'n', words))
+        assertTrue(KeyboardLearn.letterMeant("tha", 'n', words))
+        // A finished common word, or a letter that leads nowhere: still the space bar.
+        assertFalse(KeyboardLearn.letterMeant("the", 'n', words))
+        assertFalse(KeyboardLearn.letterMeant("good", 'b', words))
+        assertFalse(KeyboardLearn.letterMeant("hello", 'v', words))
+        assertFalse(KeyboardLearn.letterMeant("eve", 'n', words))
+        assertFalse(KeyboardLearn.letterMeant("ha", 'n', words))
+        assertFalse(KeyboardLearn.letterMeant("", 'n', words))
+    }
+
+    @Test fun plainLettersNeverBecomeALoneLettersPossessive() {
+        assertNotEquals("D's", ac().suggest("ds", "sou").correction)
+        assertNotEquals("D's", ac().suggest("ds", null).correction)
+        // The ordinary apostrophe fixes stay.
+        assertEquals("don't", ac().suggest("dont", null).correction)
+        assertEquals("I'm", ac().suggest("im", null).correction)
+    }
+
+    @Test fun aWordTheCheckTurnedDownStopsCounting() {
+        var day = 1L
+        val log = LearnLog { day }
+        log.used("sounfs"); day = 2; log.used("sounfs")
+        log.refuse("sounfs")
+        assertTrue(log.refused("Sounfs"))
+        day = 3
+        repeat(5) { assertFalse(log.used("sounfs")) }
+        assertEquals(0, log.uses("sounfs"))
+        // It survives a save and load, and saving the word by hand lifts it.
+        val back = LearnLog.parse(log.serialize())
+        assertTrue(back.refused("sounfs"))
+        back.drop("sounfs")
+        assertFalse(back.refused("sounfs"))
+    }
+
+    @Test fun aCheckThatCouldNotBeMadeAsksAgainAtTheNextUse() {
+        var day = 1L
+        val log = LearnLog { day }
+        log.used("zibblet"); day = 2; log.used("zibblet")
+        assertTrue(log.used("zibblet"))
+        log.again("zibblet")
+        assertTrue(log.used("zibblet"))
+    }
+
+    @Test fun theWordCheckOnlyNamesWordsItWasAsked() {
+        val asked = listOf("zibblet", "sounfs", "Kowalski", "thr", "teh")
+        assertEquals(setOf("sounfs", "thr"), WordCheck.parse("sounfs\nthr\n", asked))
+        assertEquals(setOf("sounfs", "thr"), WordCheck.parse("- Sounfs\n- \"thr\"\nsounds", asked))
+        assertEquals(setOf("sounfs", "teh"), WordCheck.parse("sounfs, teh", asked))
+        assertEquals(emptySet<String>(), WordCheck.parse("NONE", asked))
+        assertEquals(emptySet<String>(), WordCheck.parse("None of these are mistakes.", asked))
+        // Everything called junk: the question was misread, so nothing goes.
+        assertEquals(emptySet<String>(), WordCheck.parse(asked.joinToString("\n"), asked))
+        assertTrue(WordCheck.question(listOf("a", "b")).contains("a\nb"))
     }
 }

@@ -49,6 +49,8 @@ object Privacy {
             { it.kbLearn }) { p, on -> p.kbLearn = on },
         Switch("Keyboard: learn from my dictations", "Autocorrect and suggestions follow the words and phrases in your dictation history. Worked out on this phone each time the keyboard opens; nothing new is saved or sent.", CLOUD,
             { it.kbSpoken }) { p, on -> p.kbSpoken = on },
+        Switch("Keyboard: check new words with AI", "Before a word you keep typing goes into your dictionary, your AI cleanup is asked whether it's a typo. Only that word is sent, never what you were writing. Needs AI cleanup.", CLOUD,
+            { it.kbCheckWords }) { p, on -> p.kbCheckWords = on },
         Switch("Keyboard: learn where I tap", "Notes where your finger lands on each letter, so the keys can be calibrated to your typing. Only the average spot per letter is kept, on this phone only.", CLOUD,
             { it.kbCalWatch }) { p, on -> p.kbCalWatch = on },
         Switch("Keyboard: clipboard", "Keeps what you copy for an hour, on this phone only.", CLOUD,

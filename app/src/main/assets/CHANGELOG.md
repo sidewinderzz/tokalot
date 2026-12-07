@@ -6,6 +6,13 @@ the text of each GitHub release. Add a "## <versionName>" section, newest first,
 versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per change.
 -->
 
+## 1.73 · 2026-12-07
+- Typing "sounds" no longer comes out as "Sou D's". A tap that lands low on c, v, b or n counted as the space bar even in the middle of a word; now the letter wins when it carries the word on into a common one.
+- Autocorrect never turns plain letters into a single letter with 's (like "ds" into "D's").
+- New: Check new words with AI (Settings › Keyboard, and Settings › Privacy). Before a word you keep typing goes into your dictionary, your AI cleanup is asked whether it's a typo. A typo isn't saved, and the bar says so with a way to save it anyway. Only that one word is sent, never what you were writing, and a word you save yourself is never checked. It follows Learn from my typing and needs AI cleanup set up.
+- Dictionary has a Check learned words button: your AI cleanup looks over the words Tokalot learned on its own and lists the ones that look like typos, for you to remove in one tap. Words you added by hand are never checked.
+- The keyboard's menu (the four-squares button) starts with two big buttons: Tokalot settings and Open Tokalot.
+
 ## 1.72 · 2026-12-07
 - Key calibration is on by default and watches in the background as you type. The keyboard's menu (the four-squares button) now shows how many taps it has seen, a Learn where I tap switch, and a way to the touch map and Calibrate.
 - Tokalot Keyboard is laid out like Gboard: rows a little further apart than the keys, a taller number row, bigger letters, round ?123 and action keys, the top bar's buttons spread evenly, and the mic in a round button.

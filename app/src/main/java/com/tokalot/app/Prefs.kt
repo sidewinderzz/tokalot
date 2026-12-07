@@ -206,7 +206,7 @@ class Prefs(ctx: Context) {
             "notesBeta" to "notes_beta", "holdToTalk" to "hold", "haptics" to "haptics", "fitSentence" to "fit_sentence",
             "noteSkipSilence" to "note_skip_silence", "noteSkipUms" to "note_skip_ums", "noteAutoSpeed" to "note_auto_speed",
             "keyboardAutocorrect" to "kb_autocorrect", "keyboardSwipe" to "kb_swipe", "keyboardAutoCaps" to "kb_autocap",
-            "keyboardDoubleSpace" to "kb_double_space", "keyboardLearn" to "kb_learn", "keyboardSpoken" to "kb_spoken", "keyboardNumberRow" to "kb_number_row",
+            "keyboardDoubleSpace" to "kb_double_space", "keyboardLearn" to "kb_learn", "keyboardSpoken" to "kb_spoken", "keyboardCheckWords" to "kb_check_words", "keyboardNumberRow" to "kb_number_row",
             "keyboardSymbolHints" to "kb_symbol_hints", "keyboardSound" to "kb_sound", "keyboardVibrate" to "kb_vibrate",
             "keyboardPopup" to "kb_popup", "keyboardClipboard" to "kb_clipboard", "keyboardClipSuggest" to "kb_clip_suggest",
             "keyboardScreenshots" to "kb_screenshots", "keyboardCodes" to "kb_codes",
@@ -471,6 +471,7 @@ class Prefs(ctx: Context) {
             "keyboardDoubleSpace" to kbDoubleSpace,
             "keyboardLearn" to kbLearn,
             "keyboardSpoken" to kbSpoken,
+            "keyboardCheckWords" to kbCheckWords,
             "keyboardHidden" to JSONArray(kbHidden.toList().sorted()),
             "keyboardLearned" to JSONArray(kbLearned.toList().sorted()),
             "keyboardNumberRow" to kbNumberRow,
@@ -662,6 +663,14 @@ class Prefs(ctx: Context) {
     var kbSpoken: Boolean
         get() = if (sp.contains("kb_spoken")) sp.safeBoolean("kb_spoken", true) else kbLearn
         set(v) = sp.edit().putBoolean("kb_spoken", v).apply()
+    /**
+     * Before the keyboard adds a word it picked up from typing, the AI cleanup model is asked whether it's a typo
+     * (see WordCheck); only the word is sent. Until it's set, it goes with "Learn from my typing", so nobody's
+     * privacy level changes with the update. It does nothing without AI cleanup set up.
+     */
+    var kbCheckWords: Boolean
+        get() = if (sp.contains("kb_check_words")) sp.safeBoolean("kb_check_words", true) else kbLearn
+        set(v) = sp.edit().putBoolean("kb_check_words", v).apply()
     /** A row of digits above the letters. */
     var kbNumberRow: Boolean
         get() = sp.safeBoolean("kb_number_row", false)

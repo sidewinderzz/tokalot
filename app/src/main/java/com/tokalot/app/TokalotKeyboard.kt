@@ -69,6 +69,8 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         private const val LEARN_FILE = "keyboard_learn.txt"
         /** How long "Save" and "Learned · undo" stay on the bar, typing or not. */
         private const val OFFER_MS = 5000L
+        /** The AI word check is tried this often before a word is learned without it. */
+        private const val CHECK_TRIES = 2
         /** The clipboard list: kept out of backups (see [ClipHistory]). */
         private const val CLIPS_FILE = "keyboard_clips.json"
         /** How long a new screenshot or copied picture is offered on the bar. */
@@ -272,6 +274,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     override fun onCreateInputView(): View {
         val k = KeyboardView(this, this)
         k.wordInProgress = { word.isNotEmpty() }
+        k.letterMeant = { c -> words?.let { KeyboardLearn.letterMeant(word.toString(), c, it) } == true }
         val e = EmojiPanel(this, this).apply { visibility = View.GONE }
         val c = ClipboardPanel(this, this).apply { visibility = View.GONE }
         val m = KeyboardMenuPanel(this, this).apply { visibility = View.GONE }
@@ -1067,7 +1070,41 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         val h = history ?: return
         val log = learnLog ?: return
         val enough = synchronized(LOCK) { h.used(p.word, p.prev, p.prev2); log.used(p.word) }
-        if (enough) learn(p.word)
+        if (enough) vet(p.word)
+    }
+
+    /** Words whose AI check couldn't be made, and how often: after [CHECK_TRIES] the word is learned without it. */
+    private val checkFails = HashMap<String, Int>()
+
+    /**
+     * [w] has been used often enough to learn. With "Check new words with AI" on, the cleanup model is asked first
+     * whether it's a typo; a typo is not learned and stops being counted. Words saved by hand never come here.
+     */
+    private fun vet(w: String) {
+        val p = Prefs(this)
+        if (!p.kbCheckWords || !p.cleanupReady) { learn(w); return }
+        val app = applicationContext
+        // Its own thread: the network must never hold up the suggestions.
+        Thread {
+            val junk = runCatching { w in WordCheck.junk(Prefs(app), listOf(w)) }
+            main.post {
+                val bad = junk.getOrNull()
+                when {
+                    bad == null -> {
+                        // No answer (offline, a key problem): asked again at the next use, then learned regardless.
+                        val n = (checkFails[w] ?: 0) + 1
+                        if (n >= CHECK_TRIES) { checkFails.remove(w); learn(w) }
+                        else { checkFails[w] = n; synchronized(LOCK) { learnLog?.again(w) } }
+                    }
+                    bad -> {
+                        checkFails.remove(w)
+                        synchronized(LOCK) { learnLog?.refuse(w) }
+                        offer("Not saved “$w” · save") { learn(w) }
+                    }
+                    else -> { checkFails.remove(w); learn(w) }
+                }
+            }
+        }.start()
     }
 
     /** Takes back what [remember] recorded for a correction that was undone. */
@@ -1729,6 +1766,11 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     override fun onMenuAllSettings() {
         closeMenu()
         openApp(settings = true)
+    }
+
+    override fun onMenuOpenApp() {
+        closeMenu()
+        openApp(settings = false)
     }
 
     override fun onMenuClose() = closeMenu()

@@ -8,6 +8,7 @@ package com.tokalot.app
  *    [KeyboardLearn.DAYS] different days, and forgotten after [EXPIRE_DAYS] without another use.
  *  - Corrections the user undid: after [UNDO_KEEPS] undos the word is left as typed. It is not a word of
  *    theirs for that, and nothing goes into the dictionary.
+ *  - Words the AI check called a typo ([refuse]): they stop counting towards the dictionary.
  *  - The user's own fixes: a typo they went back and changed into a real word, or kept picking a suggestion
  *    for. After a few of those the keyboard makes that fix itself.
  *
@@ -24,6 +25,8 @@ class LearnLog(
     private val cands = HashMap<String, Cand>()
     private val undos = HashMap<String, Undo>()
     private val fixes = HashMap<String, Fix>()
+    /** Words the AI check called a typo, by lower case, with the day: they are not counted towards learning again. */
+    private val refused = HashMap<String, Long>()
     var changed = false
         private set
 
@@ -44,6 +47,7 @@ class LearnLog(
                 when {
                     t.size == 5 && t[0] == "c" -> log.cands[t[1]] = Cand(t[2].toIntOrNull() ?: continue, t[3].toIntOrNull() ?: continue, t[4].toLongOrNull() ?: continue)
                     t.size == 4 && t[0] == "u" -> log.undos[t[1]] = Undo(t[2].toIntOrNull() ?: continue, t[3].toLongOrNull() ?: continue)
+                    t.size == 3 && t[0] == "x" -> log.refused[t[1]] = t[2].toLongOrNull() ?: continue
                     t.size == 5 && t[0] == "f" -> log.fixes[t[1]] = Fix(t[2], t[3].toIntOrNull() ?: continue, t[4].toLongOrNull() ?: continue)
                 }
             }
@@ -74,6 +78,7 @@ class LearnLog(
 
     /** [word] was typed and stayed. True when that makes it worth learning: it then leaves the log. */
     fun used(word: String): Boolean {
+        if (refused(word)) return false
         val day = today()
         val c = cands[word]
         changed = true
@@ -94,7 +99,29 @@ class LearnLog(
     fun drop(word: String) {
         val lower = word.lowercase()
         if (cands.keys.removeAll { it.lowercase() == lower }) changed = true
+        if (refused.remove(lower) != null) changed = true
     }
+
+    /** The check on [word] couldn't be made: it is one use short again, so its next use asks once more. */
+    fun again(word: String) {
+        if (refused(word)) return
+        cands[word] = Cand(KeyboardLearn.TIMES - 1, KeyboardLearn.DAYS, today())
+        changed = true
+    }
+
+    /** The AI check called [word] a typo: it stops counting towards the dictionary (saving it by hand still works). */
+    fun refuse(word: String) {
+        val lower = word.lowercase()
+        cands.keys.removeAll { it.lowercase() == lower }
+        refused[lower] = today()
+        if (refused.size > MAX) {
+            val keep = refused.entries.sortedByDescending { it.value }.take(MAX / 2).map { it.key }.toSet()
+            refused.keys.retainAll(keep)
+        }
+        changed = true
+    }
+
+    fun refused(word: String) = word.lowercase() in refused
 
     // ---- corrections undone
 
@@ -138,7 +165,7 @@ class LearnLog(
     /** What the user keeps changing [typed] into, once they have often enough. */
     fun fixFor(typed: String): String? = fixes[typed.lowercase()]?.takeIf { it.points >= FIX_READY }?.word
 
-    fun clear() { cands.clear(); undos.clear(); fixes.clear(); changed = true }
+    fun clear() { cands.clear(); undos.clear(); fixes.clear(); refused.clear(); changed = true }
 
     fun serialize(): String {
         changed = false
@@ -146,6 +173,7 @@ class LearnLog(
         return buildString {
             for ((k, c) in cands) if (day - c.last <= EXPIRE_DAYS) append("c\t").append(k).append('\t').append(c.uses).append('\t').append(c.days).append('\t').append(c.last).append('\n')
             for ((k, u) in undos) append("u\t").append(k).append('\t').append(u.n).append('\t').append(u.last).append('\n')
+            for ((k, d) in refused) append("x\t").append(k).append('\t').append(d).append('\n')
             for ((k, f) in fixes) append("f\t").append(k).append('\t').append(f.word).append('\t').append(f.points).append('\t').append(f.last).append('\n')
         }
     }
