@@ -58,6 +58,8 @@ class OfflineFlowService : AccessibilityService() {
         private const val IDLE_ALPHA = 0.76f // resting opacity: just enough to recede; colour (not transparency) does most of the quieting
         private val IDLE_BAR = Color.parseColor("#AEAEB2") // soft grey bars while resting
         private val BUBBLE_TEXT = Color.parseColor("#E2E2E6") // undo / copied hint text, a touch softer than white
+        /** Screen-reader actions for the flick menu's choices, in [FlickLayout.ORDER]. */
+        private val FLICK_IDS = listOf(R.id.flick_note, R.id.flick_reminder, R.id.flick_list)
         private const val PAD_DP = 8        // margin inside the window around the square, for its shadow
         private const val MIN_SAMPLES = Recorder.SAMPLE_RATE / 2 // half a second
         private const val SIDE_ARM_DP = 64 // how far sideways the button is slid to switch a recording to on-device
@@ -325,6 +327,20 @@ class OfflineFlowService : AccessibilityService() {
             setOnClickListener { onTap() }
         }
         frame.setOnTouchListener(DragTouch())
+        // A screen reader can't flick: the same three choices as actions on the button.
+        frame.accessibilityDelegate = object : View.AccessibilityDelegate() {
+            override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                super.onInitializeAccessibilityNodeInfo(host, info)
+                if (state == State.IDLE && flickOn()) FlickLayout.ORDER.forEachIndexed { i, c ->
+                    info.addAction(AccessibilityNodeInfo.AccessibilityAction(FLICK_IDS[i], "New ${c.label.lowercase()}"))
+                }
+            }
+            override fun performAccessibilityAction(host: View, action: Int, args: android.os.Bundle?): Boolean {
+                val i = FLICK_IDS.indexOf(action)
+                if (i in FlickLayout.ORDER.indices && state == State.IDLE && flickOn()) { startFromMenu(FlickLayout.ORDER[i]); return true }
+                return super.performAccessibilityAction(host, action, args)
+            }
+        }
         button = frame
         bars = b
         cancelIcon = x
@@ -421,7 +437,8 @@ class OfflineFlowService : AccessibilityService() {
     }
 
     /**
-     * Tap mode:  tap = start/stop, long-press = cancel, drag = move; while recording, slide up to the X = cancel.
+     * Tap mode:  tap = start/stop, drag = move; while recording, slide up to the X = cancel, long-press = cancel.
+     *            Idle, with the flick menu on: hold still, then slide to Note, Reminder or List and let go.
      * Hold mode: hold = talk, release = finish, slide up to the X then release = cancel,
      *            move right away (before the hold kicks in) = drag.
      * Either mode, while recording: slide sideways = do this one on the phone (the button springs back).
@@ -439,10 +456,13 @@ class OfflineFlowService : AccessibilityService() {
         private var sliding = false   // square style, recording: sliding toward the cancel X
         private var slideP = 0f
         private var sideways = false  // recording: sliding left or right, to switch this one to on-device
+        private var menuOpen = false  // flick menu: held without moving, now picking Note, Reminder or List
         private val longPress = Runnable {
             if (!dragging) {
                 longPressed = true
-                cancel()
+                if (state == State.IDLE && flickOn() && !Prefs(this@OfflineFlowService).holdToTalk) {
+                    menuOpen = openFlickMenu(hint = false)
+                } else cancel()
             }
         }
         private val holdStart = Runnable {
@@ -461,7 +481,7 @@ class OfflineFlowService : AccessibilityService() {
                     downX = e.rawX; downY = e.rawY
                     startX = p.x; startY = p.y
                     dragging = false; longPressed = false; holding = false; inCancelZone = false
-                    sliding = false; slideP = 0f; sideways = false; sideNoted = false
+                    sliding = false; slideP = 0f; sideways = false; sideNoted = false; menuOpen = false
                     inDropZone = false
                     v.animate().scaleX(0.92f).scaleY(0.92f).setDuration(90).start() // a small press-in
                     if (holdMode && state == State.IDLE) handler.postDelayed(holdStart, 220)
@@ -470,6 +490,7 @@ class OfflineFlowService : AccessibilityService() {
                 MotionEvent.ACTION_MOVE -> {
                     val dx = e.rawX - downX
                     val dy = e.rawY - downY
+                    if (menuOpen) { flickTo(dx, dy); return true }
                     val canSlide = holding || state == State.RECORDING
                     // The first move past the slop picks the direction: mostly sideways = on-device, else the cancel guide.
                     if (canSlide && !sliding && (sideways || (abs(dx) > slop && abs(dx) > abs(dy) * 1.2f))) {
@@ -529,6 +550,12 @@ class OfflineFlowService : AccessibilityService() {
                     handler.removeCallbacks(longPress)
                     handler.removeCallbacks(holdStart)
                     when {
+                        menuOpen -> {
+                            menuOpen = false
+                            val picked = flickMenu?.selected
+                            closeFlickMenu()
+                            picked?.let { startFromMenu(it) }
+                        }
                         sideways -> {
                             p.x = startX; p.y = startY
                             try { wm.updateViewLayout(v, p) } catch (_: Exception) {}
@@ -568,6 +595,7 @@ class OfflineFlowService : AccessibilityService() {
                     handler.removeCallbacks(longPress)
                     handler.removeCallbacks(holdStart)
                     if (dragging) showDropZone(false)
+                    if (menuOpen) { menuOpen = false; closeFlickMenu() }
                     if (sliding || sideways) { p.x = startX; p.y = startY; try { wm.updateViewLayout(v, p) } catch (_: Exception) {}; track?.progress = 0f }
                     if (holding) finishRecording()
                     holding = false
@@ -594,6 +622,117 @@ class OfflineFlowService : AccessibilityService() {
             v.animate().scaleX(1f).scaleY(1f).setDuration(180)
                 .setInterpolator(android.view.animation.OvershootInterpolator(2.2f)).start()
         }
+    }
+
+    // ---------- flick menu (beta): hold the button, slide to Note, Reminder or List ----------
+
+    private var flickMenu: FlickMenuView? = null
+    private var flickAttached = false
+    private var flickAnim: android.animation.Animator? = null
+
+    /** Tap mode with voice notes on, and not switched off in Settings › Recording. */
+    private fun flickOn(): Boolean = Prefs(this).let { it.notesBeta && it.flickMenu && !it.holdToTalk }
+
+    /**
+     * Puts the three choices around the button, turned away from any screen edge it's near. [hint]: the one-time pulse
+     * that shows the menu exists. True if it's showing.
+     */
+    private fun openFlickMenu(hint: Boolean): Boolean {
+        val p = params ?: return false
+        if (!attached) return false
+        val dm = resources.displayMetrics
+        val v = flickMenu ?: FlickMenuView(this, Prefs(this).accent).also { flickMenu = it }
+        flickAnim?.cancel()
+        v.items = FlickLayout.layout(
+            (p.x + winW / 2).toFloat(), (p.y + winH / 2).toFloat(), dm.widthPixels.toFloat(), dm.heightPixels.toFloat(),
+            v.reach, v.itemR * 1.5f, dp(8).toFloat(), // the 1.5 leaves room for the label beyond each circle
+        )
+        v.selected = null
+        v.pulse = 0f
+        try {
+            if (!flickAttached) {
+                val fp = overlayParams(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+                fp.flags = fp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                fp.x = 0; fp.y = 0
+                v.alpha = 0f
+                wm.addView(v, fp)
+                flickAttached = true
+            }
+            v.animate().alpha(1f).setDuration(if (hint) 260 else 120).start()
+        } catch (_: Exception) { return false }
+        if (!hint) Haptics.play(this, Haptics.Kind.TICK)
+        return true
+    }
+
+    /** The finger moved [dx], [dy] from where it pressed: light the choice it points at. */
+    private fun flickTo(dx: Float, dy: Float) {
+        val v = flickMenu ?: return
+        val pick = FlickLayout.pick(dx, dy, v.items, dp(30).toFloat())
+        if (pick != v.selected) {
+            v.selected = pick
+            if (pick != null) Haptics.play(this, Haptics.Kind.TICK)
+        }
+    }
+
+    private fun closeFlickMenu() {
+        flickAnim?.cancel(); flickAnim = null
+        val v = flickMenu ?: return
+        if (!flickAttached) return
+        flickAttached = false
+        // Removed at once (not after a fade), so a quick press again can put it straight back.
+        v.animate().cancel()
+        try { wm.removeView(v) } catch (_: Exception) {}
+    }
+
+    /**
+     * The first time the button shows after the update (with the menu on): the three choices fade in around it, pulse
+     * twice and go, so people know it's there. Only ever once; holding the button brings the menu back any time.
+     */
+    private fun maybeShowFlickHint() {
+        val prefs = Prefs(this)
+        if (prefs.flickHintShown || !flickOn()) return
+        handler.postDelayed({
+            if (!attached || touching || state != State.IDLE || prefs.flickHintShown) return@postDelayed
+            if (!openFlickMenu(hint = true)) return@postDelayed
+            prefs.flickHintShown = true
+            val v = flickMenu ?: return@postDelayed
+            val reduce = android.provider.Settings.Global.getFloat(contentResolver,
+                android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+            flickAnim = android.animation.ValueAnimator.ofFloat(0f, 1f, 0f, 1f, 0f).apply {
+                duration = if (reduce) 1 else 1600
+                startDelay = 250
+                addUpdateListener { v.pulse = it.animatedValue as Float }
+                addListener(object : android.animation.AnimatorListenerAdapter() {
+                    private var cancelled = false
+                    override fun onAnimationCancel(a: android.animation.Animator) { cancelled = true }
+                    override fun onAnimationEnd(a: android.animation.Animator) {
+                        // Stays up a moment longer when motion is off, since nothing pulsed.
+                        if (!cancelled) handler.postDelayed({ if (!touching) closeFlickMenu() }, if (reduce) 2000 else 500)
+                    }
+                })
+                start()
+            }
+        }, 700)
+    }
+
+    /** Picked in the flick menu (or a screen reader's action): record that kind of note now, as the tile does. */
+    private fun startFromMenu(c: FlickLayout.Choice) {
+        if (state != State.IDLE) return
+        val mode = when (c) {
+            FlickLayout.Choice.NOTE -> Manual.NOTE
+            FlickLayout.Choice.REMINDER -> Manual.REMINDER
+            FlickLayout.Choice.LIST -> Manual.LIST
+        }
+        manual = mode
+        startRecording()
+        if (state == State.IDLE) { manual = null; return } // setup isn't finished; the app was opened instead
+        targetApp = null // written in the plain style, not the app's
+        updateButton()
+        toast(when (c) {
+            FlickLayout.Choice.NOTE -> "Voice note · tap to finish"
+            FlickLayout.Choice.REMINDER -> "Reminder · say what and when, tap to finish"
+            FlickLayout.Choice.LIST -> "Checklist · say the items, tap to finish"
+        })
     }
 
     private fun overlayParams(w: Int, h: Int) = WindowManager.LayoutParams(
@@ -728,6 +867,7 @@ class OfflineFlowService : AccessibilityService() {
                 return
             }
             log("button shown")
+            maybeShowFlickHint()
             button?.animate()?.alpha(if (state == State.IDLE) IDLE_ALPHA else 1f)?.setDuration(140)?.start()
             return
         }
@@ -815,6 +955,7 @@ class OfflineFlowService : AccessibilityService() {
     private fun detach() {
         touching = false
         hideTrack()
+        closeFlickMenu()
         if (attached) {
             try { wm.removeView(button) } catch (_: Exception) {}
             attached = false
@@ -885,7 +1026,11 @@ class OfflineFlowService : AccessibilityService() {
 
     // ---------- starting by hand: Quick Settings tiles and the accessibility shortcut ----------
 
-    enum class Manual { DICTATE, NOTE }
+    /** NOTE, REMINDER and LIST all make a voice note; the last two set it up as a reminder or a checklist. */
+    enum class Manual { DICTATE, NOTE, REMINDER, LIST;
+        val isNote get() = this != DICTATE
+        val kind get() = when (this) { REMINDER -> Plans.Kind.REMINDER; LIST -> Plans.Kind.LIST; else -> null }
+    }
 
     /** How the recording in progress was started when it wasn't the button: by a tile or the shortcut. */
     private var manual: Manual? = null
@@ -912,7 +1057,7 @@ class OfflineFlowService : AccessibilityService() {
                 manual = mode
                 startRecording()
                 if (state == State.IDLE) { manual = null; return@postDelayed } // setup isn't finished; the app was opened instead
-                if (mode == Manual.NOTE) targetApp = null    // a note is written in the plain style, not the app's
+                if (mode.isNote) targetApp = null    // a note is written in the plain style, not the app's
                 updateButton()
             }, 300)
         }
@@ -1133,7 +1278,7 @@ class OfflineFlowService : AccessibilityService() {
         // Start the mic foreground service first, then open the mic once Android confirms it.
         var began = false
         // Settings › Recording › Microphone: a connected Bluetooth headset's mic first, for notes (or everything).
-        val headset = prefs.headsetMic && (manual == Manual.NOTE || prefs.headsetMicAll) && HeadsetMic.find(this) != null
+        val headset = prefs.headsetMic && (manual?.isNote == true || prefs.headsetMicAll) && HeadsetMic.find(this) != null
         val open = open@{ mic: android.media.AudioDeviceInfo? ->
             if (state != State.STARTING) { HeadsetMic.release(this); return@open }
             run {
@@ -1351,9 +1496,9 @@ class OfflineFlowService : AccessibilityService() {
         workingSince = SystemClock.elapsedRealtime()
         val seconds = samples.size / Recorder.SAMPLE_RATE.toFloat()
         startRing(if ((early?.pieceCount ?: 0) > 0) minOf(seconds, 10f) else seconds, early?.lastRate ?: 0f)
-        val spot = if (mode == Manual.NOTE) null else cursorSpot()
+        val spot = if (mode?.isNote == true) null else cursorSpot()
         dictation.process(samples, targetApp, sparse = !heard, live = early, spot = spot, onDevice = local,
-            noteMode = mode == Manual.NOTE, plans = true) { outcome, err ->
+            noteMode = mode?.isNote == true, plans = true) { outcome, err ->
             setState(State.IDLE)
             when {
                 // Nothing is typed; the recording is in the app's history with a Transcribe button.
@@ -1368,7 +1513,8 @@ class OfflineFlowService : AccessibilityService() {
                 else -> {
                     when {
                         // From the Voice note tile: the AI (when cleanup is on) also sees if it's a reminder or a list.
-                        mode == Manual.NOTE -> saveNote(outcome.text, kind = outcome.plan, askAi = true)
+                        // From the flick menu's Reminder or List: that's what it becomes, whatever was said.
+                        mode != null && mode.isNote -> saveNote(outcome.text, kind = mode.kind ?: outcome.plan, askAi = true)
                         // Said "Note this…" (or "Remind me at…", "Make a list…"): a note, with the choice to type it
                         // after all if a text box was open.
                         outcome.note -> saveNote(outcome.text, offerTyping = focusedEditable()?.let { mayType(it) } == true,

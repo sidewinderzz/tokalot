@@ -584,6 +584,19 @@ class Prefs(ctx: Context) {
         set(v) = sp.edit().putInt("accent", v).apply()
 
     /** Hold the button to talk instead of tap-to-start / tap-to-stop. */
+    /**
+     * Flick menu on the floating mic (beta, tap mode, with voice notes on): hold the button, slide to Note, Reminder or
+     * List and let go. This phone only.
+     */
+    var flickMenu: Boolean
+        get() = sp.safeBoolean("flick_menu", true)
+        set(v) = sp.edit().putBoolean("flick_menu", v).apply()
+
+    /** The flick menu's one-time hint (its choices pulse around the button) has been shown. This phone only. */
+    var flickHintShown: Boolean
+        get() = sp.safeBoolean("flick_hint_shown", false)
+        set(v) = sp.edit().putBoolean("flick_hint_shown", v).apply()
+
     var holdToTalk: Boolean
         get() = sp.safeBoolean("hold", false)
         set(v) = sp.edit().putBoolean("hold", v).apply()
