@@ -1,5 +1,9 @@
 **Beta.** This is the first Linux build of Tokalot. It is a port of the Windows app with the same pages, settings and dictation pipeline.
 
+## New in 0.23.1
+
+- The ⓘ buttons next to switches (How sync works, Connect an AI assistant) are just the icon now, without a circle around them.
+
 ## New in 0.23.0
 
 - Words show up while you talk. In a long dictation, what's come back from the speech service each time you pause shows in the pill near the indicator, a sentence or two at a time, and the clean text is pasted when you finish. Turn it off in Settings › Recording › Show words as I talk (it needs Transcribe while I talk).
