@@ -1075,13 +1075,7 @@ class SettingsScreen(private val a: MainActivity) {
         }
         col.addView(look)
         val styleCard = card()
-        listOf(
-            KeyboardTheme.CLASSIC to ("Classic" to "Grey keys, softly raised with a light top edge and a gentle shadow."),
-            KeyboardTheme.FLAT to ("Flat" to "The same grey keys, flat."),
-            KeyboardTheme.TINTED to ("Tinted" to "Keys and background tinted with the keyboard colour."),
-            KeyboardTheme.BORDERLESS to ("Borderless" to "Just the letters, no key shapes."),
-            KeyboardTheme.CONTRAST to ("High contrast" to "Pure black or white, easiest to read in sunlight."),
-        ).forEachIndexed { i, (id, t) ->
+        KeyboardTheme.STYLE_NAMES.forEachIndexed { i, (id, t) ->
             if (i > 0) styleCard.addView(divider())
             styleCard.addView(choiceRow(t.first, t.second, prefs.kbStyle == id) {
                 if (prefs.kbStyle != id) { prefs.kbStyle = id; render() }
