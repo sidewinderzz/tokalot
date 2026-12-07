@@ -505,27 +505,28 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
      */
     private fun drawPictureChip(canvas: Canvas, chip: RectF, cy: Float, baseline: Float) {
         val t = theme
-        // Just the picture, no word beside it: the thumbnail says what it is.
+        // Just the picture, no word beside it: a square thumbnail says what it is.
         val box = dp(26f)
         val left = chip.centerX() - box / 2
         val thumb = chipThumb
         val dst = RectF()
         if (thumb != null && thumb.width > 0 && thumb.height > 0) {
-            val scale = minOf(box / thumb.width, box / thumb.height)
-            val w = thumb.width * scale
-            val h = thumb.height * scale
-            dst.set(left + (box - w) / 2, cy - h / 2, left + (box + w) / 2, cy + h / 2)
+            // A square cut from the middle of the picture, filling the box.
+            val side = minOf(thumb.width, thumb.height)
+            val src = android.graphics.Rect((thumb.width - side) / 2, (thumb.height - side) / 2,
+                (thumb.width + side) / 2, (thumb.height + side) / 2)
+            dst.set(left, cy - box / 2, left + box, cy + box / 2)
             canvas.save()
             thumbPath.reset()
-            thumbPath.addRoundRect(dst, dp(2.5f), dp(2.5f), android.graphics.Path.Direction.CW)
+            thumbPath.addRoundRect(dst, dp(5f), dp(5f), android.graphics.Path.Direction.CW)
             canvas.clipPath(thumbPath)
-            canvas.drawBitmap(thumb, null, dst, bitmapPaint)
+            canvas.drawBitmap(thumb, src, dst, bitmapPaint)
             canvas.restore()
         } else {
             // No preview yet (still being read): a small picture-shaped frame in its place.
-            dst.set(left + box * 0.25f, cy - box / 2, left + box * 0.75f, cy + box / 2)
+            dst.set(left, cy - box / 2, left + box, cy + box / 2)
             fill.color = t.hint
-            canvas.drawRoundRect(dst, dp(2.5f), dp(2.5f), fill)
+            canvas.drawRoundRect(dst, dp(5f), dp(5f), fill)
         }
     }
 

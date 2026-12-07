@@ -1778,13 +1778,13 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     /** A small copy of the picture for the bar: Android's ready-made thumbnail, or else the picture read small. */
     private fun thumbnail(ctx: Context, uri: Uri): Bitmap? {
         if (android.os.Build.VERSION.SDK_INT >= 29) {
-            runCatching { ctx.contentResolver.loadThumbnail(uri, android.util.Size(160, 160), null) }.getOrNull()?.let { return it }
+            runCatching { ctx.contentResolver.loadThumbnail(uri, android.util.Size(320, 320), null) }.getOrNull()?.let { return it }
         }
         return runCatching {
             val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
             ctx.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, bounds) }
             var sample = 1
-            while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 160) sample *= 2
+            while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 320) sample *= 2
             ctx.contentResolver.openInputStream(uri)?.use {
                 android.graphics.BitmapFactory.decodeStream(it, null, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
             }
