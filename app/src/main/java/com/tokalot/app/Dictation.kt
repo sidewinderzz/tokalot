@@ -58,6 +58,20 @@ class Dictation(context: Context) {
     )
 
     companion object {
+        /**
+         * The speech model's prompt holds ~224 tokens; this stays well under that. Words added by hand or learned from
+         * a dictation come first, newest first; words the keyboard picked up from typing only fill what room is left,
+         * so they never push the others out.
+         */
+        fun hintWords(words: List<String>, typed: Set<String>) = buildString {
+            val (kb, own) = words.asReversed().partition { it in typed }
+            for (w in own + kb) {
+                if (length + w.length + 2 > 600) break
+                if (isNotEmpty()) append(", ")
+                append(w)
+            }
+        }
+
         /** "shell" as the first word, with whatever punctuation the recognizer put after it. */
         private val SHELL_CUE = Regex("""^\s*shell\b[\s,.:;!-]*""", RegexOption.IGNORE_CASE)
         private const val IDLE_UNLOAD_MS = 60_000L
@@ -145,14 +159,8 @@ class Dictation(context: Context) {
         }
     }
 
-    /** The dictionary as a hint for the speech model. Its prompt holds ~224 tokens; this stays well under that (newest words win). */
-    private fun hint(prefs: Prefs) = buildString {
-        for (w in prefs.words.asReversed()) {
-            if (length + w.length + 2 > 600) break
-            if (isNotEmpty()) append(", ")
-            append(w)
-        }
-    }
+    /** The dictionary as a hint for the speech model (see [hintWords]). */
+    private fun hint(prefs: Prefs) = hintWords(prefs.words, prefs.kbLearned)
 
     /** Main thread. Aborts the dictation in progress, if any; its onDone gets [CANCELLED]. */
     fun cancel() { current?.halt(CANCELLED) }
