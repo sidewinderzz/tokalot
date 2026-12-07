@@ -2906,7 +2906,7 @@
    "release": "desktop"
   },
   "776856245": {
-   "count": 374,
+   "count": 382,
    "name": "releases.win.json",
    "release": "desktop"
   },
@@ -2916,7 +2916,7 @@
    "release": "desktop"
   },
   "776856412": {
-   "count": 50,
+   "count": 52,
    "name": "releases.win-arm64.json",
    "release": "desktop"
   },
@@ -2931,11 +2931,91 @@
    "release": "mac-v0.17.0"
   },
   "776874008": {
-   "count": 24,
+   "count": 25,
    "name": "Tokalot-v1.63.apk",
    "release": "v1.63"
+  },
+  "843518820": {
+   "count": 2,
+   "name": "Tokalot-beta.apk",
+   "release": "android-beta"
+  },
+  "844139007": {
+   "count": 0,
+   "name": "Tokalot-v1.64.apk",
+   "release": "v1.64"
+  },
+  "844152462": {
+   "count": 0,
+   "name": "Tokalot-linux-arm64-0.22.0.tar.gz",
+   "release": "linux-v0.22.0"
+  },
+  "844152465": {
+   "count": 0,
+   "name": "Tokalot-linux-x64-0.22.0.tar.gz",
+   "release": "linux-v0.22.0"
+  },
+  "844156506": {
+   "count": 0,
+   "name": "Tokalot-win-Portable.zip",
+   "release": "desktop-v1.26.0"
+  },
+  "844156507": {
+   "count": 0,
+   "name": "RELEASES",
+   "release": "desktop-v1.26.0"
+  },
+  "844156508": {
+   "count": 0,
+   "name": "Tokalot-1.26.0-win-arm64-full.nupkg",
+   "release": "desktop-v1.26.0"
+  },
+  "844156509": {
+   "count": 0,
+   "name": "Tokalot-1.26.0-full.nupkg",
+   "release": "desktop-v1.26.0"
+  },
+  "844156512": {
+   "count": 0,
+   "name": "RELEASES-win-arm64",
+   "release": "desktop-v1.26.0"
+  },
+  "844156548": {
+   "count": 0,
+   "name": "Tokalot-win-arm64-Portable.zip",
+   "release": "desktop-v1.26.0"
+  },
+  "844156549": {
+   "count": 0,
+   "name": "TokalotSetup-arm64.exe",
+   "release": "desktop-v1.26.0"
+  },
+  "844156751": {
+   "count": 0,
+   "name": "TokalotSetup.exe",
+   "release": "desktop-v1.26.0"
+  },
+  "844156791": {
+   "count": 0,
+   "name": "releases.win.json",
+   "release": "desktop-v1.26.0"
+  },
+  "844156792": {
+   "count": 0,
+   "name": "assets.win-arm64.json",
+   "release": "desktop-v1.26.0"
+  },
+  "844156793": {
+   "count": 0,
+   "name": "assets.win.json",
+   "release": "desktop-v1.26.0"
+  },
+  "844156795": {
+   "count": 0,
+   "name": "releases.win-arm64.json",
+   "release": "desktop-v1.26.0"
   }
  },
- "total": 2183,
- "updated": "2026-12-06T23:23:36Z"
+ "total": 2196,
+ "updated": "2026-12-07T06:10:18Z"
 }
