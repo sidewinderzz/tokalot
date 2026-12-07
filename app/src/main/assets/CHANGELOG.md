@@ -6,6 +6,9 @@ the text of each GitHub release. Add a "## <versionName>" section, newest first,
 versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per change.
 -->
 
+## 1.67 · 2026-12-07
+- Tokalot Keyboard is a little shorter by default: each row of keys is about 7% lower, so more of the app shows above it. If you liked it taller, use the keyboard menu's Keyboard height + button.
+
 ## 1.66 · 2026-12-07
 - Words now show up while you talk. On Android 13 and newer, the phone's own speech engine writes a rough draft as you speak, on the phone, with no signal needed. When you stop, the clean text replaces it.
 - With Tokalot Keyboard the draft goes right into the text box, underlined. The floating mic shows it in a small caption above the button, and Record shows it on Home.

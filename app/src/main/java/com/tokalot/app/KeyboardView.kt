@@ -163,7 +163,8 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     private val rowHeight: Float
         get() {
             val land = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
-            val base = if (land) 40f else 54f
+            // 50 dp a row (54 before 1.67, which felt a little tall); Settings' keyboard height scales it.
+            val base = if (land) 37f else 50f
             // The number pad's keys are a little taller; the number row's are shorter (see Layouts.NUMBER_ROW).
             return dp(heightScale * if (page.kind == PageKind.NUMBERS || page.kind == PageKind.PHONE) base * 1.1f else base)
         }
