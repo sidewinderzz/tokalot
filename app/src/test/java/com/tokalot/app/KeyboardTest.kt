@@ -541,4 +541,15 @@ class KeyboardTest {
         assertTrue(hint.startsWith("Handword80, "))
         assertFalse(hint.contains("typedword"))
     }
+
+    @Test fun clearingTheLearnLogForgetsEverything() {
+        val log = LearnLog { 1L }
+        log.used("zibblet"); log.undid("hwllo"); log.undid("hwllo")
+        repeat(2) { log.fixed("wrold", "world", LearnLog.EDIT_POINTS) }
+        log.clear()
+        assertEquals(0, log.uses("zibblet"))
+        assertFalse(log.keeps("hwllo"))
+        assertNull(log.fixFor("wrold"))
+        assertEquals("", log.serialize())
+    }
 }
