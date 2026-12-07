@@ -51,6 +51,15 @@ android {
             isMinifyEnabled = false
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
+        // "Tokalot Dev": a test build made on a computer (gradle assembleDev). Its own app id, so it installs next to
+        // the real app or beta with its own settings, and is signed with that computer's debug key.
+        create("dev") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            applicationIdSuffix = ".dev"
+            versionNameSuffix = "-dev"
+            matchingFallbacks += listOf("release")
+        }
     }
 
     externalNativeBuild {
