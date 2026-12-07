@@ -25,7 +25,7 @@ internal fun MainActivity.keyCalibrationCard(col: LinearLayout) {
 
     card.addView(switchRow(
         "Learn where I tap",
-        "Watches where your finger lands on each letter in words you meant to type.",
+        "On by default: watches in the background where your finger lands on each letter in words you meant.",
         prefs.kbCalWatch,
         more = "Only the average spot for each letter is kept, never what you typed. It stays on this phone: not synced, not backed up. Nothing changes until you tap Calibrate.",
     ) { prefs.kbCalWatch = it; render() })
@@ -37,12 +37,12 @@ internal fun MainActivity.keyCalibrationCard(col: LinearLayout) {
     }
     val (title, note) = when {
         taps == 0 -> "Nothing watched yet" to
-            (if (prefs.kbCalWatch) "Type as usual and the keyboard learns your aim, or take the typing test below to get started faster." else "Learn where I tap is off.")
+            (if (prefs.kbCalWatch) "It watches in the background as you type, with nothing to start. Take the typing test below to get there faster." else "Learn where I tap is off, so nothing is being watched.")
         canApply -> (if (applied.isEmpty()) "Ready to calibrate" else "Ready to update") to
             "Your taps land ${TapCalibration.describe(measured) ?: "close to the keys"}. Calibrate moves each letter's touch spot to where you actually tap."
         applied.isNotEmpty() -> "Calibrated" to
             "Each letter reacts where you tap it. The keyboard keeps watching and offers an update if your aim changes (a new case, a new grip)."
-        taps < TapCalibration.MIN_TAPS -> "Watching: $taps taps so far" to
+        taps < TapCalibration.MIN_TAPS -> (if (prefs.kbCalWatch) "Watching in the background: $taps taps" else "Paused at $taps taps") to
             "About ${(taps * 100 / TapCalibration.MIN_TAPS).coerceAtMost(99)}% of the typing needed. The keyboard's bar asks when a calibration is ready."
         else -> "Your aim is on target" to
             "$taps taps watched and your taps land close to the middle of the keys, so there's nothing to move yet."

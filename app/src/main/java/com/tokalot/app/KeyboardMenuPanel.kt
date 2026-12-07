@@ -141,6 +141,11 @@ class KeyboardMenuPanel(context: Context, private val listener: Listener) : Line
         switch("Sound on key press", p.kbSound) { prefs().kbSound = it }
         switch("Vibrate on key press", p.kbVibrate) { prefs().kbVibrate = it }
 
+        // --- Key calibration: watched in the background while this is on (see TapCalibration).
+        heading("Key calibration", if (p.kbCalWatch) calibrationNote() else "Off: the keyboard isn't watching where you tap.")
+        switch("Learn where I tap", p.kbCalWatch) { prefs().kbCalWatch = it }
+        link("Touch map, typing test and Calibrate", R.drawable.ic_kb_settings) { listener.onMenuAllSettings() }
+
         addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
     }
 
@@ -216,6 +221,33 @@ class KeyboardMenuPanel(context: Context, private val listener: Listener) : Line
         }
         row.addView(label(title, 15f, t.text), LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         row.addView(sw)
+        list.addView(row, LayoutParams(LayoutParams.MATCH_PARENT, dp(48f)).apply { topMargin = dp(4f) })
+    }
+
+    /** What the key calibration has seen so far, in a line. */
+    private fun calibrationNote(): String {
+        val cal = TokalotKeyboard.calibration(context)
+        val (taps, applied, ready) = synchronized(cal) { Triple(cal.taps, cal.applied.isNotEmpty(), cal.canApply()) }
+        return when {
+            ready -> "Watching in the background: $taps taps. A calibration is ready in Tokalot settings."
+            applied -> "Calibrated, and still watching in the background ($taps taps)."
+            else -> "Watching in the background as you type: $taps taps so far."
+        }
+    }
+
+    /** A tappable row with an icon that leads out of the keyboard (into the app). */
+    private fun link(title: String, iconRes: Int, onClick: () -> Unit) {
+        val t = theme
+        val row = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = card()
+            setPadding(dp(14f), 0, dp(14f), 0)
+            setOnClickListener { listener.onPress(0); onClick() }
+        }
+        row.addView(icon(iconRes, t.accentText), LayoutParams(dp(22f), dp(22f)))
+        row.addView(label(title, 15f, t.text).apply { setPadding(dp(12f), 0, 0, 0) }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(label("›", 18f, t.hint))
         list.addView(row, LayoutParams(LayoutParams.MATCH_PARENT, dp(48f)).apply { topMargin = dp(4f) })
     }
 
