@@ -46,6 +46,24 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
     /** Where each letter's key sits, in key widths (rows are [ROW_ASPECT] key widths apart). */
     var centers: Map<Char, FloatArray> = Qwerty.centers
 
+    /**
+     * What the on-phone language model expects next in this sentence, for the search in hand ([suggest] and
+     * [predict] set it). With it, "what came before" is the whole sentence so far, not just a word or two.
+     */
+    private var next: SentenceModel.NextWords? = null
+
+    /** A real word is only swapped for a near miss of it when that is this much likelier (see [choose]). */
+    var swapLead = SWAP_LEAD
+    /** Added to what a split into two words must score: more for a gentler autocorrect. */
+    var splitEdge = 0f
+    /**
+     * Texting short forms are written out here ("u" becomes "you"): the app the user is typing in has a formal
+     * style, and they haven't shown they write that way in it (see [AppStyle]).
+     */
+    var formal = false
+    /** Why [choose] picked what it did, for the last search (see [Result.why]). */
+    private var reason: String? = null
+
     class Result(
         /** Up to three words for the suggestion bar, left to right. */
         val shown: List<String>,
@@ -58,6 +76,8 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
          * within reach. Typing one slip from a real word is more likely that slip than a new word (see [KeyboardLearn]).
          */
         val nearest: Float = Float.POSITIVE_INFINITY,
+        /** Why the correction is what it is, one of the [Why] words, when there is one. */
+        val why: String? = null,
     ) {
         val correction: String? get() = if (pick >= 0) shown[pick] else null
     }
@@ -65,7 +85,32 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
     /** [cost]: as typed so far (a completion counts its missing letters lightly); [whole]: as a finished word, null if it isn't one within reach. */
     private class Cand(val id: Int, var cost: Float, var whole: Float?, var score: Float = 0f, var wholeScore: Float = 0f)
 
+    /** The reasons a word is changed, as kept in the autocorrect diary ([FixLog]) and said on a long press. */
+    object Why {
+        const val SLIP = "slip"; const val SPELLING = "spelling"; const val SHORTCUT = "shortcut"; const val SPLIT = "split"
+        const val SENTENCE = "sentence"; const val YOURS = "yours"; const val NAME = "name"; const val STYLE = "style"
+        const val BACK = "back"; const val SOUND = "sound"
+
+        fun say(why: String?): String = when (why) {
+            SLIP -> "a slip onto a nearby key"
+            SPELLING -> "the same letters, written properly"
+            SHORTCUT -> "a common misspelling"
+            SPLIT -> "two words run together"
+            SENTENCE -> "it fits the sentence better"
+            YOURS -> "you fix it this way yourself"
+            NAME -> "the list only has it with a capital"
+            STYLE -> "written out, for this app's style"
+            BACK -> "the words after it showed what was meant"
+            SOUND -> "a sound-alike that fits the sentence better"
+            else -> "it looked like a typo"
+        }
+    }
+
     companion object {
+        const val SWAP_LEAD = 4.5f
+        /** Texting short forms and what a formal style writes instead. Only ever applied with [formal]. */
+        val WRITTEN_OUT = mapOf("u" to "you", "ur" to "your", "r" to "are", "thx" to "thanks", "pls" to "please", "plz" to "please",
+            "bc" to "because", "tmrw" to "tomorrow", "ppl" to "people", "rn" to "right now", "abt" to "about", "msg" to "message")
         const val ROW_ASPECT = 1.35f
         private const val EDIT = 3.5f
         private const val INS = 1.0f
@@ -96,6 +141,11 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         private const val SPACE_ROW = "cvbnm"
         private const val VOWELS = "aeiou"
         private const val VOWEL = 0.65f
+        /** How much of the language model's lift (see [SentenceModel.NextWords.lift]) goes into a word's score... */
+        const val LIFT = 0.6f
+        /** ...and the most it may add or take away: the sentence helps pick between near words, it never outvotes the typing. */
+        const val LIFT_MOST = 3.5f
+        const val DROP_MOST = 2.5f
 
         /** Most edits a word of this many letters can be corrected by. */
         fun budget(n: Int) = when {
@@ -139,23 +189,26 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         capsLock: Boolean = false,
         /** The word before [prev], when only a space parts them. */
         prev2: String? = null,
+        /** What the language model expects after the sentence so far, where it is in use. */
+        next: SentenceModel.NextWords? = null,
     ): Result {
-        if (typed.isEmpty()) return Result(predict(prev, 3, prev2), -1, false)
+        this.next = next
+        if (typed.isEmpty()) return Result(predict(prev, 3, prev2, next), -1, false)
         // A capital the keyboard added says nothing about the word: "Mich" at the start of a sentence is "much"
         // mistyped, not the name, and is worked out in lower case.
         if (autoCap && typed[0].isUpperCase() && typed.drop(1).none { it.isUpperCase() }) {
-            val r = suggest(typed.lowercase(), prev, xs, ys, auto, prev2 = prev2)
+            val r = suggest(typed.lowercase(), prev, xs, ys, auto, prev2 = prev2, next = next)
             fun cap(w: String) = if (w.drop(1).any { it.isUpperCase() }) w else w.replaceFirstChar { it.uppercaseChar() }
             val shown = r.shown.map { cap(it) }
             // "i" to "I" is no change once the capital is back: the word is simply right.
             if (r.pick >= 0 && shown[r.pick] == typed) return Result(shown.distinct(), -1, true, r.nearest)
-            return Result(shown.distinct(), if (r.pick >= 0) shown.distinct().indexOf(shown[r.pick]) else -1, r.known, r.nearest)
+            return Result(shown.distinct(), if (r.pick >= 0) shown.distinct().indexOf(shown[r.pick]) else -1, r.known, r.nearest, r.why)
         }
         // With caps lock on, a longer word is fixed like any other and stays in capitals. Short ones are left
         // alone (they're mostly abbreviations), and so is anything capitalised one letter at a time.
         if (capsLock && typed.length >= CAPS_MIN && typed.all { it.isUpperCase() || it == '\'' }) {
-            val r = suggest(typed.lowercase(), prev, xs, ys, auto, prev2 = prev2)
-            return Result(r.shown.map { it.uppercase() }, r.pick, r.known, r.nearest)
+            val r = suggest(typed.lowercase(), prev, xs, ys, auto, prev2 = prev2, next = next)
+            return Result(r.shown.map { it.uppercase() }, r.pick, r.known, r.nearest, r.why)
         }
         val k = KeyboardWords.key(typed)
         val lowerTyped = typed.lowercase()
@@ -186,6 +239,7 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
 
         // The typed word's own score, to compare corrections with.
         val typedScore = typedForm?.let { score(it, 0f, prev, prev2 = prev2) }
+        reason = null
         val pickForm = if (auto && !leave && typed.length >= 1) choose(typed, typedForm, typedScore, cands.values, prev, prev2) else null
 
         val pickWord = pickForm?.let { matchCase(it, typed) }
@@ -204,14 +258,15 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         }
         val nearest = cands.values.filter { it.whole != null && words.prob(it.id) >= KeyboardLearn.NEAR_PROB && !words.form(it.id).equals(typed, ignoreCase = true) }
             .minOfOrNull { it.whole!! } ?: Float.POSITIVE_INFINITY
-        return Result(shown, if (pick >= 0 && pick < shown.size) pick else -1, known, nearest)
+        return Result(shown, if (pick >= 0 && pick < shown.size) pick else -1, known, nearest, if (pick >= 0) reason else null)
     }
 
     /**
      * The next words to offer after [prev] (nothing typed yet): what the user types or says after it (and after
      * [prev2] then [prev]) first, then the dictionary's likeliest. At the start of a sentence, how they usually begin one.
      */
-    fun predict(prev: String?, n: Int, prev2: String? = null): List<String> {
+    fun predict(prev: String?, n: Int, prev2: String? = null, next: SentenceModel.NextWords? = null): List<String> {
+        this.next = next
         val sp = spoken
         if (prev == null) {
             val out = ArrayList<String>()
@@ -228,8 +283,19 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
             own[same ?: w] = (own[same] ?: 0) + c
         }
         val out = ArrayList(own.entries.sortedByDescending { it.value }.map { it.key }.take(n))
+        // Then what the model expects in this sentence, written the way the word list writes it ("im" is "I'm").
+        next?.top(n + 4)?.forEach { w ->
+            val form = usualForm(w) ?: return@forEach
+            if (out.size < n && out.none { o -> o.equals(form, ignoreCase = true) }) out += form
+        }
         words.next(prev)?.forEach { if (out.size < n && out.none { o -> o.equals(it, ignoreCase = true) } && words.probOf(it) > 0) out += it }
         return out.take(n)
+    }
+
+    /** The model's [word] (lower case, no apostrophe) as the list's commonest way of writing it; null if it has none to offer. */
+    private fun usualForm(word: String): String? {
+        val id = words.formsOf(word).filter { words.prob(it) > 0 && !words.offensive(it) }.maxByOrNull { words.prob(it) } ?: return null
+        return words.form(id)
     }
 
     /** Fit for the bar: not a word the list marks as offensive. */
@@ -258,6 +324,8 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
             if (n > 0) s += min(2.5f, 0.8f * ln(1f + n))
         }
         s += said(id)
+        // With no word before it there is no sentence to go on: a lone word in a search box or a form isn't the
+        // start of one, so the model has no say there.
         if (prev != null) s += context(prev, form, prev2)
         return s
     }
@@ -267,12 +335,23 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
 
     /** How much [prev] (and [prev2] before it) makes [form] more likely to come next. */
     private fun context(prev: String, form: String, prev2: String? = null): Float {
-        var bonus = 0f
-        val list = words.next(prev)
-        if (list != null) {
-            val i = list.indexOfFirst { it.equals(form, ignoreCase = true) }
-            if (i >= 0) bonus = max(1.5f, 2.5f - 0.5f * i)
-        }
+        var bonus = pairs(prev, form)
+        // The model has read the whole sentence: its view replaces the list of likely pairs, and can count against
+        // a word as well as for it. A word it doesn't list keeps what the pairs say.
+        next?.lift(form)?.let { bonus = (LIFT * it).coerceIn(-DROP_MOST, LIFT_MOST) }
+        return own(prev, form, prev2, bonus)
+    }
+
+    /** What the word list's likely pairs say for [form] after [prev]. */
+    private fun pairs(prev: String, form: String): Float {
+        val list = words.next(prev) ?: return 0f
+        val i = list.indexOfFirst { it.equals(form, ignoreCase = true) }
+        return if (i >= 0) max(1.5f, 2.5f - 0.5f * i) else 0f
+    }
+
+    /** [bonus], or more where the user's own typing and dictations have [form] after these words. */
+    private fun own(prev: String, form: String, prev2: String?, start: Float): Float {
+        var bonus = start
         if (prev2 != null) {
             // The same three words in a row before, typed or said, says more than any pair.
             val t = (history?.tripleCount(prev2, prev, form) ?: 0) + (spoken?.tripleCount(prev2, prev, form) ?: 0)
@@ -291,16 +370,18 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         if ((history?.count(typed) ?: 0) >= 2) return null
         if (keep?.invoke(typed) == true) return null
         // A typo the user keeps fixing the same way by hand is fixed that way.
-        if (typedForm == null) ownFix?.invoke(typed)?.let { return it }
+        if (typedForm == null) ownFix?.invoke(typed)?.let { reason = Why.YOURS; return it }
         val lowerTyped = typed.lowercase()
+        // In an app with a formal style, texting short forms are written out.
+        if (formal) WRITTEN_OUT[lowerTyped]?.let { reason = Why.STYLE; return it }
         val sc = words.shortcut(typed)
         if (sc != null && sc.second >= 14) {
             val typedProb = typedForm?.let { words.prob(it) } ?: -1
             // "alot" -> "a lot", "andteh" -> "and the": only ever for something that isn't a word itself.
-            if (sc.first.contains(' ')) { if (typedForm == null) return sc.first }
+            if (sc.first.contains(' ')) { if (typedForm == null) { reason = Why.SPLIT; return sc.first } }
             else {
                 // A real word is never swapped for another by this list ("mow" stays "mow", not "now").
-                if (typedForm == null && words.idOf(sc.first) >= 0) return sc.first
+                if (typedForm == null && words.idOf(sc.first) >= 0) { reason = Why.SHORTCUT; return sc.first }
             }
         }
         val whole = cands.filter { it.whole != null && !words.offensive(it.id) && words.prob(it.id) > 0 }
@@ -316,7 +397,8 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
             // Saying the other word a lot is no reason to swap a real word for it; only what came before is.
             val lead = best.wholeScore - (typedScore ?: 0f) - max(0f, said(best.id) - said(typedForm))
             val supported = prev != null && context(prev, words.form(best.id), prev2) > context(prev, words.form(typedForm), prev2)
-            return if (lead >= 4.5f && (typedProb < 90 || supported && typedProb < 140)) words.form(best.id) else null
+            reason = if (supported) Why.SENTENCE else Why.SLIP
+            return if (lead >= swapLead && (typedProb < 90 || supported && typedProb < 140)) words.form(best.id) else null
         }
         // A hyphen between two words was meant ("re-enter", "set-up" stay as typed).
         if (typed.contains('-')) {
@@ -336,6 +418,7 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         val plain = same.filter { val f = words.form(it.id); f[0].isLowerCase() || f.startsWith("I'") || f == "I" || f[0] == typed[0] }
         if (plain.isNotEmpty()) {
             val lower = plain.firstOrNull { words.form(it.id).lowercase() == lowerTyped }
+            reason = Why.SPELLING
             return words.form((lower ?: plain.maxByOrNull { it.wholeScore }!!).id)
         }
         val others = whole.filter { it !in same }
@@ -343,7 +426,7 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         // Only a name or abbreviation has these letters ("Toyota", "Mich", "NAD"): it wins unless an ordinary
         // word close by is far likelier ("much", "and").
         val name = same.maxByOrNull { it.wholeScore }
-        if (name != null && (bestOther == null || name.wholeScore + NAME_EDGE >= bestOther.wholeScore)) return words.form(name.id)
+        if (name != null && (bestOther == null || name.wholeScore + NAME_EDGE >= bestOther.wholeScore)) { reason = Why.NAME; return words.form(name.id) }
         // Two words run together.
         val split = split(typed, prev)
         // When a slip onto the next key explains the typing ("doon" is "soon", "areive" is "arrive"), only a pair
@@ -351,9 +434,9 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         val slip = bestOther != null && bestOther.whole!! < 0.6f
         // A pair that goes together ("thank you", "of the") needs less than two words that merely both exist,
         // which are more often a compound or a name ("squarespace").
-        val splitNeed = if (split == null || !split.third) SPLIT_UNKNOWN else if (bestOther == null) SPLIT_ALONE else SPLIT_SURE
+        val splitNeed = (if (split == null || !split.third) SPLIT_UNKNOWN else if (bestOther == null) SPLIT_ALONE else SPLIT_SURE) + splitEdge
         if (split != null && split.second >= splitNeed &&
-            (bestOther == null || split.second > bestOther.wholeScore) && (!slip || split.third)) return split.first
+            (bestOther == null || split.second > bestOther.wholeScore) && (!slip || split.third)) { reason = Why.SPLIT; return split.first }
         if (typed.length < 2) return null
         // Something new (a name, an app, a technical term) is as likely as a fairly rare word: a correction has
         // to be clearly likelier than that, or what was typed stays ("kotlin" isn't "kaolin", "venmo" isn't "venom").
@@ -361,6 +444,9 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         val form = words.form(best.id)
         // A likely slip onto a common word, and never a lower-case word into a name or an abbreviation ("jk" isn't "HK").
         val near = best.whole!! <= closeEnough && best.wholeScore >= CLOSE_SCORE && !(typed[0].isLowerCase() && form[0].isUpperCase())
+        // Said to be the sentence's doing when the model's lift is what carried it over the line.
+        val lifted = prev != null && (next?.lift(form) ?: 0f) * LIFT >= 1.5f
+        reason = if (lifted && !near) Why.SENTENCE else if (best.whole!! <= 1.05f) Why.SLIP else null
         return if (near || best.wholeScore >= sureEnough) form else null
     }
 
@@ -377,9 +463,9 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
             // "a" starts a word pair, never ends one ("canva" isn't "can a"); "I" may ("andi" is "and I").
             if (b.length == 1 && b.lowercase() != "i") return
             val r = common(b) ?: return
-            val together = context(l, r)
+            val together = own(l, r, null, pairs(l, r))
             var s = min(words.probOf(l), words.probOf(r)) / 16f - penalty + together
-            if (prev != null) s += 0.5f * context(prev, l)
+            if (prev != null) s += 0.5f * max(0f, context(prev, l))
             if (best == null || s > best!!.second) best = Triple("$l $r", s, together > 0f)
         }
         for (i in 1 until typed.length) {

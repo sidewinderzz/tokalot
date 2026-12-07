@@ -1,0 +1,141 @@
+package com.tokalot.app
+
+import kotlin.math.exp
+import kotlin.math.ln
+
+/**
+ * The on-phone language model ([NextWordModel]) as the keyboard asks it things: "after these words, how much
+ * more (or less) likely than usual is this word?".
+ *
+ * That "than usual" matters. The word list already says how common each word is; what the model adds is the
+ * sentence. So its answer is given as a lift: the log of (how likely the word is here) over (how likely the model
+ * finds it anywhere, [usual]). "buy" after "I need to" has a big lift, "by" a big drop, and a word that fits
+ * no better or worse than ever gets 0. Words the model doesn't list (names, new words) get no opinion at all.
+ *
+ * States are kept for the last few contexts, so typing on in the same sentence costs one step per word.
+ * Used under the keyboard's lock, one thread at a time.
+ */
+class SentenceModel(val net: NextWordModel, usualBytes: ByteArray?) {
+    /** Per token: the natural log of how likely the model finds the word with no context at all. */
+    private val usual: FloatArray? = usualBytes?.takeIf { it.size == net.size + 3 }?.let { b -> FloatArray(b.size) { -(b[it].toInt() and 0xff) / USUAL_STEP } }
+
+    private class Kept(val state: NextWordModel.State, var lp: FloatArray?)
+    private val cache = object : LinkedHashMap<String, Kept>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Kept>?) = size > KEEP
+    }
+
+    companion object {
+        /** [usual] is stored one byte a word: minus the log, times this. */
+        const val USUAL_STEP = 8f
+        /** The most words of a sentence that are read: older ones barely matter and typing a long one stays fast. */
+        const val MAX_WORDS = 24
+        private const val KEEP = 48
+        /** How many of the kept contexts keep their full list of next-word scores (about 95 kB each). */
+        private const val KEEP_SCORES = 12
+
+        /**
+         * The words of the sentence that ends [before] (the text before the word being typed), oldest first:
+         * everything since the last full stop, question mark, exclamation mark or line break.
+         */
+        fun sentence(before: CharSequence?): List<String> {
+            val t = before ?: return emptyList()
+            var end = t.length
+            while (end > 0 && t[end - 1] == ' ') end--
+            var start = end
+            while (start > 0) {
+                val c = t[start - 1]
+                if (c == '\n' || c == '!' || c == '?') break
+                // A full stop ends the sentence unless it sits inside a word or number ("3.5", "e.g.x").
+                if (c == '.' && (start == end || !t[start].isLetterOrDigit())) break
+                start--
+            }
+            return words(t.subSequence(start, end))
+        }
+
+        /** [text] cut into words: letters, digits and apostrophes; anything else parts them. */
+        fun words(text: CharSequence): List<String> {
+            val out = ArrayList<String>()
+            val sb = StringBuilder()
+            for (c in text) {
+                if (c.isLetterOrDigit() || c == '\'' || c == '’') sb.append(c)
+                else if (sb.isNotEmpty()) { out += sb.toString(); sb.setLength(0) }
+            }
+            if (sb.isNotEmpty()) out += sb.toString()
+            return if (out.size > MAX_WORDS) out.subList(out.size - MAX_WORDS, out.size) else out
+        }
+    }
+
+    /** What the model expects after [context] (the sentence so far, oldest word first; empty at its start). */
+    fun after(context: List<String>): NextWords {
+        val ctx = if (context.size > MAX_WORDS) context.subList(context.size - MAX_WORDS, context.size) else context
+        val e = entry(ctx)
+        val lp = e.lp ?: net.logProbs(e.state).also { e.lp = it; trim() }
+        return NextWords(this, lp, e.state)
+    }
+
+    private fun entry(ctx: List<String>): Kept {
+        val key = ctx.joinToString(" ") { KeyboardWords.key(it) }
+        cache[key]?.let { return it }
+        val state = if (ctx.isEmpty()) net.start() else entry(ctx.subList(0, ctx.size - 1)).state.copy().also { net.step(it, net.token(ctx.last())) }
+        return Kept(state, null).also { cache[key] = it }
+    }
+
+    private fun trim() {
+        var kept = 0
+        // Newest first: the oldest contexts give their score lists back.
+        for (e in cache.values.reversed()) if (e.lp != null && ++kept > KEEP_SCORES) e.lp = null
+    }
+
+    /** The model's opinion after one context. */
+    class NextWords internal constructor(private val model: SentenceModel, private val lp: FloatArray, private val state: NextWordModel.State) {
+        /** The natural-log probability of [word] coming next, or null when the model doesn't list it. */
+        fun logProb(word: String): Float? {
+            val t = model.net.token(word)
+            return if (t == NextWordModel.UNK) null else lp[t]
+        }
+
+        /**
+         * How much likelier than usual [word] is here, in natural-log units (0.7 is twice as likely, -0.7 half),
+         * or null when the model doesn't list it.
+         */
+        fun lift(word: String): Float? {
+            val t = model.net.token(word)
+            if (t == NextWordModel.UNK) return null
+            val u = model.usual ?: return null
+            return lp[t] - u[t]
+        }
+
+        /** The [n] likeliest next words, as the model spells them (lower case, no apostrophes). */
+        fun top(n: Int): List<String> = model.net.top(lp, n)
+
+        /** What the model expects once [word] has come next too. */
+        fun then(word: String): NextWords {
+            val s = state.copy()
+            model.net.step(s, model.net.token(word))
+            return NextWords(model, model.net.logProbs(s), s)
+        }
+    }
+
+    /**
+     * Works out [usual] by letting the model write [contexts] words of its own and averaging what it expects
+     * next along the way. Run once when the model file changes (see the test bench); the result ships as
+     * assets/keyboard/en.nwp.usual.
+     */
+    fun measureUsual(contexts: Int, seed: Long): ByteArray {
+        val rnd = java.util.Random(seed)
+        val n = net.size + 3
+        val sum = DoubleArray(n)
+        var state = net.start()
+        var len = 0
+        val lp = FloatArray(n)
+        repeat(contexts) {
+            net.logProbs(state, lp)
+            var r = rnd.nextDouble()
+            var pick = n - 1
+            for (t in 0 until n) { val p = exp(lp[t].toDouble()); sum[t] += p; if (r >= 0) { r -= p; if (r < 0) pick = t } }
+            len++
+            if (pick == NextWordModel.EOS || len >= 30) { state = net.start(); len = 0 } else net.step(state, pick)
+        }
+        return ByteArray(n) { t -> (-ln(sum[t] / contexts + 1e-12) * USUAL_STEP).toInt().coerceIn(0, 255).toByte() }
+    }
+}

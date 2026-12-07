@@ -1,0 +1,143 @@
+package com.tokalot.app
+
+/**
+ * A second look at words already typed, once the words after them are in.
+ *
+ * Autocorrect fixes a word the moment it ends, knowing only what came before. Some mistakes are real words that
+ * look fine until the sentence goes on: "I need to by a new phone", "see you their", "what tine is it". With the
+ * on-phone language model ([SentenceModel]) the keyboard can read the sentence both ways round: how likely is
+ * it with the word as typed, and how likely with a word it is easily mistaken for?
+ *
+ * The words tried in its place are few: ones from the hand-kept sets of sound-alikes below ([SETS]), and common
+ * words one slip of the finger away, judged by where the taps landed when those are still known. A swap must make
+ * the sentence far likelier ([SURE]) to be made by itself, and clearly likelier ([HINT]) to be offered. Names,
+ * the user's own words, anything the model doesn't know and anything the user has put back are never touched.
+ *
+ * Pure Kotlin. Called under the keyboard's lock, off the main thread.
+ */
+class SentenceCheck(private val words: KeyboardWords, private val model: SentenceModel, private val ac: Autocorrect) {
+
+    /** A word that reads better as another. [sure]: enough to change it without asking. */
+    class Fix(val index: Int, val from: String, val to: String, val gain: Float, val sure: Boolean, val why: String)
+
+    /** A typed word and, where it was tapped out just now, where the taps landed (see [Autocorrect.suggest]). */
+    class Typed(val word: String, val xs: FloatArray? = null, val ys: FloatArray? = null)
+
+    /** How much likelier a swap must make the sentence (natural log, after what the slip itself costs) to be made unasked... */
+    var sure = SURE
+    /** ...and to be offered. */
+    var hint = HINT
+    /** Words never changed: the user's own, and ones whose fix they undid. Lower case. */
+    var keep: (String) -> Boolean = { false }
+
+    companion object {
+        const val SURE = 6.5f
+        const val HINT = 3.5f
+        /** How many following words are read. */
+        const val AFTER = 3
+        /** Most stand-ins tried for one word. */
+        private const val TRIES = 4
+        /** A stand-in found by its closeness on the keys must be at least this common. */
+        private const val NEAR_PROB = 110
+        /** What one whole slip costs, as in [Autocorrect]'s scores. */
+        private const val EDIT = 3.5f
+        /** A sound-alike wasn't a slip of the finger, but swapping one still has to be earned. */
+        private const val SET_COST = 0.5f
+
+        /** Words mistaken for each other when typing fast. Written as the word list writes them. */
+        val SETS: List<List<String>> = listOf(
+            listOf("their", "there", "they're"), listOf("your", "you're"), listOf("to", "too", "two"),
+            listOf("then", "than"), listOf("by", "buy", "bye"), listOf("of", "off"), listOf("no", "know", "now"),
+            listOf("new", "knew"), listOf("hear", "here"), listOf("where", "wear"), listOf("weather", "whether"),
+            listOf("affect", "effect"), listOf("accept", "except"), listOf("loose", "lose"), listOf("quiet", "quite"),
+            listOf("right", "write"), listOf("are", "our"), listOf("an", "and"), listOf("form", "from"),
+            listOf("for", "four"), listOf("whose", "who's"), listOf("passed", "past"), listOf("piece", "peace"),
+            listOf("break", "brake"), listOf("week", "weak"), listOf("wait", "weight"), listOf("meet", "meat"),
+            listOf("see", "sea"), listOf("one", "won"), listOf("which", "witch"), listOf("would", "wood"),
+            listOf("whole", "hole"), listOf("threw", "through"), listOf("advice", "advise"), listOf("lead", "led"),
+            listOf("bare", "bear"), listOf("desert", "dessert"), listOf("lets", "let's"), listOf("were", "where"),
+            listOf("its", "it's"), listOf("thing", "think"), listOf("want", "what", "went"), listOf("this", "thus"),
+        )
+        private val setOf: Map<String, List<String>> = HashMap<String, List<String>>().also { m ->
+            for (s in SETS) for (w in s) m[w] = (m[w] ?: emptyList()) + s.filter { it != w }
+        }
+    }
+
+    /**
+     * The words of [sentence] from [from] on that read better as another word, given up to [AFTER] words after
+     * each. The last word is only looked at with [last] (the sentence is finished or the user has paused):
+     * with nothing after it, autocorrect has already had its say.
+     */
+    fun check(sentence: List<Typed>, from: Int = 0, last: Boolean = false): List<Fix> {
+        val out = ArrayList<Fix>()
+        val plain = sentence.map { it.word }
+        val end = if (last) sentence.size else sentence.size - 1
+        for (i in from.coerceAtLeast(0) until end) one(sentence, plain, i)?.let { out += it }
+        return out
+    }
+
+    private fun one(sentence: List<Typed>, plain: List<String>, i: Int): Fix? {
+        val typed = sentence[i]
+        val w = typed.word
+        val lower = w.lowercase()
+        // A capital inside or at the start of a word mid-sentence is a name or the user's own choice; so is
+        // anything with a digit. (A capital the keyboard put at the start of the sentence says nothing.)
+        if (w.length > 24 || w.any { it.isDigit() } || w.drop(1).any { it.isUpperCase() } || (i > 0 && w[0].isUpperCase() && w != "I")) return null
+        if (keep(lower)) return null
+        val net = model.net
+        if (!net.knows(lower)) return null
+        val left = model.after(plain.subList(0, i))
+        val rest = plain.subList(i + 1, minOf(plain.size, i + 1 + AFTER))
+        val own = left.logProb(lower) ?: return null
+
+        // Who could stand in: sound-alikes, and common words a slip away.
+        val tries = LinkedHashMap<String, Float>()
+        setOf[lower]?.forEach { tries[it] = SET_COST }
+        if (lower.length >= 2) {
+            val k = KeyboardWords.key(lower)
+            ac.fuzzy(k, typed.xs?.takeIf { it.size == k.length }, typed.ys?.takeIf { it.size == k.length }) { id, cost ->
+                val f = words.form(id)
+                if (cost <= 1.05f && f.length >= 1 && f[0].isLowerCase() || f == "I") {
+                    if (words.prob(id) >= NEAR_PROB && !words.offensive(id) && KeyboardWords.key(f) != k) {
+                        val was = tries[f]
+                        if (was == null || cost < was) tries[f] = cost
+                    }
+                }
+            }
+        }
+        if (tries.isEmpty()) return null
+        // The few that fit best after the words before, the slip counted in; only those are read on.
+        val ranked = tries.entries.mapNotNull { (alt, cost) ->
+            val lp = left.logProb(alt) ?: return@mapNotNull null
+            Triple(alt, cost, lp - EDIT * cost)
+        }.sortedByDescending { it.third }.take(TRIES)
+        if (ranked.isEmpty()) return null
+
+        val base = own + follow(left, lower, rest)
+        var best: Fix? = null
+        for ((alt, cost, _) in ranked) {
+            val lp = left.logProb(alt) ?: continue
+            // With nothing after it, or far behind already, reading on can't make up the difference.
+            if (lp - EDIT * cost + 4f * rest.size < own + hint && rest.isNotEmpty()) continue
+            val gain = lp + follow(left, alt, rest) - base - EDIT * cost
+            if (gain >= hint && (best == null || gain > best.gain)) {
+                val form = Autocorrect.matchCase(alt, w)
+                best = Fix(i, w, form, gain, gain >= sure, if (setOf[lower]?.contains(alt) == true) "sound-alike" else "slip")
+            }
+        }
+        return best
+    }
+
+    /** How likely [rest] is to follow once [word] comes next (the sum of each word's log probability). */
+    private fun follow(left: SentenceModel.NextWords, word: String, rest: List<String>): Float {
+        if (rest.isEmpty()) return 0f
+        var at = left.then(word)
+        var sum = 0f
+        for ((n, r) in rest.withIndex()) {
+            // A following word the model doesn't know says nothing either way.
+            sum += at.logProb(r) ?: 0f
+            if (n < rest.size - 1) at = at.then(r)
+        }
+        return sum
+    }
+}
