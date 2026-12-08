@@ -89,7 +89,10 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
     }
 
     /** [cost]: as typed so far (a completion counts its missing letters lightly); [whole]: as a finished word, null if it isn't one within reach. */
-    private class Cand(val id: Int, var cost: Float, var whole: Float?, var score: Float = 0f, var wholeScore: Float = 0f)
+    private class Cand(val id: Int, var cost: Float, var whole: Float?, var score: Float = 0f, var wholeScore: Float = 0f) {
+        /** For a word still being typed: what reading the letters so far as its start costs (0 when they are its start). */
+        var start = 0f
+    }
 
     /** The reasons a word is changed, as kept in the autocorrect diary ([FixLog]) and said on a long press. */
     object Why {
@@ -162,6 +165,19 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         const val COMPLETE_MIN = -3.5f
         /** ...and how common the finished word must be. */
         const val COMPLETE_PROB = 110
+        /** With only two letters typed, how likely the model must find the word (natural log; -1 is about 37%). */
+        const val COMPLETE_SHORT = -1f
+        /** How much likelier (natural log) an unfinished word must be than the nearest fix to be believed over it, and more per letter still to type. */
+        /** Reading the letters so far as the start of a word: how many of the model's words are tried, what a slip costs against likelihood, and how much slipping is allowed (each letter, and in all). */
+        const val LIVE_TRIES = 6
+        const val LIVE_EDIT = 3f
+        const val LIVE_EACH = 0.45f
+        const val LIVE_MOST = 1.3f
+        const val AHEAD = 1f
+        const val AHEAD_LETTER = 0.25f
+        /** So far ahead of the fix (natural log) that the unfinished word goes in even when only fairly likely ([COMPLETE_SLACK] under the usual bar). */
+        const val FAR_AHEAD = 3.5f
+        const val COMPLETE_SLACK = 2.5f
 
         fun budget(n: Int) = when {
             n <= 1 -> 0f
@@ -237,6 +253,26 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         if (!leave && k.isNotEmpty()) {
             fuzzy(k, xs, ys) { id, cost -> keep(cands, id, cost, true) }
             for (id in words.complete(k, 6)) keep(cands, id, 0.12f * (words.form(id).length - typed.length).coerceAtLeast(0), false)
+            // And what this sentence is waiting for that starts this way, however far down the list's own order.
+            // The letters so far are read as where the finger landed, not as gospel: "tji" is the start of "think".
+            next?.let { n ->
+                val costs = EditCosts(k, xs, ys, centers)
+                val most = min(LIVE_MOST, LIVE_EACH * k.length)
+                fun start(w: String): Float {
+                    if (w.length <= k.length) return Float.POSITIVE_INFINITY
+                    var c = 0f
+                    for (i in k.indices) { c += costs.substitute(i, w[i]); if (c > most) return Float.POSITIVE_INFINITY }
+                    return c
+                }
+                val exact = n.topBy(LIVE_TRIES) { if (it.length > k.length && it.startsWith(k)) 0f else Float.POSITIVE_INFINITY }
+                for (w in (exact + n.topBy(LIVE_TRIES) { LIVE_EDIT * start(it) }).distinct()) {
+                    val c = start(w)
+                    for (id in words.formsOf(w)) if (words.prob(id) > 0) {
+                        keep(cands, id, c + 0.12f * (words.form(id).length - typed.length).coerceAtLeast(0), false)
+                        if (c > 0f) cands[id]?.start = c
+                    }
+                }
+            }
             // Words the user often says that start this way, however rare the list has them.
             spoken?.complete(k, 4)?.forEach { said ->
                 val lower = said.lowercase()
@@ -459,23 +495,37 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         // to be clearly likelier than that, or what was typed stays ("kotlin" isn't "kaolin", "venmo" isn't "venom").
         // Space before the word is finished: where the sentence plainly expects one word that starts this way,
         // that word goes in ("it was absol" and a space is "absolutely").
-        fun finished(): String? {
+        // The likeliest word here that starts with what was typed, how likely, and whether that is enough to put it in.
+        fun ending(): Triple<String, Float, Boolean>? {
             val n = next ?: return null
-            if (completeMin >= 0f || typed.length < 3 || !typed.all { it.isLetter() } || typed.drop(1).any { it.isUpperCase() }) return null
+            if (completeMin >= 0f || typed.length < 2 || !typed.all { it.isLetter() } || typed.drop(1).any { it.isUpperCase() }) return null
             val ends = cands.filter { c ->
                 val f = words.form(c.id)
-                c.whole == null && f.length > typed.length && f[0].isLowerCase() && f.startsWith(lowerTyped) && words.prob(c.id) >= COMPLETE_PROB && !words.offensive(c.id)
-            }.mapNotNull { c -> n.logProb(words.form(c.id))?.let { words.form(c.id) to it } }.sortedByDescending { it.second }
+                c.whole == null && f.length > typed.length && f[0].isLowerCase() && (f.startsWith(lowerTyped) || c.start > 0f) && words.prob(c.id) >= COMPLETE_PROB && !words.offensive(c.id)
+            }.mapNotNull { c -> n.logProb(words.form(c.id))?.let { words.form(c.id) to it - LIVE_EDIT * c.start } }.sortedByDescending { it.second }
             val top = ends.firstOrNull() ?: return null
             val lead = top.second - (ends.getOrNull(1)?.second ?: -20f)
-            // Expected outright, or (with more of it typed) merely likely and well ahead of any other ending.
-            val sure = top.second >= completeMin || typed.length >= 5 && top.second >= completeMin - 3.5f && lead >= 2f
-            if (!sure) return null
-            reason = Why.COMPLETE
-            return top.first
+            // Expected outright, or (with more of it typed) merely likely and well ahead of any other ending. Two
+            // letters are little to go on: only a word the sentence all but demands.
+            val sure = if (typed.length < 3) top.second >= COMPLETE_SHORT && lead >= 2f && completeMin <= COMPLETE_MIN
+                else top.second >= completeMin || typed.length >= 5 && top.second >= completeMin - 3.5f && lead >= 2f
+            return Triple(top.first, top.second, sure)
         }
+        val end = ending()
+        fun finished(): String? = end?.takeIf { it.third }?.let { reason = Why.COMPLETE; it.first }
         val best = bestOther ?: return finished() ?: led(typed, typedForm)
         val form = words.form(best.id)
+        // Still typing, most likely: the sentence expects a word that starts this way far more than it expects the
+        // nearest fix ("what do you thi" is on its way to "think", not a slip for "the"). That word goes in if it
+        // is expected enough.
+        if (end != null) {
+            val fix = next?.logProb(form)
+            if (fix != null && end.second >= fix + AHEAD + AHEAD_LETTER * (end.first.length - typed.length)) {
+                finished()?.let { return it }
+                // Not expected outright, but the fix is next to impossible here ("let me kn" is no slip for "km").
+                if (end.second >= fix + FAR_AHEAD && end.second >= completeMin - COMPLETE_SLACK) { reason = Why.COMPLETE; return end.first }
+            }
+        }
         // A likely slip onto a common word, and never a lower-case word into a name or an abbreviation ("jk" isn't "HK").
         val near = best.whole!! <= closeEnough && best.wholeScore >= CLOSE_SCORE && !(typed[0].isLowerCase() && form[0].isUpperCase())
         // Said to be the sentence's doing when the model's lift is what carried it over the line.

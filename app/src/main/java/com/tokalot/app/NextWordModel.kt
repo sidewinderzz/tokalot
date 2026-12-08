@@ -152,6 +152,24 @@ class NextWordModel private constructor(
         return best.filter { it >= 0 }.map { word(it) }
     }
 
+    /**
+     * The [n] best next words by likelihood less [cost] of the word (a cost of infinity leaves it out), best first.
+     * [cost] is never negative, so most words are passed over on their likelihood alone.
+     */
+    fun topBy(lp: FloatArray, n: Int, cost: (String) -> Float): List<String> {
+        val best = IntArray(n) { -1 }
+        val score = FloatArray(n)
+        for (t in 3 until vocab) {
+            var i = n - 1
+            if (best[i] >= 0 && score[i] >= lp[t]) continue
+            val s = lp[t] - cost(word(t))
+            if (s == Float.NEGATIVE_INFINITY || best[i] >= 0 && score[i] >= s) continue
+            while (i > 0 && (best[i - 1] < 0 || score[i - 1] < s)) { best[i] = best[i - 1]; score[i] = score[i - 1]; i-- }
+            best[i] = t; score[i] = s
+        }
+        return best.filter { it >= 0 }.map { word(it) }
+    }
+
     // out[r] (+)= scale[r] * xs * sum of q[r][c] * x[c], in whole numbers (127 × 8191 × 2048 columns fits an Int).
     private fun dot(q: ByteArray, scale: FloatArray, x: IntArray, xs: Float, out: FloatArray, rows: Int, cols: Int, add: Boolean) {
         var at = 0

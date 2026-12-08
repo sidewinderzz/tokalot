@@ -53,6 +53,29 @@ class SmartAutocorrectTest {
         assertEquals("don't", "ok. well, don't go".substring(spans[1].start, spans[1].end))
     }
 
+    /** Mid-word, the word the sentence expects is on the bar and beats a far-fetched fix of the letters so far. */
+    @Test fun theWordBeingTypedIsPredicted() {
+        val a = ac()
+        fun at(sentence: String, typed: String, xs: FloatArray? = null, ys: FloatArray? = null): Autocorrect.Result {
+            val ctx = sentence.split(' ')
+            return a.suggest(typed, ctx.last(), xs, ys, true, prev2 = ctx.getOrNull(ctx.size - 2), next = model.after(ctx))
+        }
+        // Not "the" or "km": the sentence is on its way somewhere.
+        assertEquals("think", at("what do you", "thi").correction)
+        assertEquals("know", at("let me", "kn").correction)
+        assertEquals("happen", at("this is the best thing that could ever", "happ").correction)
+        // Taps that could pass for "help" (a low on the e side, p towards l) change nothing about that.
+        val c = Qwerty.centers
+        val xs = floatArrayOf(c['h']!![0], c['a']!![0] + 0.9f, c['p']!![0] - 0.3f, c['p']!![0] - 0.4f)
+        val ys = floatArrayOf(c['h']!![1], c['a']!![1] - 0.45f, c['p']!![1] + 0.4f, c['p']!![1] + 0.4f)
+        assertEquals("happen", at("this is the best thing that could ever", "happ", xs, ys).correction)
+        // The letters are where the finger landed: a slip in them still finds the word.
+        assertTrue("morning" in at("see you in the", "nor").shown)
+        // A finished word with a slip in it is still just fixed.
+        assertEquals("the", at("i went to", "thw").correction)
+        assertEquals("from", at("i got it", "frim").correction)
+    }
+
     /** Space before the word is finished: the word the sentence is waiting for goes in. */
     @Test fun spaceFinishesAnExpectedWord() {
         val a = ac()

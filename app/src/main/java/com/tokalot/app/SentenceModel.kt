@@ -121,6 +121,9 @@ class SentenceModel(val net: NextWordModel, usualBytes: ByteArray?) {
         /** The [n] likeliest next words, as the model spells them (lower case, no apostrophes). */
         fun top(n: Int): List<String> = model.net.top(lp, n)
 
+        /** The [n] best next words by likelihood less [cost] (infinity leaves a word out), best first. */
+        fun topBy(n: Int, cost: (String) -> Float): List<String> = model.net.topBy(lp, n, cost)
+
         /** What the model expects once [word] has come next too. */
         fun then(word: String): NextWords {
             val s = state.copy()
