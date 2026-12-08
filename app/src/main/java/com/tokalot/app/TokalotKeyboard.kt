@@ -911,6 +911,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         updateShift()
         showStrip()
         lookBack()
+        pieces.clear() // the run of words ends at punctuation: what lookBack reads, it has taken already
         pauseSoon()
     }
 
@@ -1142,7 +1143,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
             while (recent.size > 6) recent.removeFirst()
         }
         // For the decoder: only a run of tapped words with a space after each. Anything else starts the run again.
-        if (sep == " " && !glided && !final.contains(' ') && typed.isNotEmpty() && typed != resumedAs) {
+        if ((sep == " " || sep.length == 1 && sep[0] in ".,!?") && !glided && !final.contains(' ') && typed.isNotEmpty() && typed != resumedAs) {
             val known = xs.size == typed.length && xs.none { it.isNaN() }
             pieces += TapDecoder.Piece(typed, final, if (known) xs.toFloatArray() else null, if (known) ys.toFloatArray() else null, tapX, tapY)
             while (pieces.size > TapDecoder.WINDOW) pieces.removeFirst()
@@ -1377,13 +1378,16 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         if (!fixBack || busy()) return
         val ic = currentInputConnection ?: return
         val before = ic.getTextBeforeCursor(SENTENCE_CHARS, 0)?.toString() ?: return
-        val spans = SentenceModel.spans(before)
+        // A sentence just ended is still the one to read: its last word had nothing after it until now.
+        val text = before.trimEnd(' ', '.', '!', '?', ',')
+        val ended = text.length < before.trimEnd(' ').length
+        val spans = SentenceModel.spans(if (ended) text else before)
         if (spans.size < 2) return
         val sentence = typedSentence(spans)
         val gen = ++backGen
         val box = session
         // The last few words as one stream of taps: the pieces still remembered that are the sentence's last words.
-        val d = decoder?.takeIf { phrases && before.endsWith(' ') }
+        val d = decoder?.takeIf { phrases && (ended || before.endsWith(' ')) }
         var m = 0
         if (d != null) {
             val run = pieces.toList()
