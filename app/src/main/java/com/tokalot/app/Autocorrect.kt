@@ -270,9 +270,19 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
                 val most = min(LIVE_MOST, LIVE_EACH * k.length)
                 fun start(w: String): Float {
                     if (w.length <= k.length) return Float.POSITIVE_INFINITY
+                    // The unfinished prefix needs the same transposition cost as a whole word:
+                    // "cuo" is one swapped pair in "could", not two independently wrong vowels.
+                    var before = 0f
                     var c = 0f
-                    for (i in k.indices) { c += costs.substitute(i, w[i]); if (c > most) return Float.POSITIVE_INFINITY }
-                    return c
+                    for (i in k.indices) {
+                        var step = c + costs.substitute(i, w[i])
+                        if (i > 0 && k[i] == w[i - 1] && k[i - 1] == w[i]) step = min(step, before + TRANSPOSE)
+                        before = c
+                        c = step
+                        // A swap ending at the next letter can still rescue this prefix.
+                        if (min(c, before + TRANSPOSE) > most) return Float.POSITIVE_INFINITY
+                    }
+                    return if (c <= most) c else Float.POSITIVE_INFINITY
                 }
                 val exact = n.topBy(LIVE_TRIES) { if (it.length > k.length && it.startsWith(k)) 0f else Float.POSITIVE_INFINITY }
                 for (w in (exact + n.topBy(LIVE_TRIES) { LIVE_EDIT * start(it) }).distinct()) {
