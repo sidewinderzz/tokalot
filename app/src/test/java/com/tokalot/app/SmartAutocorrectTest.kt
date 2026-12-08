@@ -404,3 +404,38 @@ class TapDecoderTest {
     }
 }
 
+
+class SwipeSentenceTest {
+    private val words get() = SmartAutocorrectTest.words
+    private val model get() = SmartAutocorrectTest.model
+
+    /** Swipes [word] straight through its keys' centres on a 100 x 135 keyboard. */
+    private fun swipe(g: Glide, word: String) {
+        val kw = 100f; val kh = 135f
+        val centers = Qwerty.centers.mapValues { floatArrayOf(it.value[0] * kw, it.value[1] * kh) }
+        g.setLayout(centers, kw, kh)
+        val keys = word.map { centers.getValue(it) }
+        g.start(keys[0][0], keys[0][1])
+        for (i in 1 until keys.size) {
+            val a = keys[i - 1]; val b = keys[i]
+            for (s in 1..10) g.add(a[0] + (b[0] - a[0]) * s / 10, a[1] + (b[1] - a[1]) * s / 10)
+        }
+    }
+
+    @Test fun theSentencePicksBetweenSwipesThatLookAlike() {
+        // "to" and "too" are the same swipe: the words before decide.
+        val g = Glide(words)
+        swipe(g, "too")
+        assertEquals("too", g.candidates(3, "way", next = model.after(listOf("it", "is", "way"))).first().form)
+        swipe(g, "to")
+        assertEquals("to", g.candidates(3, "want", next = model.after(listOf("i", "want"))).first().form)
+    }
+
+    @Test fun aSwipeIsReadAgainOnceTheNextWordsAreIn() {
+        val cands = listOf(Glide.Candidate("the", -2f, -5f), Glide.Candidate("there", -2.5f, -6f))
+        assertEquals("there", Glide.rethink(cands, "the", emptyList(), listOf("is", "a"), model))
+        assertNull(Glide.rethink(cands, "the", listOf("i", "fixed"), listOf("car", "today"), model))
+        // Nothing after it yet: nothing to go on.
+        assertNull(Glide.rethink(cands, "the", emptyList(), emptyList(), model))
+    }
+}
