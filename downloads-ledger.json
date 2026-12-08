@@ -3281,7 +3281,7 @@
    "release": "desktop-v1.28.0"
   },
   "847445365": {
-   "count": 7,
+   "count": 10,
    "name": "Tokalot-v1.70.apk",
    "release": "v1.70"
   },
@@ -3351,7 +3351,7 @@
    "release": "desktop"
   },
   "847448507": {
-   "count": 11,
+   "count": 23,
    "name": "releases.win.json",
    "release": "desktop"
   },
@@ -3379,8 +3379,13 @@
    "count": 1,
    "name": "Tokalot-beta.apk",
    "release": "android-beta"
+  },
+  "852132291": {
+   "count": 0,
+   "name": "Tokalot-beta.apk",
+   "release": "android-beta"
   }
  },
- "total": 2305,
- "updated": "2026-12-08T07:43:46Z"
+ "total": 2320,
+ "updated": "2026-12-08T20:28:27Z"
 }
