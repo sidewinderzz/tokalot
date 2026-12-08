@@ -151,6 +151,13 @@ class SmartAutocorrectTest {
         assertEquals(Autocorrect.Why.COMPLETE, fix("it was", "absol").why)
         assertEquals("tomorrow", fix("see you", "tomor").correction)
         assertEquals("doing", fix("what are you", "doi").correction)
+        // Reported in WhatsApp: the bar offered "could", but didn't mark it as the Space choice.
+        val swapped = fix("this is the best thing that", "cuo")
+        assertEquals("could", swapped.correction)
+        assertEquals("could", swapped.shown[swapped.pick])
+        assertEquals(Autocorrect.Why.COMPLETE, swapped.why)
+        // A deliberately kept spelling and disabled completion still override the sentence model.
+        assertNull(fix("this is the best thing that", "cuo", ac().also { it.keep = { w -> w == "cuo" } }).correction)
         // Not a word that is one already, not where nothing in particular is expected, not without the sentence, not at Gentle.
         assertNull(fix("check the", "rep").correction)
         assertNull(fix("i use the", "kub").correction)

@@ -88,7 +88,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
             }.getOrNull() ?: LearnLog()).also { learnLog = it }
             val text = synchronized(LOCK) { l.never(typed); l.serialize() }
             runCatching { File(ctx.filesDir, LEARN_FILE).writeText(text) }
-            instance?.found = null
+            instance?.invalidateStrip(clearPredictions = true)
         }
         /** The dictionary words already added to [words] (removed ones stay until the app restarts). */
         private val userWords = HashSet<String>()
@@ -379,6 +379,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     }
 
     override fun onDestroy() {
+        invalidateStrip(clearPredictions = true)
         if (instance === this) instance = null
         shown = false
         cancelMic()
@@ -475,7 +476,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         if (ac == null) {
             ac = Autocorrect(w, history).also { a ->
                 // Asked from the search thread, which holds LOCK; the log is only changed under it.
-                a.keep = { typed -> learnLog?.keeps(typed) == true }
+                a.keep = { typed -> learnLog?.keeps(typed) == true || typed.lowercase() in sessionKeep }
                 a.ownFix = { typed -> learnLog?.fixFor(typed) }
             }
             check = null; decoder = null
@@ -550,7 +551,10 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         }.start()
     }
 
-    private fun useSpoken() { ac?.spoken = if (spokenHere) spoken else null }
+    private fun useSpoken() {
+        synchronized(LOCK) { ac?.spoken = if (spokenHere) spoken else null }
+        invalidateStrip(clearPredictions = true)
+    }
 
     /** Tokalot's dictionary words (typed in, learned, or synced from another device) count as known words. */
     private fun addUserWords() {
@@ -566,12 +570,14 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
             for (h in hiddenWords - hide) w.unhide(h)
             for (h in hide - hiddenWords) w.hide(h)
         }
+        invalidateStrip(clearPredictions = true)
         hiddenWords = hide
         userWords += add
         glide?.refreshWords()
     }
 
     override fun onFinishInput() {
+        invalidateStrip(clearPredictions = true)
         // Moving to another text box mid-dictation: the draft comes out of this one (it's still the current box here).
         if (draftInBox) {
             draftInBox = false
@@ -583,6 +589,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
         session++
+        invalidateStrip(clearPredictions = true)
         fixes.clear()
         endSlides()
         resetWord()
@@ -697,6 +704,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     override fun onFinishInputView(finishingInput: Boolean) {
         super.onFinishInputView(finishingInput)
         shown = false
+        invalidateStrip(clearPredictions = true)
         OfflineFlowService.instance?.keyboardChanged()
         kv?.reset()
         // Leaving the text box mid-dictation: the draft comes out of it, and the clean text is copied when it's ready.
@@ -710,6 +718,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     override fun onWindowHidden() {
         super.onWindowHidden()
         shown = false
+        invalidateStrip(clearPredictions = true)
         OfflineFlowService.instance?.keyboardChanged()
     }
 
@@ -773,10 +782,12 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     }
 
     override fun onLayoutChanged() {
+        invalidateStrip(clearPredictions = true)
         val p = kv?.page ?: return
         if (p.kind != PageKind.LETTERS || p.unit <= 0f) return
-        ac?.centers = p.aimCenters()
+        synchronized(LOCK) { ac?.centers = p.aimCenters() }
         glide?.setLayout(p.letterPixels(), p.unit, p.rowHeight)
+        if (shown) showStrip()
     }
 
     /** Shift on at the start of a sentence (as the text box asks), off otherwise; caps lock stays. */
@@ -1180,7 +1191,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         watchTaps(typed, final, untouched)
         if (!untouched) {
             if (final == typed) ownEdit(typed)
-            remember(final, prev, prev2, kept = final == typed && !glided && (fix == null || chosen),
+            remember(final, prev, prev2, kept = final == typed && !glided && (chosen || res != null && fix == null),
                 nearest = res?.nearest ?: Float.POSITIVE_INFINITY, autoCap = wordAutoCap)
         }
         resetWord()
@@ -1223,8 +1234,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         repeat(word.length) { xs += Float.NaN; ys += Float.NaN }
         wordPrev = r.prev; wordPrev2 = r.prev2; wordSentence = r.sentence
         wordAutoCap = false
-        found = null
-        stripGen++
+        invalidateStrip()
         ic.setComposingText(word, 1)
         ic.endBatchEdit()
         lastCorrection = null
@@ -1293,21 +1303,16 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         if (pending?.word.equals(typo, ignoreCase = true)) pending = null
     }
 
-    /**
-     * What autocorrect makes of the word being typed: the bar's own search if it has finished for exactly this
-     * word (see [showStrip]), otherwise worked out now.
-     */
+    /** Space uses the result actually displayed for this input, without waiting for inference. */
     private fun searched(): Autocorrect.Result? {
-        found?.let { if (it.gen == stripGen && it.auto) return it.result }
-        val a = ac ?: return null
-        val m = if (smart) model else null
-        val sentence = wordSentence
-        return typing {
-            // The bar's search for this very word may have finished while this waited for it: its answer is used,
-            // not worked out a second time.
-            ready?.takeIf { it.gen == stripGen && it.auto }?.result
-                ?: a.suggest(word.toString(), wordPrev, xs.toFloatArray(), ys.toFloatArray(), true, wordAutoCap, wordLocked, wordPrev2, m?.after(sentence))
-        }
+        val input = strip.input ?: return null
+        if (input.context.session != session || input.typed != word.toString()) return null
+        val result = strip.displayed ?: return null
+        val k = kv ?: return null
+        if (busy() || notice != null || k.chips || emojiMode == EmojiMode.SEARCH) return null
+        // A hidden or replaced bold slot is no longer an offer to replace the word on Space.
+        if (result.correction != null && (!input.auto || k.suggestions.getOrNull(k.boldSlot) != result.correction)) return null
+        return result
     }
 
     // ------------------------------------------------------------------ fitting the app, and reading the sentence again
@@ -1597,7 +1602,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         if (count && typed != resumedAs) {
             val res = if (glided) null else searched()
             ownEdit(typed)
-            remember(typed, wordPrev, wordPrev2, kept = !glided && (res?.correction == null || typed == keepAsTyped),
+            remember(typed, wordPrev, wordPrev2, kept = !glided && (typed == keepAsTyped || res != null && res.correction == null),
                 nearest = res?.nearest ?: Float.POSITIVE_INFINITY, autoCap = wordAutoCap)
         }
         resetWord()
@@ -1614,7 +1619,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         resumedAs = null
         glided = false
         glideWords = emptyList()
-        found = null
+        invalidateStrip()
     }
 
     /**
@@ -1756,6 +1761,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
 
     /** Takes [w] out of the dictionary, the typing history and the keyboard's own list, all at once. */
     private fun dropWord(w: String) {
+        invalidateStrip(clearPredictions = true)
         val q = Prefs(this)
         q.words = q.words.filter { it != w }
         q.learnedWords = q.learnedWords - w
@@ -1792,7 +1798,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         if (s.contains(' ') || !s.any { it.isLetter() }) return
         lastTouch = SystemClock.uptimeMillis()
         // Held on the word space would put in: why autocorrect wants it.
-        val r = found?.takeIf { it.gen == stripGen }?.result
+        val r = strip.displayed
         if (r != null && r.correction == s && r.why != null && word.isNotEmpty()) {
             notice("“$s”: ${Autocorrect.Why.say(r.why)} · tap to stop suggesting it", 6000) { forget(s) }
             return
@@ -1815,7 +1821,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
             p.kbHidden = p.kbHidden + lower
             addUserWords()
         }
-        found = null
+        invalidateStrip()
         notice("Won't suggest “$s” · tap to undo", 5000) {
             val q = Prefs(this)
             if (mine != null) {
@@ -1977,20 +1983,17 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         showStrip()
     }
 
-    /** Fills the bar: the word's corrections and completions, or next-word guesses between words. */
+    /** Fills the bar immediately, then refines this exact input on the search thread. */
     private fun showStrip() {
         val k = kv ?: return
-        stripGen++ // whatever search is still running is for a bar that's gone
-        if (busy() || notice != null || emojiMode == EmojiMode.SEARCH) return
+        if (!shown || busy() || notice != null || emojiMode == EmojiMode.SEARCH) { invalidateStrip(); return }
         k.message = null
         k.cancelable = false
         k.chips = false
-        // Backspace held down: every letter gone would be a new search and a new bar. It waits for the finger.
-        if (k.deleteHeld) { bar(emptyList(), -1); return }
-        // Things to paste go on the bar until used or typing starts: a code that just came in a text, a new
-        // screenshot or copied picture, and something just copied.
+        if (k.deleteHeld) { invalidateStrip(); bar(emptyList(), -1); return }
         val paste = if (word.isEmpty() && !password) pasteChips() else emptyList()
         if (paste.isNotEmpty()) {
+            invalidateStrip()
             k.chips = true
             k.chipThumb = image?.thumb
             k.chipImageLabel = if (image?.screenshot == false) "Image" else "Screenshot"
@@ -2001,85 +2004,121 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
             return
         }
         val a = ac
-        if (!predictive || a == null) { bar(emptyList(), -1); return }
-        if (word.isNotEmpty()) {
-            if (glided) {
-                val current = word.toString()
-                val others = glideWords.filter { it != current }
-                val list = listOfNotNull(others.getOrNull(0), current, others.getOrNull(1))
-                bar(list, list.indexOf(current))
-                return
-            }
-            // Worked out off the main thread, so the letter shows at once; the bar follows a moment later, and a
-            // result for a word that has changed since is dropped.
-            val typed = word.toString()
-            val auto = autocorrect && typed != keepAsTyped && typed != resumedAs
-            val gen = stripGen
-            val prev = wordPrev; val prev2 = wordPrev2
-            val tx = xs.toFloatArray(); val ty = ys.toFloatArray()
-            val autoCap = wordAutoCap; val locked = wordLocked
-            val m = if (smart) model else null
-            val sentence = wordSentence
-            searcher.execute {
-                if (gen != stripGen) return@execute
-                val r = runCatching { synchronized(LOCK) { a.suggest(typed, prev, tx, ty, auto, autoCap, locked, prev2, m?.after(sentence)).also { ready = Found(gen, auto, it) } } }
-                    .onFailure { android.util.Log.w("TokalotKeyboard", "suggestions failed", it) }.getOrNull() ?: return@execute
-                main.post {
-                    if (gen != stripGen || instance !== this) return@post
-                    found = Found(gen, auto, r)
-                    if (busy() || notice != null || emojiMode == EmojiMode.SEARCH) return@post
-                    showFound(r)
-                }
-            }
+        if (!predictive || a == null) { invalidateStrip(); bar(emptyList(), -1); return }
+        val typed = word.toString()
+        if (glided && typed.isNotEmpty()) {
+            invalidateStrip()
+            val others = glideWords.filter { it != typed }
+            val list = listOfNotNull(others.getOrNull(0), typed, others.getOrNull(1))
+            bar(list, list.indexOf(typed))
             return
         }
-        val ic = currentInputConnection
         val m = if (smart) model else null
-        val before = ic?.getTextBeforeCursor(if (m != null) SENTENCE_CHARS else 64, 0)
-        val prev = prevWord(before)
-        if (m != null && prev != null && before != null && (before.last() == ' ' || before.last() == '\n')) {
-            // The model reads the sentence so far for what comes next, off the main thread like a word search.
-            val gen = stripGen
-            val prev2 = prevWord2(before)
-            val sentence = SentenceModel.sentence(before)
-            val caps = k.shift != KeyboardView.Shift.OFF
-            val u = undone?.takeIf { before.toString().endsWith(it.typed + it.sep) }
-            if (u == null) undone = null
-            searcher.execute {
-                if (gen != stripGen) return@execute
-                val list = runCatching { synchronized(LOCK) { a.predict(prev, 3, prev2, m.after(sentence)) } }
-                    .onFailure { android.util.Log.w("TokalotKeyboard", "next words failed", it) }.getOrNull() ?: emptyList()
-                main.post {
-                    if (gen != stripGen || instance !== this || busy() || notice != null || emojiMode == EmojiMode.SEARCH) return@post
-                    val next = list.map { if (caps) it.replaceFirstChar { c -> c.uppercaseChar() } else it }
-                    if (u == null) bar(next, -1) else bar(listOf(u.corrected) + next.filter { it != u.corrected }.take(2), 0)
+        val before = if (typed.isEmpty()) currentInputConnection?.getTextBeforeCursor(if (m != null) SENTENCE_CHARS else 64, 0) else null
+        // At a cursor inside a word, don't offer a next word that would be inserted into it.
+        if (typed.isEmpty() && (before == null || before.isNotEmpty() && before.last() != ' ' && before.last() != '\n')) {
+            invalidateStrip(); bar(emptyList(), -1); return
+        }
+        val context = PredictionContext(session, a, m,
+            if (typed.isNotEmpty()) wordPrev else prevWord(before),
+            if (typed.isNotEmpty()) wordPrev2 else prevWord2(before),
+            if (m == null) emptyList() else (if (typed.isNotEmpty()) wordSentence else SentenceModel.sentence(before)).takeLast(SentenceModel.MAX_WORDS))
+        if (typed.isEmpty() && context.prev == null && !sentenceStart(before)) {
+            invalidateStrip(); bar(emptyList(), -1); return
+        }
+        val input = StripInput(context, typed, typed.isNotEmpty() && autocorrect && typed != keepAsTyped && typed != resumedAs,
+            wordAutoCap, wordLocked, k.shift != KeyboardView.Shift.OFF, xs.toList(), ys.toList())
+        val changed = strip.begin(input)
+        strip.displayed?.let { renderStrip(input, it); return }
+        // Never leave a previous word's bold correction active while the new input is being scored.
+        val prepared = predictions[context].orEmpty()
+        if (typed.isEmpty()) renderStrip(input, Autocorrect.Result(prepared.take(3), -1, false))
+        else bar(SuggestionPreview.words(typed, prepared, input.autoCap, input.locked), -1)
+        if (!changed) return // duplicate editor selection/redraw notification; this search is already pending
+        main.removeCallbacks(prefetch)
+        val gen = strip.revision
+        suggestionTasks.submit {
+            if (gen != strip.revision) return@submit
+            val answer = runCatching {
+                synchronized(LOCK) {
+                    if (gen != strip.revision) return@synchronized null
+                    val next = m?.after(context.sentence)
+                    val guesses = if (typed.isNotEmpty() && prepared.isNotEmpty()) prepared
+                        else a.predict(context.prev, 12, context.prev2, next)
+                    val result = if (typed.isEmpty()) Autocorrect.Result(guesses.take(3), -1, false)
+                        else a.suggest(typed, context.prev, input.xs.toFloatArray(), input.ys.toFloatArray(), input.auto,
+                            input.autoCap, input.locked, context.prev2, next)
+                    result to guesses
+                }
+            }.onFailure { android.util.Log.w("TokalotKeyboard", "suggestions failed", it) }.getOrNull() ?: return@submit
+            main.post {
+                if (gen != strip.revision || instance !== this || !shown || busy() || notice != null || emojiMode == EmojiMode.SEARCH) return@post
+                cachePredictions(context, answer.second)
+                renderStrip(input, answer.first)
+                strip.display(gen, answer.first)
+                // Prepare the next boundary during a brief pause, not on every key or on the Space handler.
+                val final = answer.first.correction ?: typed.takeIf { answer.first.known }
+                if (typed.length >= 2 && final != null && !final.contains(' ')) {
+                    prefetchInput = input to final
+                    main.postDelayed(prefetch, 60)
                 }
             }
-            // Until it answers, the bar shows the offer or the correction to put back, not the last word's suggestions.
-            if (u != null) bar(listOf(u.corrected), 0) else bar(emptyList(), -1)
-            return
         }
-        val list = when {
-            before != null && before.isNotEmpty() && before.last() != ' ' && before.last() != '\n' -> emptyList<String>()
-            prev != null -> a.predict(prev, 3, prevWord2(before))
-            sentenceStart(before) -> a.predict(null, 3)
-            else -> emptyList()
-        }
-        val caps = k.shift != KeyboardView.Shift.OFF
-        val next = list.map { if (caps) it.replaceFirstChar { c -> c.uppercaseChar() } else it }
-        // A correction was just undone: it comes first, so one tap puts it back.
-        val u = undone?.takeIf { before?.toString()?.endsWith(it.typed + it.sep) == true }
-        if (u == null) { undone = null; bar(next, -1) }
-        else bar(listOf(u.corrected) + next.filter { it != u.corrected }.take(2), 0)
     }
 
-    /** Goes up each time the bar is refilled; a search carries the number it was started for. */
-    @Volatile private var stripGen = 0
-    /** The last search that finished: for which refill, and whether autocorrect was on for it. */
-    private class Found(val gen: Int, val auto: Boolean, val result: Autocorrect.Result)
-    private var found: Found? = null
-    /** The same, set by the search thread the moment it finishes (under [LOCK]), before the main thread has heard. */
-    @Volatile private var ready: Found? = null
+    private data class PredictionContext(val session: Int, val ac: Autocorrect, val model: SentenceModel?,
+        val prev: String?, val prev2: String?, val sentence: List<String>)
+    private data class StripInput(val context: PredictionContext, val typed: String, val auto: Boolean,
+        val autoCap: Boolean, val locked: Boolean, val caps: Boolean, val xs: List<Float>, val ys: List<Float>)
+    private val strip = SuggestionUpdates<StripInput, Autocorrect.Result>()
+    private val suggestionTasks = LatestSuggestionTask(searcher)
+    // Main-thread, bounded snapshots of words only: mutable neural state never crosses threads.
+    private val predictions = LinkedHashMap<PredictionContext, List<String>>()
+    private var prefetchInput: Pair<StripInput, String>? = null
+    private val prefetch = Runnable {
+        val (input, final) = prefetchInput ?: return@Runnable
+        if (strip.input != input || !shown) return@Runnable
+        val gen = strip.revision
+        val old = input.context
+        val context = old.copy(prev = final, prev2 = old.prev,
+            sentence = if (old.model == null) emptyList() else (old.sentence + final).takeLast(SentenceModel.MAX_WORDS))
+        if (predictions.containsKey(context)) return@Runnable
+        suggestionTasks.submit {
+            if (gen != strip.revision) return@submit
+            val guesses = runCatching { synchronized(LOCK) {
+                if (gen != strip.revision) return@synchronized null
+                old.ac.predict(final, 12, old.prev, old.model?.after(context.sentence))
+            } }.onFailure { android.util.Log.w("TokalotKeyboard", "prediction preparation failed", it) }.getOrNull() ?: return@submit
+            main.post {
+                if (gen == strip.revision && instance === this && shown) cachePredictions(context, guesses)
+            }
+        }
+    }
+
+    private fun cachePredictions(context: PredictionContext, guesses: List<String>) {
+        predictions.remove(context)
+        predictions[context] = guesses.toList()
+        while (predictions.size > 6) predictions.remove(predictions.keys.first())
+    }
+
+    private fun invalidateStrip(clearPredictions: Boolean = false) {
+        strip.invalidate()
+        kv?.boldSlot = -1
+        suggestionTasks.cancelPending()
+        main.removeCallbacks(prefetch)
+        prefetchInput = null
+        if (clearPredictions) predictions.clear()
+    }
+
+    private fun renderStrip(input: StripInput, result: Autocorrect.Result) {
+        if (input.typed.isNotEmpty()) { showFound(result); return }
+        val next = result.shown.map { if (input.caps) it.replaceFirstChar { c -> c.uppercaseChar() } else it }
+        val before = currentInputConnection?.getTextBeforeCursor(64, 0)?.toString()
+        val u = undone?.takeIf { before?.endsWith(it.typed + it.sep) == true }
+        if (u == null) undone = null
+        // Next words and undo offers are tap-only. An empty word never makes Space insert a prediction.
+        bar(if (u == null) next else listOf(u.corrected) + next.filter { it != u.corrected }.take(2), -1)
+    }
 
     private fun showFound(r: Autocorrect.Result) {
         val k = kv ?: return
