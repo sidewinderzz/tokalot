@@ -6,6 +6,9 @@ the text of each GitHub release. Add a "## <versionName>" section, newest first,
 versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per change.
 -->
 
+## 1.78 · 2026-12-08
+- New keyboard look: Material gradient. Like Sunset and Aurora, with a gradient background and coloured letters, but in one colour: your phone's theme colour (Material You), or the keyboard colour you pick. Find it in the Keyboard tab or the keyboard's own menu.
+
 ## 1.77 · 2026-12-08
 - New layout: one tab per job. The tabs are Home, Notes, Keyboard and Words. Dictionary, Snippets and Style live together under Words, with chips at the top to switch between them.
 - Notes and Keyboard show when you use them. The welcome and Settings › Setup › What you use pick the way you talk into other apps (floating mic, Tokalot Keyboard or just the app) and whether you use Notes. Nothing is switched off or deleted by it.

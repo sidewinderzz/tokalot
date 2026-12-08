@@ -107,7 +107,10 @@ object Accents {
     val phoneColours get() = android.os.Build.VERSION.SDK_INT >= 31
 
     /** The keyboard's accent: its own pick, the phone's wallpaper colour, or the app's colour. */
-    fun keyboard(ctx: Context, prefs: Prefs, dark: Boolean): Int = when {
+    fun keyboard(ctx: Context, prefs: Prefs, dark: Boolean, style: String = prefs.kbStyle): Int = when {
+        // The Material gradient look wants the colour's middle tone, which reads in light and dark alike.
+        prefs.kbAccent == PHONE && android.os.Build.VERSION.SDK_INT >= 31 && style == KeyboardTheme.MATERIAL_GRADIENT ->
+            ctx.getColor(android.R.color.system_accent1_400)
         prefs.kbAccent == PHONE && android.os.Build.VERSION.SDK_INT >= 31 ->
             ctx.getColor(if (dark) android.R.color.system_accent1_200 else android.R.color.system_accent1_600)
         prefs.kbAccent == PHONE || prefs.kbAccent == 0 -> prefs.accent

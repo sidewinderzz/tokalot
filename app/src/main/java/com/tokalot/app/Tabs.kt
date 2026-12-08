@@ -125,7 +125,7 @@ internal fun MainActivity.keyboardLooks(col: LinearLayout) {
         "light" -> false
         else -> resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
     }
-    val accent = Accents.keyboard(this, prefs, dark)
+    val accent = Accents.keyboard(this, prefs, dark, KeyboardTheme.MATERIAL)
     val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
     var line: LinearLayout? = null
     KeyboardTheme.STYLE_NAMES.forEachIndexed { i, (id, names) ->
@@ -139,7 +139,8 @@ internal fun MainActivity.keyboardLooks(col: LinearLayout) {
             contentDescription = if (picked) "${names.first} keyboard look, selected" else "${names.first} keyboard look"
             isClickable = true
             setOnClickListener { if (prefs.kbStyle != id) { prefs.kbStyle = id; render() } }
-            addView(KeyboardPreview.image(this@keyboardLooks, KeyboardTheme.make(dark, id, accent), "$id/$dark/$accent"), lp())
+            val tint = if (id == KeyboardTheme.MATERIAL_GRADIENT) Accents.keyboard(this@keyboardLooks, prefs, dark, id) else accent
+            addView(KeyboardPreview.image(this@keyboardLooks, KeyboardTheme.make(dark, id, tint), "$id/$dark/$tint"), lp())
             addView(text(names.first, 14f, if (picked) C.TEXT else C.SUB, bold = picked).apply { setPadding(0, dp(6), 0, 0) })
         }
         line?.addView(tile, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {

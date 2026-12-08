@@ -1022,15 +1022,19 @@ class KeyboardTheme(
         const val SUNSET = "sunset"
         const val OCEAN = "ocean"
         const val AURORA = "aurora"
+        /** Like the gradients, but one colour: the keyboard colour (by default the phone's Material You colour),
+         *  a little lighter and warmer on the left and deeper on the right. */
+        const val MATERIAL_GRADIENT = "material_gradient"
         val GRADIENTS = mapOf(
             SUNSET to intArrayOf(0xFFF2A93B.toInt(), 0xFFFF6F91.toInt(), 0xFF9B5DE5.toInt()),
             OCEAN to intArrayOf(0xFF2EC4C4.toInt(), 0xFF4C8DFF.toInt()),
             AURORA to intArrayOf(0xFF34C77B.toInt(), 0xFF2EC4C4.toInt(), 0xFFA77BFF.toInt()),
         )
-        val STYLES = listOf(MATERIAL, FLAT, CLASSIC, TINTED, SUNSET, OCEAN, AURORA, BORDERLESS, CONTRAST)
+        val STYLES = listOf(MATERIAL, MATERIAL_GRADIENT, FLAT, CLASSIC, TINTED, SUNSET, OCEAN, AURORA, BORDERLESS, CONTRAST)
         /** For the pickers: each style's name and a line on how it looks. */
         val STYLE_NAMES = listOf(
             MATERIAL to ("Material" to "A soft wash of the keyboard colour, stronger on shift, ⌫ and ?123, as on Pixel phones."),
+            MATERIAL_GRADIENT to ("Material gradient" to "Your keyboard colour (the phone's theme colour unless you pick one) as a gradient across the keyboard and its letters."),
             FLAT to ("Flat" to "Grey keys, flat, as on Gboard."),
             CLASSIC to ("Classic" to "Grey keys, softly raised with a light top edge and a gentle shadow."),
             TINTED to ("Tinted" to "Keys and background tinted with the keyboard colour, softly raised."),
@@ -1053,7 +1057,7 @@ class KeyboardTheme(
                     accent, onColor(accent), accentText, preview.toInt(), divider.toInt(),
                     if (dark) 0x40000000 else if (depth) 0x26000000 else 0x22000000, dark, borderless, depth,
                 )
-            GRADIENTS[style]?.let { stops ->
+            (GRADIENTS[style] ?: if (style == MATERIAL_GRADIENT) oneColourStops(accent) else null)?.let { stops ->
                 // The background a soft wash of the colours, keys a see-through layer over it, letters in the colours.
                 val base = if (dark) 0xFF17171A.toInt() else 0xFFFFFFFF.toInt()
                 val bg = IntArray(stops.size) { mix(stops[it], base, if (dark) 0.22f else 0.30f) }
@@ -1113,6 +1117,43 @@ class KeyboardTheme(
                     else t(0xFFE8EAED, 0xFFFFFFFF, 0xFFCDD1D6, 0xFFBDC1C6, 0xFF202124, 0xFF80868B, 0xFFFFFFFF, 0xFFC4C7CC, depth = depth)
                 }
             }
+        }
+
+        /** Three shades of one colour for [MATERIAL_GRADIENT]: the hue turned a little each way, lighter on the left,
+         *  deeper on the right. A grey or white keyboard colour stays grey. */
+        fun oneColourStops(c: Int): IntArray {
+            val (h, s, v) = hsv(c)
+            if (s < 0.12f) return intArrayOf(shade(h, s, (v + 0.15f).coerceAtMost(1f)), c, shade(h, s, v * 0.75f))
+            // Phone colours are fairly muted; lift them so the letters glow like Sunset's and Aurora's.
+            val sat = s.coerceAtLeast(0.6f); val bright = v.coerceAtLeast(0.85f)
+            return intArrayOf(
+                shade(h - 10f, sat * 0.85f, (bright + 0.12f).coerceAtMost(1f)),
+                shade(h, sat, bright),
+                shade(h + 12f, (sat * 1.1f).coerceAtMost(1f), bright * 0.82f),
+            )
+        }
+
+        private fun hsv(c: Int): Triple<Float, Float, Float> {
+            val r = (c shr 16 and 0xFF) / 255f; val g = (c shr 8 and 0xFF) / 255f; val b = (c and 0xFF) / 255f
+            val max = maxOf(r, g, b); val min = minOf(r, g, b); val d = max - min
+            val h = when {
+                d == 0f -> 0f
+                max == r -> 60f * (((g - b) / d) % 6f)
+                max == g -> 60f * ((b - r) / d + 2f)
+                else -> 60f * ((r - g) / d + 4f)
+            }
+            return Triple((h + 360f) % 360f, if (max == 0f) 0f else d / max, max)
+        }
+
+        private fun shade(hue: Float, s: Float, v: Float): Int {
+            val h = ((hue % 360f) + 360f) % 360f
+            val c = v * s; val x = c * (1 - kotlin.math.abs((h / 60f) % 2f - 1)); val m = v - c
+            val (r, g, b) = when ((h / 60f).toInt()) {
+                0 -> Triple(c, x, 0f); 1 -> Triple(x, c, 0f); 2 -> Triple(0f, c, x)
+                3 -> Triple(0f, x, c); 4 -> Triple(x, 0f, c); else -> Triple(c, 0f, x)
+            }
+            fun ch(f: Float) = ((f + m) * 255f).toInt().coerceIn(0, 255)
+            return (0xFF shl 24) or (ch(r) shl 16) or (ch(g) shl 8) or ch(b)
         }
 
         /** [a] mixed into [b]: [amount] 0 is all [b], 1 all [a]. */
