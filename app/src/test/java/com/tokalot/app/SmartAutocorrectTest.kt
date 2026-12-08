@@ -53,6 +53,70 @@ class SmartAutocorrectTest {
         assertEquals("don't", "ok. well, don't go".substring(spans[1].start, spans[1].end))
     }
 
+    /** A few pairs typed twice don't push what the sentence calls for off the next-word bar; a real habit still shows. */
+    @Test fun habitsAndTheSentenceShareTheBar() {
+        val ctx = "i would like to".split(' ')
+        val plain = ac().predict("to", 3, "like", model.after(ctx))
+        val h = TypingHistory()
+        repeat(2) { for (w in listOf("school", "work", "church")) h.used(w, "to", null) }
+        val bar = Autocorrect(words, h).predict("to", 3, "like", model.after(ctx))
+        assertTrue("$bar keeps something of $plain", bar.any { it in plain })
+        // The same three words in a row, many times over: that one is offered.
+        repeat(8) { h.used("order", "to", "like") }
+        assertTrue("order" in Autocorrect(words, h).predict("to", 3, "like", model.after(ctx)))
+        // A name the model has never heard of still gets there on habit alone.
+        val n = TypingHistory()
+        repeat(6) { n.used("Zorblat", "hi", null) }
+        assertTrue("Zorblat" in Autocorrect(words, n).predict("hi", 3, null, model.after(listOf("hi"))))
+    }
+
+    /** One or two letters in, the bar has the word the sentence expects, not just the commonest words that start that way. */
+    @Test fun theFirstLettersKeepTheExpectedWord() {
+        val a = ac()
+        fun bar(sentence: String, typed: String): List<String> {
+            val ctx = sentence.split(' ')
+            return a.suggest(typed, ctx.last(), null, null, true, prev2 = ctx.getOrNull(ctx.size - 2), next = model.after(ctx)).shown
+        }
+        assertTrue("questions" in bar("please let me know if you have any", "qu"))
+        assertTrue("password" in bar("i need to reset my", "pa"))
+        assertTrue("hearing" in bar("i look forward to", "he"))
+        // Offered, not put in: "pa" and "he" are words, and stay what space leaves.
+        val ctx = "i look forward to".split(' ')
+        assertNull(a.suggest("he", "to", null, null, true, prev2 = "forward", next = model.after(ctx)).correction)
+    }
+
+    /** "its" or "it's", "were" or "we're": one word to the model, told apart by how the long way reads. */
+    @Test fun shortFormsAreToldFromTheirTwins() {
+        val c = SentenceCheck(words, model, ac())
+        fun fix(sentence: String) = c.check(sentence.split(' ').map { SentenceCheck.Typed(it) }, 0, true).joinToString { "${it.from}>${it.to}" }
+        assertEquals("its>it's", fix("its raining outside again"))
+        assertEquals("it's>its", fix("the dog wagged it's tail at me"))
+        assertEquals("we're>were", fix("we're you at home yesterday"))
+        assertEquals("were>we're", fix("were going to the store later"))
+        assertEquals("", fix("the dog wagged its tail at me"))
+        assertEquals("", fix("it's raining outside again"))
+        assertEquals("", fix("they were going to call us"))
+        assertEquals("", fix("its battery is dead again"))
+        // Still another word altogether where that is what fits.
+        assertEquals("were>where", fix("were did you put the remote"))
+    }
+
+    /** A sentence longer than the model's window costs one step a word, not the whole window again each time. */
+    @Test fun aLongSentenceIsReadOnce() {
+        val m = SentenceModel(model.net, null)
+        val words = ("i was going to tell you about the thing that happened at the store this morning when we were " +
+            "waiting in line for coffee and the person in front of us dropped all of their change on the floor and nobody helped").split(' ')
+        val before = m.steps
+        for (i in 1..words.size) {
+            val seen = words.subList(0, i)
+            m.after(if (seen.size > SentenceModel.MAX_WORDS) seen.subList(seen.size - SentenceModel.MAX_WORDS, seen.size) else seen)
+        }
+        assertEquals(words.size, m.steps - before)
+        // And what it expects is still about this sentence.
+        val window = words.subList(words.size - SentenceModel.MAX_WORDS, words.size)
+        assertTrue(m.after(window).top(1)[0] in SentenceModel(model.net, null).after(window).top(5))
+    }
+
     /** Mid-word, the word the sentence expects is on the bar and beats a far-fetched fix of the letters so far. */
     @Test fun theWordBeingTypedIsPredicted() {
         val a = ac()

@@ -29,6 +29,8 @@ class SentenceModel(val net: NextWordModel, usualBytes: ByteArray?) {
         const val USUAL_STEP = 8f
         /** The most words of a sentence that are read: older ones barely matter and typing a long one stays fast. */
         const val MAX_WORDS = 24
+        /** A context at least this long may go on from where the model already stands in the same words (see [entry]). */
+        const val CARRY = 12
         private const val KEEP = 160
         /** How many of the kept contexts keep their full list of next-word scores (about 95 kB each). */
         private const val KEEP_SCORES = 64
@@ -81,16 +83,40 @@ class SentenceModel(val net: NextWordModel, usualBytes: ByteArray?) {
     /** What the model expects after [context] (the sentence so far, oldest word first; empty at its start). */
     fun after(context: List<String>): NextWords {
         val ctx = if (context.size > MAX_WORDS) context.subList(context.size - MAX_WORDS, context.size) else context
-        val e = entry(ctx)
+        val keys = ctx.map { KeyboardWords.key(it) }
+        val e = entry(ctx, keys, keys.size)
+        if (keys.size >= CARRY) latest = Latest(keys, e)
         val lp = e.lp ?: net.logProbs(e.state).also { e.lp = it; trim() }
         return NextWords(this, lp, e.state)
     }
 
-    private fun entry(ctx: List<String>): Kept {
-        val key = ctx.joinToString(" ") { KeyboardWords.key(it) }
+    /** The last long context worked out: its words (as keys) and where the model stood after them. */
+    private class Latest(val keys: List<String>, val kept: Kept)
+    private var latest: Latest? = null
+    /** How many words the model has read in all: what a long sentence costs shows here (see the tests). */
+    var steps = 0
+        private set
+
+    /** The model after the first [n] of [ctx] ([keys]: the same words as keys). */
+    private fun entry(ctx: List<String>, keys: List<String>, n: Int): Kept {
+        val key = if (n == keys.size) keys.joinToString(" ") else keys.subList(0, n).joinToString(" ")
         cache[key]?.let { return it }
-        val state = if (ctx.isEmpty()) net.start() else entry(ctx.subList(0, ctx.size - 1)).state.copy().also { net.step(it, net.token(ctx.last())) }
+        // A long sentence slides through the window: its oldest word drops off the front as a new one arrives, so
+        // nothing kept starts where this context starts. The model already stands at the end of those same words,
+        // having read more of the sentence before them: it goes on from there, not back to the start.
+        latest?.let { l ->
+            if (n >= CARRY && endsWith(l.keys, keys, n)) return l.kept.also { cache[key] = it }
+        }
+        val state = if (n == 0) net.start() else entry(ctx, keys, n - 1).state.copy().also { net.step(it, net.token(ctx[n - 1])); steps++ }
         return Kept(state, null).also { cache[key] = it }
+    }
+
+    /** [all] ends with the first [n] of [keys]. */
+    private fun endsWith(all: List<String>, keys: List<String>, n: Int): Boolean {
+        val from = all.size - n
+        if (from < 0) return false
+        for (i in 0 until n) if (all[from + i] != keys[i]) return false
+        return true
     }
 
     private fun trim() {

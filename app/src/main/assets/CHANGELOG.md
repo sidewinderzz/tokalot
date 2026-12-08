@@ -9,6 +9,10 @@ versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per 
 ## 1.78 · 2026-12-08
 - New keyboard look: Material gradient. Like Sunset and Aurora, with a gradient background and coloured letters, but in one colour: your phone's theme colour (Material You), or the keyboard colour you pick. Find it in the Keyboard tab or the keyboard's own menu.
 - Keyboard: the bar predicts the word you are in the middle of from the whole sentence, not just from the letters. After "this is the best thing that could ever happ" it offers "happen", where it used to offer "help". Letters count as where your finger landed, so a slip early in a word no longer hides it. Space puts the predicted word in when the sentence clearly expects it.
+- Keyboard: the next-word bar weighs your own habits and the sentence together. Before, three word pairs you had typed could fill the whole bar whatever the sentence said.
+- Keyboard: one or two letters in, the bar shows the words the sentence expects ("reset my pa" offers "password", "look forward to he" offers "hearing").
+- Keyboard: "its" and "it's", "were" and "we're", "well" and "we'll" are put right from the words that follow.
+- Keyboard: a key press no longer waits behind the background reading of the sentence, and long sentences (over 24 words) no longer slow each word down.
 
 ## 1.77 · 2026-12-08
 - New layout: one tab per job. The tabs are Home, Notes, Keyboard and Words. Dictionary, Snippets and Style live together under Words, with chips at the top to switch between them.

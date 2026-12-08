@@ -135,6 +135,28 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
          */
         private val reader = java.util.concurrent.Executors.newSingleThreadExecutor()
         private val LOCK = Any()
+        /** How many key presses are waiting for (or holding) [LOCK]: the readers on other threads give way while it isn't 0. */
+        @Volatile private var typing = 0
+        /** The longest a key press has waited for [LOCK] since the keyboard started, and how many waited over a frame (16 ms). */
+        @Volatile var lockWaitMost = 0L; private set
+        @Volatile var lockWaitsLong = 0; private set
+
+        /**
+         * [f] under [LOCK] for a key press: the readers see it waiting and hold off before their next step. The
+         * wait is measured; one over a frame is logged, since that is a key that felt late.
+         */
+        private inline fun <T> typing(f: () -> T): T {
+            typing++
+            val t0 = android.os.SystemClock.uptimeMillis()
+            try {
+                return synchronized(LOCK) {
+                    val waited = android.os.SystemClock.uptimeMillis() - t0
+                    if (waited > lockWaitMost) lockWaitMost = waited
+                    if (waited > 16) { lockWaitsLong++; android.util.Log.w("TokalotKeyboard", "a key waited $waited ms for the word search") }
+                    f()
+                }
+            } finally { typing-- }
+        }
         private const val AROUND = 200
         private const val FIX_MAX = 6000
 
@@ -386,7 +408,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
                 // this letter carries on a common word, so they are put back together and the letter goes in.
                 r != null && r.letter != NO_LETTER && ic != null && word.isNotEmpty() && wordPrev.equals(r.final, ignoreCase = true) &&
                     KeyboardLearn.letterMeant(r.typed + r.letter + word, c, w) -> { rejoin(ic, force = true); true }
-                else -> synchronized(LOCK) { KeyboardLearn.letterFits(word.toString(), c, w, m?.after(sentence)) }
+                else -> typing { KeyboardLearn.letterFits(word.toString(), c, w, m?.after(sentence)) }
             }
         }
         val e = EmojiPanel(this, this).apply { visibility = View.GONE }
@@ -460,6 +482,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         }
         if (check == null) check = model?.let { m -> ac?.let { a -> SentenceCheck(w, m, a).also { c ->
             c.keep = { word -> learnLog?.keeps(word) == true || word in sessionKeep }
+            c.lock = LOCK; c.busy = { typing > 0 }
         } } }
         if (decoder == null) decoder = model?.let { m -> ac?.let { a -> TapDecoder(w, m, a).also { d ->
             d.keep = { word -> learnLog?.keeps(word) == true || word in sessionKeep }
@@ -1176,8 +1199,8 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         val list = words ?: return
         val m = if (smart) model else null
         // An ordinary space: only a letter that makes the pieces one common word, where the second is no word.
-        val letter = if (r.letter != NO_LETTER) r.letter else synchronized(LOCK) { KeyboardLearn.joinLetter(r.typed, second, list, m?.after(r.sentence)) } ?: return
-        val fits = force || r.letter == NO_LETTER || synchronized(LOCK) {
+        val letter = if (r.letter != NO_LETTER) r.letter else typing { KeyboardLearn.joinLetter(r.typed, second, list, m?.after(r.sentence)) } ?: return
+        val fits = force || r.letter == NO_LETTER || typing {
             KeyboardLearn.joinFits(r.typed, r.letter, second, list, m?.after(r.sentence)) ||
                 // Neither the second piece nor the whole is a word, but the whole is a typo autocorrect can fix
                 // and the piece alone is not ("ha", v, "ibg" is "having").
@@ -1279,8 +1302,11 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         val a = ac ?: return null
         val m = if (smart) model else null
         val sentence = wordSentence
-        return synchronized(LOCK) {
-            a.suggest(word.toString(), wordPrev, xs.toFloatArray(), ys.toFloatArray(), true, wordAutoCap, wordLocked, wordPrev2, m?.after(sentence))
+        return typing {
+            // The bar's search for this very word may have finished while this waited for it: its answer is used,
+            // not worked out a second time.
+            ready?.takeIf { it.gen == stripGen && it.auto }?.result
+                ?: a.suggest(word.toString(), wordPrev, xs.toFloatArray(), ys.toFloatArray(), true, wordAutoCap, wordLocked, wordPrev2, m?.after(sentence))
         }
     }
 
@@ -1401,7 +1427,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         val lead = spans.subList(0, spans.size - m).map { it.word }
         reader.execute {
             if (d != null && window.isNotEmpty()) {
-                d.lock = LOCK; d.stop = { gen != backGen }
+                d.lock = LOCK; d.stop = { gen != backGen }; d.busy = { typing > 0 }
                 val r = runCatching { d.decode(lead, window) }
                     .onFailure { android.util.Log.w("TokalotKeyboard", "reading the taps again failed", it) }.getOrNull()
                 if (r != null) {
@@ -1428,7 +1454,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         val out = ArrayList<SentenceCheck.Fix>()
         for (i in range) {
             if (gen != backGen) return null
-            runCatching { synchronized(LOCK) { c.checkAt(sentence, i) } }
+            runCatching { c.checkAt(sentence, i) }
                 .onFailure { android.util.Log.w("TokalotKeyboard", "reading the sentence again failed", it) }.getOrNull()?.let { out += it }
         }
         return out
@@ -1996,7 +2022,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
             val sentence = wordSentence
             searcher.execute {
                 if (gen != stripGen) return@execute
-                val r = runCatching { synchronized(LOCK) { a.suggest(typed, prev, tx, ty, auto, autoCap, locked, prev2, m?.after(sentence)) } }
+                val r = runCatching { synchronized(LOCK) { a.suggest(typed, prev, tx, ty, auto, autoCap, locked, prev2, m?.after(sentence)).also { ready = Found(gen, auto, it) } } }
                     .onFailure { android.util.Log.w("TokalotKeyboard", "suggestions failed", it) }.getOrNull() ?: return@execute
                 main.post {
                     if (gen != stripGen || instance !== this) return@post
@@ -2052,6 +2078,8 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     /** The last search that finished: for which refill, and whether autocorrect was on for it. */
     private class Found(val gen: Int, val auto: Boolean, val result: Autocorrect.Result)
     private var found: Found? = null
+    /** The same, set by the search thread the moment it finishes (under [LOCK]), before the main thread has heard. */
+    @Volatile private var ready: Found? = null
 
     private fun showFound(r: Autocorrect.Result) {
         val k = kv ?: return

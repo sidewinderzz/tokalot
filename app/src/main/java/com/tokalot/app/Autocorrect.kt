@@ -168,8 +168,18 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         /** With only two letters typed, how likely the model must find the word (natural log; -1 is about 37%). */
         const val COMPLETE_SHORT = -1f
         /** How much likelier (natural log) an unfinished word must be than the nearest fix to be believed over it, and more per letter still to type. */
+        /** The next-word bar with the model: how many of its words are tried, how far under its third choice a word it doesn't list starts, and what the user's own habit adds (natural log; see [ranked]). */
+        const val NEXT_TRIES = 10
+        const val NEXT_UNLISTED = 1.5f
+        const val NEXT_PAIR = 0.9f
+        const val NEXT_PAIR_MOST = 2.5f
+        const val NEXT_THREE = 2f
+        const val NEXT_THREE_MORE = 1.5f
+        const val NEXT_THREE_MOST = 6f
         /** Reading the letters so far as the start of a word: how many of the model's words are tried, what a slip costs against likelihood, and how much slipping is allowed (each letter, and in all). */
         const val LIVE_TRIES = 6
+        /** Up to this many letters, the bar is in the model's order (see [suggest]). */
+        const val LIVE_LEAD = 2
         const val LIVE_EDIT = 3f
         const val LIVE_EACH = 0.45f
         const val LIVE_MOST = 1.3f
@@ -294,9 +304,19 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         val pickForm = if (auto && !leave && typed.length >= 1) choose(typed, typedForm, typedScore, cands.values, prev, prev2) else null
 
         val pickWord = pickForm?.let { matchCase(it, typed) }
-        val others = cands.values.asSequence()
-            .filter { words.form(it.id) != pickForm && !words.offensive(it.id) && words.prob(it.id) > 0 }
-            .sortedByDescending { it.score }
+        val offer = cands.values.filter { words.form(it.id) != pickForm && !words.offensive(it.id) && words.prob(it.id) > 0 }
+        // One or two letters fit a great many words, and how common a word is says little about which: with the
+        // sentence model, the bar offers the words the sentence most expects of those that fit (likelihood, less
+        // what reading the letters that way costs). From three letters on the letters themselves say more, and
+        // the usual order, which also knows the words the model doesn't, does better.
+        val expected = next?.takeIf { typed.length <= LIVE_LEAD }?.let { n ->
+            offer.mapNotNull { c -> n.logProb(words.form(c.id))?.let { c to it - LIVE_EDIT * (c.whole ?: c.start) } }
+                .filter { !words.form(it.first.id).equals(typed, ignoreCase = true) && (pickForm == null || KeyboardWords.key(words.form(it.first.id)) != KeyboardWords.key(pickForm)) }
+                // The model spells without apostrophes: of "questions" and "question's" it means the commoner one.
+                .groupBy { KeyboardWords.key(words.form(it.first.id)) }.values.map { same -> same.maxByOrNull { words.prob(it.first.id) }!! }
+                .sortedByDescending { it.second }.take(3).map { it.first }
+        } ?: emptyList()
+        val others = (expected.asSequence() + offer.asSequence().sortedByDescending { it.score })
             .map { matchCase(words.form(it.id), typed) }
             .filter { it != typed && it != pickWord }
             .distinct().take(3).toList()
@@ -325,6 +345,7 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
             for (w in listOf("I", "The", "Thanks")) if (out.size < n && w !in out) out += w
             return out.take(n)
         }
+        if (next != null) return ranked(prev, n, prev2, next)
         // Typed pairs count double: there are far fewer of them than spoken ones, and they are about typing.
         val own = LinkedHashMap<String, Int>()
         history?.after(prev, n)?.forEach { own[it] = 2 * (history.pairCount(prev, it)) }
@@ -334,13 +355,40 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
             own[same ?: w] = (own[same] ?: 0) + c
         }
         val out = ArrayList(own.entries.sortedByDescending { it.value }.map { it.key }.take(n))
-        // Then what the model expects in this sentence, written the way the word list writes it ("im" is "I'm").
-        next?.top(n + 4)?.forEach { w ->
-            val form = usualForm(w) ?: return@forEach
-            if (out.size < n && out.none { o -> o.equals(form, ignoreCase = true) }) out += form
-        }
         words.next(prev)?.forEach { if (out.size < n && out.none { o -> o.equals(it, ignoreCase = true) } && words.probOf(it) > 0) out += it }
         return out.take(n)
+    }
+
+    /**
+     * The next words with the sentence model in use: what the model expects, what the user has typed or said
+     * after these words and the list's likely pairs are ranked together. The model's likelihood (natural log) is
+     * the score; the user's own habit adds to it, more for the same three words in a row than for a pair, and
+     * never without limit, so a pair typed twice can't push out what the sentence plainly calls for. A word the
+     * model has no entry for (a name, say) starts just under the model's own third choice.
+     */
+    private fun ranked(prev: String, n: Int, prev2: String?, next: SentenceModel.NextWords): List<String> {
+        val h = history; val sp = spoken
+        val top = next.top(NEXT_TRIES)
+        val floor = (top.getOrNull(2)?.let { next.logProb(it) } ?: -4f) - NEXT_UNLISTED
+        val cands = LinkedHashMap<String, String>() // lower case -> as written
+        fun add(w: String) { if (offerable(w)) cands.getOrPut(w.lowercase()) { w } }
+        h?.after(prev, 6)?.forEach { add(it) }
+        if (prev2 != null) h?.afterTwo(prev2, prev, 6)?.forEach { add(it) }
+        sp?.after(prev2, prev, 8)?.forEach { add(it.first) }
+        // The model's words, written the way the word list writes them ("im" is "I'm").
+        for (w in top) usualForm(w)?.let { add(it) }
+        words.next(prev)?.forEach { if (words.probOf(it) > 0) add(it) }
+        return cands.values.map { w ->
+            // Times typed, with times said counting half: there are far more of those, and they are about talking.
+            var habit = 0f
+            val pair = (h?.pairCount(prev, w) ?: 0) + (sp?.pairCount(prev, w) ?: 0) / 2f
+            if (pair >= 1f) habit = min(NEXT_PAIR_MOST, NEXT_PAIR * ln(1f + pair))
+            if (prev2 != null) {
+                val three = (h?.tripleCount(prev2, prev, w) ?: 0) + (sp?.tripleCount(prev2, prev, w) ?: 0) / 2f
+                if (three >= 1f) habit = max(habit, min(NEXT_THREE_MOST, NEXT_THREE + NEXT_THREE_MORE * ln(1f + three)))
+            }
+            w to (next.logProb(w) ?: floor) + habit
+        }.sortedByDescending { it.second }.map { it.first }.take(n)
     }
 
     /** The model's [word] (lower case, no apostrophe) as the list's commonest way of writing it; null if it has none to offer. */

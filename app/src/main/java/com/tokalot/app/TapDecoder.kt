@@ -47,9 +47,14 @@ class TapDecoder(private val words: KeyboardWords, private val model: SentenceMo
     var lock: Any = Any()
     /** Asked between steps: true when the text has moved on and the reading is no longer wanted. */
     var stop: () -> Boolean = { false }
-    private inline fun <T> held(f: () -> T): T = synchronized(lock, f)
+    /** True while a key press is waiting for [lock]: the next step holds off (briefly) so the key goes first. */
+    var busy: () -> Boolean = { false }
+    private inline fun <T> held(f: () -> T): T { giveWay(busy); return synchronized(lock, f) }
 
     companion object {
+        /** Waits, a few milliseconds at most, while [busy]: a monitor isn't fair, and a reader that lets go and takes it straight back can keep a key press waiting. */
+        fun giveWay(busy: () -> Boolean) { var n = 0; while (n++ < 40 && busy()) Thread.sleep(1) }
+
         const val SURE = 6.5f
         /** How many words back are read again. */
         const val WINDOW = 4

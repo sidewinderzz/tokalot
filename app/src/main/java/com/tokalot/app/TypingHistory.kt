@@ -115,6 +115,13 @@ class TypingHistory {
             .sortedByDescending { it.value }.take(n).map { it.key.substring(start.length) }.toList()
     }
 
+    /** The words most often typed after [prev2] then [prev] (at least twice), most often first. */
+    fun afterTwo(prev2: String, prev: String, n: Int): List<String> {
+        val start = "$prev2 $prev "
+        return tri.entries.asSequence().filter { it.key.startsWith(start) && it.value >= 2 }
+            .sortedByDescending { it.value }.take(n).map { it.key.substring(start.length) }.toList()
+    }
+
     /** Forgets a word entirely (it was removed from the dictionary, say). */
     fun forget(word: String) {
         uni.remove(word)
