@@ -492,13 +492,13 @@ class NotesScreen(private val a: MainActivity) {
         val col = column()
         val all = Notes.all(this)
         // The how-to is for getting started; once there are notes, one line is enough (the empty state below has the rest).
-        intro(col, "Notes", if (all.none { !it.home }) "One note per dictation, saved here and copied to the clipboard. Start one from the Voice note tile in Quick Settings, or the accessibility shortcut if you set it to notes. Voice messages and text you share to Tokalot land on Home; Move to Notes files them here."
+        intro(col, "Notes", if (all.none { !it.home }) "One note per dictation, saved here and copied to the clipboard. Start one with Note or Reminder on Home, the Voice note tile in Quick Settings, or the accessibility shortcut if you set it to notes. Voice messages and text you share to Tokalot land on Home; Move to Notes files them here."
             else "One note per dictation, also copied to the clipboard.")
         // The beta asks whether it's worth keeping: a short public form on GitHub, nothing sent from here.
         // Answering or closing it hides it for good.
         if (!prefs.notesFeedbackDone) col.addView(card(18).apply {
             addView(row(
-                text("Voice notes are a beta. Worth keeping?", 16f, bold = true).apply {
+                text("Notes are new. Are they useful?", 16f, bold = true).apply {
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 },
                 iconButton(R.drawable.ic_close, "Close", 20, C.SUB) { prefs.notesFeedbackDone = true; render() },
@@ -519,7 +519,7 @@ class NotesScreen(private val a: MainActivity) {
         if (waiting.isNotEmpty()) col.addView(waitingCard(waiting), lp().margins(this, b = 8))
         if (notes.isEmpty() && waiting.isEmpty()) {
             col.addView(card(22).apply {
-                addView(text("No notes yet. Swipe down twice from the top of the screen, tap Tokalot Voice note and talk. Tap the button when you're done. Or share a voice message from WhatsApp to Tokalot.", 16f, C.SUB))
+                addView(text("No notes yet. Tap Note or Reminder on Home and talk, or use the Voice note tile in Quick Settings. Or share a voice message from WhatsApp to Tokalot.", 16f, C.SUB))
             })
             return scroll(col)
         }
@@ -906,6 +906,18 @@ class SettingsScreen(private val a: MainActivity) {
             "About" to listOf("About"),
         )
 
+        /**
+         * The list of pages, grouped by job under small headings, so you can tell where something lives without
+         * reading every row. Setup (what you use) stays on top on its own. Every page in [PAGES] is in one group.
+         */
+        val GROUPS: List<Pair<String?, List<String>>> = listOf(
+            null to listOf(SETUP),
+            "Dictation" to listOf(SPEECH, RECORDING, SHORTCUTS),
+            "Keyboard" to listOf(KEYBOARD),
+            "Notes" to listOf(NOTES),
+            "App" to listOf(PRIVACY, "Appearance", DATA, STORAGE, "About"),
+        )
+
         /** Pages that were folded into another; opening one opens where its settings are now. */
         private val MOVED = mapOf(KEYS to SPEECH, "Recordings & usage" to STORAGE)
 
@@ -957,9 +969,10 @@ class SettingsScreen(private val a: MainActivity) {
         section(col, "Setup")
         // How this phone uses Tokalot: it decides which rows below are must-dos and which are optional.
         val mode = useMode()
-        col.addView(text("How you use Tokalot", 14f, C.SUB), lp().margins(this, b = 8, l = 4))
+        col.addView(text("What you use", 14f, C.SUB), lp().margins(this, b = 8, l = 4))
         modePicker(col)
-        col.addView(text("Only the floating mic button needs the accessibility switch. You can use more than one: picking one just changes what this page asks for.", 13f, C.SUB), lp().margins(this, t = 8, b = 16, l = 4))
+        notesPicker(col)
+        col.addView(text("This decides which tabs you see and what this page asks for; nothing is switched off. Only the floating mic button needs the accessibility switch.", 13f, C.SUB), lp().margins(this, t = 8, b = 16, l = 4))
         val setup = card()
         fun setupRow(title: String, done: Boolean, doneText: String, action: String, optional: Boolean = false, onClick: () -> Unit): TextView {
             if (setup.childCount > 0) setup.addView(divider())
@@ -1107,24 +1120,8 @@ class SettingsScreen(private val a: MainActivity) {
 
         col.addView(text("On the keyboard itself, the four-squares button at the left of its top bar opens its menu: move, remove or add the top bar's buttons, change its height, and switch its look.", 13f, C.SUB), lp().margins(this, t = 8))
 
-        // How the keyboard looks: light or dark, the key style, and its colour.
-        col.addView(text("Keyboard look", 14f, C.SUB), lp().margins(this, t = 16, b = 8, l = 4))
-        val look = card()
-        listOf("auto" to "Match phone", "light" to "Light", "dark" to "Dark").forEachIndexed { i, (id, label) ->
-            if (i > 0) look.addView(divider())
-            look.addView(choiceRow(label, if (id == "auto") "Light by day, dark when your phone is in dark mode." else "", prefs.kbTheme == id) {
-                if (prefs.kbTheme != id) { prefs.kbTheme = id; render() }
-            })
-        }
-        col.addView(look)
-        val styleCard = card()
-        KeyboardTheme.STYLE_NAMES.forEachIndexed { i, (id, t) ->
-            if (i > 0) styleCard.addView(divider())
-            styleCard.addView(choiceRow(t.first, t.second, prefs.kbStyle == id) {
-                if (prefs.kbStyle != id) { prefs.kbStyle = id; render() }
-            })
-        }
-        col.addView(styleCard, lp().margins(this, t = 8))
+        // How the keyboard looks: light or dark and the key style, each drawn as a real keyboard; then its colour.
+        keyboardLooks(col)
         col.addView(text("Keyboard colour (enter key, mic, swipe trail)", 14f, C.SUB), lp().margins(this, t = 16, b = 8, l = 4))
         val kbSwatches = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val phone = if (Accents.phoneColours) listOf("Phone colours" to Accents.PHONE) else emptyList()
@@ -1400,12 +1397,9 @@ class SettingsScreen(private val a: MainActivity) {
         section(col, "Notes")
         groupLabel(col, "Voice notes", top = 0)
         val vn = card()
-        vn.addView(switchRow("Voice notes (beta)", "A Notes page and a Voice note tile", prefs.notesBeta,
-            "Adds a Notes page and a Voice note tile. Each dictation started from it is saved as its own note and copied to the clipboard. Voice messages and text shared to Tokalot from WhatsApp or any app become notes too, which you can play, summarize and index. Notes are in backups, and their text is in sync when it's set up.") { on ->
-            prefs.notesBeta = on
-            StartTile.setNoteTile(this, on)
-            if (!on && prefs.shortcutAction == "note") prefs.shortcutAction = "off"
-            if (on) StartTile.requestAdd(this, NoteTile::class.java, "Voice note", R.drawable.ic_note)
+        vn.addView(switchRow("Notes", "The Notes tab, Note and Reminder on Home, a Voice note tile", prefs.notesBeta,
+            "Adds the Notes tab, Note and Reminder buttons on Home and a Voice note tile. Each one is saved as its own note and copied to the clipboard. Voice messages and text shared to Tokalot from WhatsApp or any app become notes too, which you can play, summarize and index. Notes are in backups, and their text is in sync when it's set up.") { on ->
+            setNotes(on)
             render()
         })
         if (prefs.notesBeta) {
@@ -1753,6 +1747,10 @@ class SettingsScreen(private val a: MainActivity) {
         col.addView(about)
 
         val links = card()
+        links.addView(linkRow("Send feedback", "Ideas and problems, on GitHub") {
+            runCatching { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/${Updater.REPO}/issues/new/choose"))) }
+        })
+        links.addView(divider())
         links.addView(linkRow("What's new in ${Tour.VERSION}") { Tour.show(this) })
         links.addView(divider())
         links.addView(linkRow("Changelog") {
@@ -1843,9 +1841,12 @@ class SettingsScreen(private val a: MainActivity) {
             fun fill() {
                 list.removeAllViews()
                 if (query.isBlank()) {
-                    for ((name, titles) in PAGES) {
-                        if (titles.none { it in sections }) continue
-                        list.addView(pageRow(name), lp().margins(this, t = 10))
+                    for ((group, names) in GROUPS) {
+                        val shown = names.filter { n -> PAGES.firstOrNull { it.first == n }?.second?.any { it in sections } == true }
+                        if (shown.isEmpty()) continue
+                        if (group != null) list.addView(text(group.uppercase(java.util.Locale.US), 12f, C.SUB, bold = true).apply { letterSpacing = 0.08f },
+                            lp().margins(this, t = 20, b = 2, l = 4))
+                        for (name in shown) list.addView(pageRow(name), lp().margins(this, t = 10))
                     }
                     return
                 }
@@ -1979,7 +1980,7 @@ class SettingsScreen(private val a: MainActivity) {
                 // The battery row only counts on phones known to kill background services; elsewhere it's just there.
                 val battery = useMode() != UseMode.FLOATING || !ServiceGuard.strictMaker || ServiceGuard.batteryUnrestricted(this)
                 val left = (setupSteps() + battery).count { !it }
-                val how = useMode().label
+                val how = useMode().label + if (prefs.notesBeta) " + Notes" else ""
                 if (left == 0) "$how · all set" to false else "$how · $left ${if (left == 1) "thing" else "things"} to do" to true
             }
             PRIVACY -> (Privacy.current(prefs)?.label ?: "Custom") to false

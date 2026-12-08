@@ -19,6 +19,13 @@ import android.widget.Toast
 object AppMic {
     enum class State { IDLE, RECORDING, WORKING }
 
+    /** What the recording becomes: a dictation on Home, a note, or a reminder (Home's Record, Note and Reminder). */
+    enum class Mode { DICTATE, NOTE, REMINDER }
+
+    /** The kind of the recording going on (or the last one). */
+    var mode = Mode.DICTATE
+        private set
+
     var state = State.IDLE
         private set
 
@@ -53,8 +60,8 @@ object AppMic {
         }
     }
 
-    fun toggle(ctx: Context) = when (state) {
-        State.IDLE -> start(ctx)
+    fun toggle(ctx: Context, as_: Mode = Mode.DICTATE) = when (state) {
+        State.IDLE -> { mode = as_; start(ctx) }
         State.RECORDING -> stop()
         State.WORKING -> cancel()
     }
@@ -127,7 +134,8 @@ object AppMic {
             return
         }
         val d = dictation ?: Dictation(app).also { dictation = it }
-        d.process(samples, null, sparse = !heard, live = early) { outcome, err ->
+        val asNote = mode != Mode.DICTATE
+        d.process(samples, null, sparse = !heard, live = early, noteMode = asNote, plans = asNote) { outcome, err ->
             // When it couldn't finish, the rough draft is copied so nothing said is lost.
             val rough = draftText
             val copied = err != null && rough.isNotBlank()
@@ -138,6 +146,11 @@ object AppMic {
                 err == Dictation.TIMED_OUT -> { Haptics.play(app, Haptics.Kind.ERROR); toast(if (copied) "Timed out. The rough draft is copied, and it's on Home to try again." else "Timed out. It's on Home to try again.") }
                 err != null -> { Haptics.play(app, Haptics.Kind.ERROR); toast(if (copied) "$err The rough draft is copied." else err) }
                 outcome == null || outcome.text.isEmpty() -> toast("Didn't catch anything")
+                asNote -> {
+                    saveNote(outcome.text, if (mode == Mode.REMINDER) Plans.Kind.REMINDER else outcome.plan)
+                    Haptics.play(app, Haptics.Kind.DONE)
+                    outcome.warning?.let { toast(it) }
+                }
                 else -> {
                     app.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Tokalot", outcome.text))
                     Haptics.play(app, Haptics.Kind.DONE)
@@ -145,6 +158,18 @@ object AppMic {
                 }
             }
         }
+    }
+
+    /**
+     * Saves what was said as a note, like the Voice note tile does: a reminder or a list is worked out on the phone
+     * at once (so its alarm is set straight away), then the AI tidies it in the background (see [Reminders.refine]).
+     */
+    private fun saveNote(text: String, kind: Plans.Kind?) {
+        val made = kind?.let { Plans.local(it, text, java.time.ZonedDateTime.now()) }
+        val id = runCatching { Notes.add(app, made?.text?.ifEmpty { null } ?: text, plan = made?.plan) }.getOrNull()
+        if (id == null) { toast("Couldn't save to Notes"); return }
+        Reminders.refine(app, id, text, kind, made) { label -> main.post { runCatching { toast(label) } } }
+        toast(made?.let { Reminders.savedLabel(it) } ?: "Saved to Notes")
     }
 
     private fun toast(msg: String) = Toast.makeText(app, msg, Toast.LENGTH_LONG).show()
