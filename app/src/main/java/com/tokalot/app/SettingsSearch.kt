@@ -40,6 +40,7 @@ object SettingsSearch {
         "fast" to listOf("speed", "playback speed", "auto speed"), "slow" to listOf("speed", "playback speed", "auto speed"),
         "wpm" to listOf("auto speed aims"), "words" to listOf("auto speed aims"),
         "summary" to listOf("summary length"), "whatsapp" to listOf("voice notes"), "note" to listOf("voice notes", "note phrases"),
+        "donate" to listOf("typing diary"), "export" to listOf("typing diary"), "contribute" to listOf("typing diary"),
         "private" to listOf("privacy"), "privacy" to listOf("privacy"),
         "accessibility" to listOf("floating", "just the app", "keyboard"), "welcome" to listOf("floating", "just the app"),
         "transcribe" to listOf("just the app"), "transcription" to listOf("just the app"),

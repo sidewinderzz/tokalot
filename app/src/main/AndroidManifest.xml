@@ -218,5 +218,12 @@
             android:authorities="${applicationId}.kbimages"
             android:exported="false"
             android:grantUriPermissions="true" />
+
+        <!-- The typing data .zip the user shares by hand (see Donation): readable only by the app it's shared to. -->
+        <provider
+            android:name=".DonationProvider"
+            android:authorities="${applicationId}.donation"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

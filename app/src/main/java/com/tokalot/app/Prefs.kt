@@ -754,6 +754,10 @@ class Prefs(ctx: Context) {
     var kbNumberRow: Boolean
         get() = sp.safeBoolean("kb_number_row", false)
         set(v) = sp.edit().putBoolean("kb_number_row", v).apply()
+    /** The typing diary for donating (see TypingDiary): off until switched on; this phone only, not synced. */
+    var kbDonate: Boolean
+        get() = sp.safeBoolean("kb_donate", false)
+        set(v) = sp.edit().putBoolean("kb_donate", v).apply()
     /** Key calibration: watch where taps land on each letter (this phone only, not synced; see [TapCalibration]). */
     var kbCalWatch: Boolean
         get() = sp.safeBoolean("kb_cal_watch", true)
