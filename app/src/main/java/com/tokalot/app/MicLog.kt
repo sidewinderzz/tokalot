@@ -28,6 +28,7 @@ object MicLog {
     fun add(ctx: Context, line: String) {
         val app = ctx.applicationContext
         val text = "${stamp.format(Date())} $line"
+        Reports.step("mic button", line)
         io.execute {
             val list = lines ?: load(app).also { lines = it }
             list.addLast(text)

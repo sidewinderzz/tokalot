@@ -215,6 +215,7 @@ class Prefs(ctx: Context) {
             "keyboardSyncHabits" to "kb_sync_counts", "keyboardStrengthAuto" to "kb_strength_auto",
             "headsetMic" to "headset_mic", "headsetMicAll" to "headset_mic_all",
             "shellCommands" to "shell_commands", "shellCue" to "shell_cue",
+            "problemReports" to "problem_reports",
         )
 
         /** The keys here whose change is a change to the sync file (see [Sync.watch]). */
@@ -508,6 +509,7 @@ class Prefs(ctx: Context) {
             "headsetMic" to headsetMic,
             "headsetMicAll" to headsetMicAll,
             "shellCommands" to shellCommands,
+            "problemReports" to problemReports,
             "shellCue" to shellCue,
             "noteSummaryLevel" to noteSummaryLevel,
             "noteSpeed" to noteSpeed.toDouble(),
@@ -982,6 +984,15 @@ class Prefs(ctx: Context) {
         get() = if (sp.contains("reminder_lock_text")) sp.safeBoolean("reminder_lock_text", true)
             else !(stt == SttChoice.LOCAL && cleanup == CleanupChoice.OFF)
         set(v) = sp.edit().putBoolean("reminder_lock_text", v).apply()
+
+    /**
+     * Anonymous problem reports go to the developer (see Reports). Until it's set, it follows the privacy level:
+     * off for Most private (speech on the phone and no AI cleanup), on otherwise.
+     */
+    var problemReports: Boolean
+        get() = if (sp.contains("problem_reports")) sp.safeBoolean("problem_reports", true)
+            else !(stt == SttChoice.LOCAL && cleanup == CleanupChoice.OFF)
+        set(v) = sp.edit().putBoolean("problem_reports", v).apply()
 
     var notesBeta: Boolean
         get() = sp.safeBoolean("notes_beta", false)

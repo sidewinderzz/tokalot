@@ -6,6 +6,19 @@ the text of each GitHub release. Add a "## <versionName>" section, newest first,
 versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per change.
 -->
 
+## 1.77 · 2026-12-08
+- New layout: one tab per job. The tabs are Home, Notes, Keyboard and Words. Dictionary, Snippets and Style live together under Words, with chips at the top to switch between them.
+- Notes and Keyboard show when you use them. The welcome and Settings › Setup › What you use pick the way you talk into other apps (floating mic, Tokalot Keyboard or just the app) and whether you use Notes. Nothing is switched off or deleted by it.
+- Settings is the gear at the top right, one tap from every tab. Its pages are grouped under Dictation, Keyboard, Notes and App. The ☰ menu is gone: Word stats is the card on Home, and Send feedback is under Settings › About.
+- New: Record, Note and Reminder at the top of Home. Each records right in the app, so it works before the floating mic or the keyboard is set up. Note and Reminder save to Notes.
+- New: the Keyboard tab shows whether the keyboard is on, a box to try it, its main switches, and every look drawn as a real keyboard so you can see it before you pick it. The same pictures are in Settings › Keyboard.
+- Notes are out of beta. New installs start with Notes on; if you had them off, turn them on in Settings › Setup.
+
+## 1.76 · 2026-12-08
+- New: anonymous problem reports. When Tokalot crashes, Android stops it, or a dictation fails at a step (not just a lost connection), a short report goes to the developer: what broke and where in the app, the app and Android version and the phone model, and the last few app steps before it. Never your words, audio, notes, dictionary or keys. It's on unless your privacy level is Most private; switch it off with Send problem reports under Settings › Privacy.
+- New: Settings › Privacy › Sent reports shows every report sent from this phone, line by line.
+- New: Send to developer on the mic button log (Settings › Setup), so a log reaches the developer without sharing it by hand.
+
 ## 1.75 · 2026-12-08
 - Keyboard: space finishes a word you've started. When the sentence is plainly waiting for one word that begins with what you typed ("it was absol", "see you tomor"), that word is highlighted on the bar and space puts it in. Backspace right after gives you back what you typed. Needs Read the whole sentence; off at Gentle.
 - Keyboard: Read my taps is much bolder with garbled words. A word that is no word at all ("heatcup", "wormong", "meavecnpw") is now worked out from its taps and the sentence ("heat up", "working", "leave now"), also when it is the last word before a full stop, comma or question mark. Real words and names are as safe as before.
