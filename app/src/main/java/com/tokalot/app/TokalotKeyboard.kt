@@ -782,9 +782,9 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     }
 
     override fun onLayoutChanged() {
-        invalidateStrip(clearPredictions = true)
         val p = kv?.page ?: return
         if (p.kind != PageKind.LETTERS || p.unit <= 0f) return
+        invalidateStrip(clearPredictions = true)
         synchronized(LOCK) { ac?.centers = p.aimCenters() }
         glide?.setLayout(p.letterPixels(), p.unit, p.rowHeight)
         if (shown) showStrip()
