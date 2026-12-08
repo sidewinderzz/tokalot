@@ -21,6 +21,40 @@ class TypingHistory {
     companion object {
         const val MAX = 6000
 
+        /** At most this many words' counts are shared with the user's other devices. */
+        const val SHARED_MAX = 800
+        /** A word typed fewer times than this isn't shared: it may be a one-off or a slip. */
+        const val SHARED_MIN = 3
+
+        /** A count rounded down to 3, 5, 8, 12, 18, 27... so the shared numbers change rarely, not on every word typed. */
+        fun rounded(n: Int): Int {
+            var step = SHARED_MIN
+            while (true) {
+                val next = (step * 3 + 1) / 2
+                if (next > n) return step
+                step = next
+            }
+        }
+
+        /** Per word, the larger of the two counts. */
+        fun most(a: Map<String, Int>, b: Map<String, Int>): Map<String, Int> {
+            val out = HashMap(a)
+            for ((k, v) in b) if (v > (out[k] ?: 0)) out[k] = v
+            return if (out.size <= SHARED_MAX) out else out.entries.sortedByDescending { it.value }.take(SHARED_MAX).associate { it.key to it.value }
+        }
+
+        fun encodeShared(m: Map<String, Int>): String = org.json.JSONObject().also { o -> for (k in m.keys.sorted()) o.put(k, m.getValue(k)) }.toString()
+
+        fun decodeShared(json: String?): Map<String, Int> = runCatching {
+            val o = org.json.JSONObject(json ?: return emptyMap())
+            val out = HashMap<String, Int>()
+            for (k in o.keys()) {
+                val n = (o.opt(k) as? Number)?.toInt() ?: continue
+                if (n >= 1 && k.isNotBlank() && k.length <= 40 && !k.contains(' ')) out[k] = minOf(n, 100000)
+            }
+            out
+        }.getOrDefault(emptyMap())
+
         fun parse(text: String): TypingHistory {
             val h = TypingHistory()
             for (line in text.lineSequence()) {
@@ -57,6 +91,19 @@ class TypingHistory {
         if (n <= 1) map.remove(k) else map[k] = n - 1
     }
 
+    /**
+     * What goes in the sync file with "Sync my typing habits" on: how often each of the most typed words was
+     * typed, rounded (see [rounded]). Single words only: never what followed what, so no sentence can be read from it.
+     */
+    fun shared(): Map<String, Int> =
+        uni.entries.asSequence().filter { it.value >= SHARED_MIN && !it.key.contains(' ') && it.key.any { c -> c.isLetter() } }
+            .sortedByDescending { it.value }.take(SHARED_MAX).associate { it.key to rounded(it.value) }
+
+    /** Takes counts typed on the user's other devices: each word counts as typed at least that often here too. */
+    fun absorb(counts: Map<String, Int>) {
+        for ((w, n) in counts) if (n > (uni[w] ?: 0)) { uni[w] = n; changed = true }
+    }
+
     fun count(word: String) = uni[word] ?: 0
     fun pairCount(prev: String, word: String) = bi["$prev $word"] ?: 0
     fun tripleCount(prev2: String, prev: String, word: String) = tri["$prev2 $prev $word"] ?: 0
@@ -65,6 +112,13 @@ class TypingHistory {
     fun after(prev: String, n: Int): List<String> {
         val start = "$prev "
         return bi.entries.asSequence().filter { it.key.startsWith(start) && it.value >= 2 }
+            .sortedByDescending { it.value }.take(n).map { it.key.substring(start.length) }.toList()
+    }
+
+    /** The words most often typed after [prev2] then [prev] (at least twice), most often first. */
+    fun afterTwo(prev2: String, prev: String, n: Int): List<String> {
+        val start = "$prev2 $prev "
+        return tri.entries.asSequence().filter { it.key.startsWith(start) && it.value >= 2 }
             .sortedByDescending { it.value }.take(n).map { it.key.substring(start.length) }.toList()
     }
 

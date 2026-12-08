@@ -103,6 +103,7 @@ public sealed partial class App : Application
         var s = Settings.Current;
         // The light/dark probe has had the whole of Avalonia's start-up to finish; give it a moment more, then go on without it.
         try { themeProbe?.Wait(150); } catch { }
+        Reports.Init();
         Log($"Start {Updater.CurrentVersion} · {(Sh.IsWayland ? "wayland (through XWayland)" : "x11")} · {Sh.Desktop} · software={software}{softwareWhy} · {Environment.OSVersion}");
         // (the theme is logged once it is applied, below)
         ApplyLook();
@@ -110,6 +111,7 @@ public sealed partial class App : Application
         Dispatcher.UIThread.UnhandledException += (_, e) =>
         {
             Log("UI error: " + e.Exception);
+            Reports.Problem("ui", e.Exception);
             e.Handled = true;
         };
         TaskScheduler.UnobservedTaskException += (_, e) =>
@@ -118,6 +120,7 @@ public sealed partial class App : Application
             // Avalonia looks for a global-menu service that most desktops don't have; its "not found" is not a fault.
             if (e.Exception.ToString().Contains("com.canonical.AppMenu.Registrar")) return;
             Log("Task error: " + e.Exception);
+            Reports.Problem("task", e.Exception);
         };
         // Keys arrive from the keyring a moment after start-up, and a refused key changes the note under the key
         // fields: redraw the pages that show either (never one where the user may be half-way through typing).

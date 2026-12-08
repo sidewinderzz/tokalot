@@ -54,6 +54,8 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
          * the row, or the touch was taken away): the cursor and selection go back to where they were.
          */
         fun onSlideEnd(cancelled: Boolean)
+        /** The finger came off a backspace that was held down and repeating: the bar can catch up now. */
+        fun onDeleteHoldEnd()
         /** The bar: a suggestion's slot (0-2), [SLOT_MENU], [SLOT_MESSAGE] or [SLOT_CANCEL]. */
         fun onStrip(slot: Int)
         /** A suggestion on the bar was held. */
@@ -78,9 +80,10 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         private const val LONG_PRESS_MS = 380L
         private const val STRIP_LONG_MS = 500L
         private const val REPEAT_START_MS = 400L
-        private const val REPEAT_MS = 55L
         /** A slide along space or from backspace only starts this long after the touch, so a quick tap stays a tap. */
         private const val SLIDE_DELAY_MS = 200L
+        /** How far above backspace, in rows, the finger goes before a slide up picks everything. */
+        private const val DELETE_UP = 0.6f
     }
 
     // ------------------------------------------------------------------ what's shown
@@ -378,8 +381,18 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         val key = page.keyAt(x, y, spaceReach())
         if (key?.code != KeyCode.SPACE) return key
         val under = page.keyAt(x, y)
-        return if (under != null && under !== key && under.isLetter && letterMeant(under.code.toChar())) under else key
+        reachedOver = null
+        if (under == null || under === key || !under.isLetter) return key
+        if (letterMeant(under.code.toChar())) return under
+        reachedOver = under.code.toChar()
+        return key
     }
+
+    /**
+     * The letter the last touch down was on when the space bar's reach took it for a space, or null. What comes
+     * next can still show the letter was meant (see [TokalotKeyboard]), so the keyboard remembers it.
+     */
+    var reachedOver: Char? = null
 
     var heightScale = 1f
         set(v) { if (field != v) { field = v; requestLayout(); invalidate() } }
@@ -684,6 +697,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         var sliding = false   // space bar cursor slide
         var slideSteps = 0
         var deleting = false  // delete key word slide
+        var deleteUp = false  // delete key slid up: everything goes
         var deleteWords = 0
         var repeating = false
         var fired = false
@@ -698,13 +712,19 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     var glideEnabled = true
 
     private val longPress = Runnable { onLongPressTimeout() }
+    /** Backspace is held down and repeating: the bar stays quiet until the finger comes off. */
+    var deleteHeld = false
+        private set
+
     private val repeat = object : Runnable {
         override fun run() {
-            val p = pointers.values.firstOrNull { it.key?.code == KeyCode.DELETE && !it.deleting } ?: return
+            val p = pointers.values.firstOrNull { it.key?.code == KeyCode.DELETE && !it.deleting && !it.dead } ?: return
             p.repeating = true
             p.fired = true
+            deleteHeld = true
             listener.onKey(KeyCode.DELETE, 0f, 0f)
-            handler.postDelayed(this, REPEAT_MS)
+            // The longer it's held, the faster it goes.
+            handler.postDelayed(this, TextSteps.repeatDelay(SystemClock.uptimeMillis() - p.downAt))
         }
     }
 
@@ -767,6 +787,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
                     if (it.gliding) listener.onGlideEnd()
                     if (it.sliding || it.deleting) listener.onSlideEnd(cancelled = true)
                 }
+                if (deleteHeld) { deleteHeld = false; listener.onDeleteHoldEnd() }
                 handler.removeCallbacks(slideCheck)
                 pointers.clear()
                 menu = null
@@ -821,6 +842,18 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             p.gliding -> {
                 p.trail += x; p.trail += y
                 listener.onGlideMove(toPageX(x), toPageY(y))
+                invalidate()
+            }
+            // Slid up off backspace: everything in the text box is picked, and goes when the finger lifts.
+            // Coming back down onto the key keeps it all.
+            p.deleteUp -> if (y > pageY(key.y)) abandon(p)
+            key.code == KeyCode.DELETE && !p.deleting && abs(dy) > abs(dx) &&
+                y < pageY(key.y) - (pageY(key.y + key.h) - pageY(key.y)) * DELETE_UP -> {
+                p.deleting = true; p.deleteUp = true; p.fired = true
+                handler.removeCallbacks(longPress); handler.removeCallbacks(repeat)
+                deleteHeld = false
+                p.deleteWords = DELETE_ALL
+                listener.onDeleteSlide(DELETE_ALL, false)
                 invalidate()
             }
             (p.sliding || p.deleting) && strayed(key, y) -> abandon(p)
@@ -883,7 +916,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     private fun strayed(key: Key, y: Float) = y < pageY(key.y) - slideSlack || y > pageY(key.y + key.h) + slideSlack
 
     private fun abandon(p: Pointer) {
-        p.sliding = false; p.deleting = false
+        p.sliding = false; p.deleting = false; p.deleteUp = false
         p.dead = true; p.fired = true
         listener.onSlideEnd(cancelled = true)
         invalidate()
@@ -904,6 +937,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             p.gliding -> listener.onGlideEnd()
             p.sliding -> listener.onSlideEnd(cancelled = false)
             p.deleting -> listener.onDeleteSlide(p.deleteWords, true)
+            p.repeating -> { deleteHeld = false; listener.onDeleteHoldEnd() }
             !p.fired && !p.longDone -> fire(p)
         }
     }
@@ -988,15 +1022,19 @@ class KeyboardTheme(
         const val SUNSET = "sunset"
         const val OCEAN = "ocean"
         const val AURORA = "aurora"
+        /** Like the gradients, but one colour: the keyboard colour (by default the phone's Material You colour),
+         *  a little lighter and warmer on the left and deeper on the right. */
+        const val MATERIAL_GRADIENT = "material_gradient"
         val GRADIENTS = mapOf(
             SUNSET to intArrayOf(0xFFF2A93B.toInt(), 0xFFFF6F91.toInt(), 0xFF9B5DE5.toInt()),
             OCEAN to intArrayOf(0xFF2EC4C4.toInt(), 0xFF4C8DFF.toInt()),
             AURORA to intArrayOf(0xFF34C77B.toInt(), 0xFF2EC4C4.toInt(), 0xFFA77BFF.toInt()),
         )
-        val STYLES = listOf(MATERIAL, FLAT, CLASSIC, TINTED, SUNSET, OCEAN, AURORA, BORDERLESS, CONTRAST)
+        val STYLES = listOf(MATERIAL, MATERIAL_GRADIENT, FLAT, CLASSIC, TINTED, SUNSET, OCEAN, AURORA, BORDERLESS, CONTRAST)
         /** For the pickers: each style's name and a line on how it looks. */
         val STYLE_NAMES = listOf(
             MATERIAL to ("Material" to "A soft wash of the keyboard colour, stronger on shift, ⌫ and ?123, as on Pixel phones."),
+            MATERIAL_GRADIENT to ("Material gradient" to "Your keyboard colour (the phone's theme colour unless you pick one) as a gradient across the keyboard and its letters."),
             FLAT to ("Flat" to "Grey keys, flat, as on Gboard."),
             CLASSIC to ("Classic" to "Grey keys, softly raised with a light top edge and a gentle shadow."),
             TINTED to ("Tinted" to "Keys and background tinted with the keyboard colour, softly raised."),
@@ -1019,7 +1057,7 @@ class KeyboardTheme(
                     accent, onColor(accent), accentText, preview.toInt(), divider.toInt(),
                     if (dark) 0x40000000 else if (depth) 0x26000000 else 0x22000000, dark, borderless, depth,
                 )
-            GRADIENTS[style]?.let { stops ->
+            (GRADIENTS[style] ?: if (style == MATERIAL_GRADIENT) oneColourStops(accent) else null)?.let { stops ->
                 // The background a soft wash of the colours, keys a see-through layer over it, letters in the colours.
                 val base = if (dark) 0xFF17171A.toInt() else 0xFFFFFFFF.toInt()
                 val bg = IntArray(stops.size) { mix(stops[it], base, if (dark) 0.22f else 0.30f) }
@@ -1079,6 +1117,43 @@ class KeyboardTheme(
                     else t(0xFFE8EAED, 0xFFFFFFFF, 0xFFCDD1D6, 0xFFBDC1C6, 0xFF202124, 0xFF80868B, 0xFFFFFFFF, 0xFFC4C7CC, depth = depth)
                 }
             }
+        }
+
+        /** Three shades of one colour for [MATERIAL_GRADIENT]: the hue turned a little each way, lighter on the left,
+         *  deeper on the right. A grey or white keyboard colour stays grey. */
+        fun oneColourStops(c: Int): IntArray {
+            val (h, s, v) = hsv(c)
+            if (s < 0.12f) return intArrayOf(shade(h, s, (v + 0.15f).coerceAtMost(1f)), c, shade(h, s, v * 0.75f))
+            // Phone colours are fairly muted; lift them so the letters glow like Sunset's and Aurora's.
+            val sat = s.coerceAtLeast(0.6f); val bright = v.coerceAtLeast(0.85f)
+            return intArrayOf(
+                shade(h - 10f, sat * 0.85f, (bright + 0.12f).coerceAtMost(1f)),
+                shade(h, sat, bright),
+                shade(h + 12f, (sat * 1.1f).coerceAtMost(1f), bright * 0.82f),
+            )
+        }
+
+        private fun hsv(c: Int): Triple<Float, Float, Float> {
+            val r = (c shr 16 and 0xFF) / 255f; val g = (c shr 8 and 0xFF) / 255f; val b = (c and 0xFF) / 255f
+            val max = maxOf(r, g, b); val min = minOf(r, g, b); val d = max - min
+            val h = when {
+                d == 0f -> 0f
+                max == r -> 60f * (((g - b) / d) % 6f)
+                max == g -> 60f * ((b - r) / d + 2f)
+                else -> 60f * ((r - g) / d + 4f)
+            }
+            return Triple((h + 360f) % 360f, if (max == 0f) 0f else d / max, max)
+        }
+
+        private fun shade(hue: Float, s: Float, v: Float): Int {
+            val h = ((hue % 360f) + 360f) % 360f
+            val c = v * s; val x = c * (1 - kotlin.math.abs((h / 60f) % 2f - 1)); val m = v - c
+            val (r, g, b) = when ((h / 60f).toInt()) {
+                0 -> Triple(c, x, 0f); 1 -> Triple(x, c, 0f); 2 -> Triple(0f, c, x)
+                3 -> Triple(0f, x, c); 4 -> Triple(x, 0f, c); else -> Triple(c, 0f, x)
+            }
+            fun ch(f: Float) = ((f + m) * 255f).toInt().coerceIn(0, 255)
+            return (0xFF shl 24) or (ch(r) shl 16) or (ch(g) shl 8) or ch(b)
         }
 
         /** [a] mixed into [b]: [amount] 0 is all [b], 1 all [a]. */

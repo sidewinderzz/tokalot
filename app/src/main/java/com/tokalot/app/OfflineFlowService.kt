@@ -641,6 +641,34 @@ class OfflineFlowService : AccessibilityService() {
         return if (last.isPassword) Found.Password else Found.Box(last)
     }
 
+    /**
+     * The words on screen in the app being typed in, for the keyboard's "Read the conversation" (see
+     * [ScreenWords]): what the app's windows show as text, without what is in text boxes (the user's own
+     * typing) or password fields, at most [max] characters, the lowest on screen kept (the newest messages).
+     * Returns null when there is nothing to read. Nothing is kept here.
+     */
+    fun screenText(max: Int): String? {
+        val roots = (sequenceOf(runCatching { rootInActiveWindow }.getOrNull()) + runCatching { windows }.getOrDefault(emptyList()).asSequence()
+            .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }.map { runCatching { it.root }.getOrNull() })
+            .filterNotNull().filter { it.packageName != packageName }.distinctBy { it.windowId }.toList()
+        val parts = ArrayList<String>()
+        var nodes = 0
+        fun walk(n: AccessibilityNodeInfo, depth: Int) {
+            if (++nodes > 600 || depth > 40) return
+            if (n.isPassword || n.isEditable) return
+            if (n.isVisibleToUser) n.text?.toString()?.takeIf { it.isNotBlank() && it.length <= 2000 }?.let { parts += it }
+            for (i in 0 until n.childCount) runCatching { n.getChild(i) }.getOrNull()?.let { walk(it, depth + 1) }
+        }
+        for (r in roots) runCatching { walk(r, 0) }
+        if (parts.isEmpty()) return null
+        val sb = StringBuilder()
+        for (p in parts.asReversed()) {
+            if (sb.length + p.length + 1 > max) break
+            sb.insert(0, p + "\n")
+        }
+        return sb.toString().ifBlank { null }
+    }
+
     /** Tokalot's own screen is in front: its boxes have no use for the button. */
     private fun ownAppInFront(): Boolean {
         if (editing?.packageName == packageName) return true

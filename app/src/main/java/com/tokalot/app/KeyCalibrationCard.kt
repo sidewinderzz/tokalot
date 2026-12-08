@@ -23,6 +23,10 @@ internal fun MainActivity.keyCalibrationCard(col: LinearLayout) {
         CalState(cal.taps, cal.applied, cal.averages(), cal.canApply(), cal.measured())
     }
 
+    // Typing with one hand lands differently, so it has its own map, told apart by the rhythm of the taps (see Hands).
+    val one = TokalotKeyboard.calibration(this, oneHanded = true)
+    val (oneTaps, oneApplied, oneCanApply) = synchronized(one) { Triple(one.taps, one.applied.isNotEmpty(), one.canApply()) }
+
     card.addView(switchRow(
         "Learn where I tap",
         "On by default: watches in the background where your finger lands on each letter in words you meant.",
@@ -58,26 +62,32 @@ internal fun MainActivity.keyCalibrationCard(col: LinearLayout) {
         }, lp().margins(this, t = 12))
         body.addView(text("Dots: where you tap each letter on average (faint ones need more taps). Rings: where the key reacts now.", 13f, C.SUB), lp().margins(this, t = 6))
     }
+    if (oneTaps > 0) body.addView(text(
+        "One-handed typing has its own map: $oneTaps taps watched" + (if (oneApplied) ", calibrated." else if (oneCanApply) ", ready to calibrate." else ".") +
+            " The keyboard tells one hand from two by the rhythm of your taps and switches between the two maps by itself.", 13f, C.SUB), lp().margins(this, t = 6))
     val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
     fun button(v: android.view.View) {
         if (buttons.childCount > 0) buttons.addView(spacer(wDp = 8))
         buttons.addView(v)
     }
-    if (canApply) button(pill(if (applied.isEmpty()) "Calibrate" else "Update", filled = true) {
-        synchronized(cal) { cal.apply() }
+    if (canApply || oneCanApply) button(pill(if (applied.isEmpty() && !oneApplied) "Calibrate" else "Update", filled = true) {
+        if (canApply) synchronized(cal) { cal.apply() }
+        if (oneCanApply) synchronized(one) { one.apply() }
         TokalotKeyboard.calibrationChanged(this)
         toast("Keys calibrated to your typing")
         render()
     })
-    if (applied.isNotEmpty()) button(pill("Undo") {
+    if (applied.isNotEmpty() || oneApplied) button(pill("Undo") {
         synchronized(cal) { cal.reset(forget = false) }
+        synchronized(one) { one.reset(forget = false) }
         TokalotKeyboard.calibrationChanged(this)
         toast("Keys back to normal")
         render()
     })
-    if (taps > 0) button(pill("Start over") {
+    if (taps > 0 || oneTaps > 0) button(pill("Start over") {
         confirm("Forget every tap watched so far and put the keys back to normal?", "Start over") {
             synchronized(cal) { cal.reset(forget = true) }
+            synchronized(one) { one.reset(forget = true) }
             TokalotKeyboard.calibrationChanged(this)
             render()
         }

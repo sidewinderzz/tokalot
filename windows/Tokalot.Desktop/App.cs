@@ -88,6 +88,7 @@ public sealed class App : Application
             Shutdown();
             return;
         }
+        Reports.Init();
         Log($"Start {Updater.CurrentVersion} · render tier {System.Windows.Media.RenderCapability.Tier >> 16} · gpu={gpu} · {Environment.OSVersion}");
         C.Apply(s.Theme);
         Resources = Ui.MenuStyles();
@@ -96,9 +97,10 @@ public sealed class App : Application
         DispatcherUnhandledException += (_, e) =>
         {
             Log("UI error: " + e.Exception);
+            Reports.Problem("ui", e.Exception);
             e.Handled = true;
         };
-        TaskScheduler.UnobservedTaskException += (_, e) => { Log("Task error: " + e.Exception); e.SetObserved(); };
+        TaskScheduler.UnobservedTaskException += (_, e) => { Log("Task error: " + e.Exception); Reports.Problem("task", e.Exception); e.SetObserved(); };
 
         Controller = new Controller(Dispatcher);
         SetUpTray();
@@ -356,6 +358,7 @@ public sealed class App : Application
     public static void Log(string line)
     {
         try { File.AppendAllText(Paths.File("log.txt"), $"{DateTime.Now:u} {line}{Environment.NewLine}"); } catch { }
+        Reports.Step("log", line);
     }
 }
 
@@ -964,6 +967,7 @@ public sealed class Controller : IDisposable
         {
             var message = e is OperationCanceledException ? "Timed out" : e.Message;
             App.Log("Dictation failed: " + e);
+            Reports.DictationFailed("dictation", null, e, samples.Length / (double)Recorder.SampleRate);
             indicator.SetMode(IndicatorView.Mode.Idle);
             Sounds.Play(Sounds.Kind.Error);
             Say(message + " · the recording is in history" + await CopyDraft(), 4500);

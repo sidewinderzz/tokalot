@@ -37,17 +37,36 @@ import java.util.Locale
  */
 class MainActivity : Activity() {
 
+    /**
+     * The tab bar: one tab per job (dictating lands on Home, notes, the keyboard) plus Words for what shapes all of
+     * them. Notes and Keyboard only show for people who use them (see [visibleTabs]); Settings › Setup brings them back.
+     */
     enum class Tab(val label: String, val icon: Int) {
         HOME("Home", R.drawable.ic_home),
-        DICTIONARY("Dictionary", R.drawable.ic_book),
-        STYLE("Style", R.drawable.ic_style),
-        SNIPPETS("Snippets", R.drawable.ic_snippet),
-        NOTES("Notes", R.drawable.ic_note), // only while Voice notes (beta) is on
+        NOTES("Notes", R.drawable.ic_note), // while Notes is on (Settings › Setup)
+        KEYBOARD("Keyboard", R.drawable.ic_keyboard), // for people who use Tokalot Keyboard
+        WORDS("Words", R.drawable.ic_book), // Dictionary, Snippets and Style
+    }
+
+    /** The three pages on the Words tab, switched with the chips at its top. */
+    enum class WordsPage(val label: String) { DICTIONARY("Dictionary"), SNIPPETS("Snippets"), STYLE("Style") }
+
+    /** The Words tab's page. Kept while the app runs. */
+    var wordsPage = WordsPage.DICTIONARY
+
+    /** The tabs this person sees, in order. Home and Words always; Notes and Keyboard when they use them. */
+    fun visibleTabs(): List<Tab> = Tab.values().filter { t ->
+        when (t) {
+            Tab.NOTES -> prefs.notesBeta
+            Tab.KEYBOARD -> useMode() == UseMode.KEYBOARD || TokalotKeyboard.isCurrent(this)
+            else -> true
+        }
     }
 
     lateinit var prefs: Prefs
     private lateinit var content: FrameLayout
     private lateinit var headerLeft: FrameLayout
+    private lateinit var headerRight: FrameLayout
     private lateinit var nav: LinearLayout
     private var tab = Tab.HOME
     private var inSettings = false
@@ -93,6 +112,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         savedInstanceState?.let { s ->
             tab = Tab.values().getOrElse(s.getInt("tab")) { Tab.HOME }
+            wordsPage = WordsPage.values().getOrElse(s.getInt("wordsPage")) { WordsPage.DICTIONARY }
             inSettings = s.getBoolean("settings")
             SettingsScreen.page = s.getString("settingsPage")
             inStats = s.getBoolean("stats")
@@ -113,6 +133,7 @@ class MainActivity : Activity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putInt("tab", tab.ordinal)
+        outState.putInt("wordsPage", wordsPage.ordinal)
         outState.putBoolean("settings", inSettings)
         outState.putString("settingsPage", SettingsScreen.page)
         outState.putBoolean("stats", inStats)
@@ -146,10 +167,12 @@ class MainActivity : Activity() {
             setBackgroundColor(C.BG)
         }
 
-        // Header: menu/back on the left, logo centered.
+        // Header: back on the left (on inner pages), logo centered, Settings' gear on the right.
         val header = FrameLayout(this).apply { setPadding(dp(12), dp(8), dp(12), dp(8)) }
         headerLeft = FrameLayout(this)
         header.addView(headerLeft, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.START or Gravity.CENTER_VERTICAL))
+        headerRight = FrameLayout(this)
+        header.addView(headerRight, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.END or Gravity.CENTER_VERTICAL))
         val logo = row(
             BarsView(this).apply {
                 barColor = C.TEXT
@@ -450,7 +473,7 @@ class MainActivity : Activity() {
             body.addView(text(detail, 15f, C.SUB))
         }
         body.addView(text("Android shows a strong warning for every accessibility app, because the permission is powerful. Here's exactly what Tokalot does with it.", 15f))
-        body.addView(text("It's only for the floating mic button. Tokalot Keyboard and the app on its own work without it (Settings › Setup › How you use Tokalot).", 14f, C.SUB), lp().margins(this, t = 8))
+        body.addView(text("It's only for the floating mic button. Tokalot Keyboard and the app on its own work without it (Settings › Setup › What you use).", 14f, C.SUB), lp().margins(this, t = 8))
         point("What it's used for",
             "Noticing when your keyboard is open on a text box (to show the button), learning which app you're in (for its style), and typing your words into that box.")
         point("What it never does",
@@ -653,6 +676,17 @@ class MainActivity : Activity() {
             .apply { setMargins(dp(12), 0, dp(12), dp(12)) }
     }
 
+    /**
+     * Turns Notes on or off: the Notes tab, Note and Reminder on Home, and the Voice note tile. [askTile]: offer to add
+     * the tile to quick settings (not on the welcome, where a system popup would get in the way).
+     */
+    fun setNotes(on: Boolean, askTile: Boolean = true) {
+        prefs.notesBeta = on
+        StartTile.setNoteTile(this, on)
+        if (!on && prefs.shortcutAction == "note") prefs.shortcutAction = "off"
+        if (on && askTile) StartTile.requestAdd(this, NoteTile::class.java, "Voice note", R.drawable.ic_note)
+    }
+
     /** Opens Settings: the list of pages, or the page named [page] (one of SettingsScreen.PAGES). */
     fun openSettings(page: String? = null) {
         SettingsScreen.page = page
@@ -660,43 +694,36 @@ class MainActivity : Activity() {
         render()
     }
 
-    /** The ☰ menu: Settings first, then the places people go to most often from it. */
-    private fun mainMenu(anchor: View) {
-        val items = ArrayList<Pair<String, () -> Unit>>()
-        items += "Settings" to { openSettings() }
-        items += "Word stats" to { inStats = true; render() }
-        items += SettingsScreen.DATA to { openSettings(SettingsScreen.DATA) }
-        if (prefs.notesBeta) items += "Notes" to { tab = Tab.NOTES; render() }
-        items += "Send feedback" to {
-            runCatching { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/${Updater.REPO}/issues/new/choose"))) }
-            Unit
-        }
-        items += "About" to { openSettings("About") }
-        popupMenu(anchor, items, Gravity.START)
-    }
-
     /** Rebuilds the visible screen. Screens are cheap to build, so we just redraw. */
     fun render() {
-        if (tab == Tab.NOTES && !prefs.notesBeta) tab = Tab.HOME // the beta was switched off
+        if (tab !in visibleTabs()) tab = Tab.HOME // Notes switched off, or the keyboard no longer used
         if (inSettings || inStats || (tab != Tab.NOTES && tab != Tab.HOME)) finishDelete() // left the notes: Undo goes with them
         logoBars?.accentColor = C.visible(prefs.accent) // follows the button color picked in Settings
         inWelcome = WelcomeScreen.due(this)
+        WelcomeScreen.current = inWelcome
         headerLeft.removeAllViews()
+        headerRight.removeAllViews()
         val back = inSettings || inStats || openNote != null
-        val leftIcon = if (back) R.drawable.ic_back else R.drawable.ic_menu
-        if (!inWelcome) headerLeft.addView(icon(leftIcon, 28).apply {
+        if (!inWelcome && back) headerLeft.addView(icon(R.drawable.ic_back, 28).apply {
             setPadding(dp(10), dp(10), dp(10), dp(10))
             layoutParams = FrameLayout.LayoutParams(dp(48), dp(48))
-            contentDescription = if (back) "Back" else "Menu"
-            setOnClickListener { v ->
+            contentDescription = "Back"
+            setOnClickListener {
                 when {
                     inSettings && SettingsScreen.page != null -> { SettingsScreen.page = null; render() }
                     inSettings -> { inSettings = false; render() }
                     inStats -> { inStats = false; render() }
                     openNote != null -> { openNote = null; render() }
-                    else -> mainMenu(v)
                 }
             }
+        })
+        // Settings is one tap away from every tab.
+        if (!inWelcome && !back) headerRight.addView(icon(R.drawable.ic_settings, 26).apply {
+            setPadding(dp(11), dp(11), dp(11), dp(11))
+            layoutParams = FrameLayout.LayoutParams(dp(48), dp(48))
+            contentDescription = "Settings"
+            background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(C.RIPPLE), null, null)
+            setOnClickListener { openSettings() }
         })
         renderNav()
         // Keep the scroll position when redrawing the same screen (expanding an entry, download progress…).
@@ -710,10 +737,9 @@ class MainActivity : Activity() {
         val screen = if (inWelcome) WelcomeScreen(this).build() else if (inSettings) SettingsScreen(this).build() else if (inStats) StatsScreen(this).build()
         else if (note != null) NoteScreen(this, note, openNoteFind).also { noteScreen = it }.build() else when (tab) {
             Tab.HOME -> buildHome()
-            Tab.DICTIONARY -> DictionaryScreen(this).build()
-            Tab.STYLE -> StyleScreen(this).build()
-            Tab.SNIPPETS -> SnippetsScreen(this).build()
             Tab.NOTES -> NotesScreen(this).build()
+            Tab.KEYBOARD -> KeyboardTab(this).build()
+            Tab.WORDS -> WordsScreen(this).build()
         }
         content.addView(screen)
         if (pendingDelete != null) content.addView(undoBar())
@@ -732,8 +758,7 @@ class MainActivity : Activity() {
     private fun renderNav() {
         nav.removeAllViews()
         nav.visibility = if (inWelcome || inSettings || inStats || openNote != null) View.GONE else View.VISIBLE
-        for (t in Tab.values()) {
-            if (t == Tab.NOTES && !prefs.notesBeta) continue
+        for (t in visibleTabs()) {
             val active = t == tab
             val iconBox = FrameLayout(this).apply {
                 background = if (active) rounded(C.NAV_ACTIVE, 100) else null
@@ -956,11 +981,13 @@ class MainActivity : Activity() {
             col.addView(banner, lp().margins(this, b = 12))
         }
 
+        // Record, Note and Reminder at the top: Home is where every job starts. While one is going, its card shows
+        // instead, with Stop and the words so far.
+        val firstTry = History.all(this).isEmpty()
+        if (AppMic.state == AppMic.State.IDLE) col.addView(actionRow(firstTry), lp().margins(this, b = 12))
+        else col.addView(recordCard(), lp().margins(this, b = 16))
         needsYouCard()?.let { col.addView(it, lp().margins(this, b = 16)) }
         if (!prefs.keyboardNewsSeen && setupComplete()) col.addView(keyboardNewsCard(), lp().margins(this, b = 16))
-        // Nothing dictated yet: offer a first try right here, in every mode, since the mic button or keyboard may not be set up yet.
-        val firstTry = History.all(this).isEmpty()
-        if (useMode() == UseMode.APP || AppMic.state != AppMic.State.IDLE || firstTry) col.addView(recordCard(firstTry && useMode() != UseMode.APP), lp().margins(this, b = 16))
 
         // This month at a glance. Not until there's something to count: a row of zeros says nothing to someone new.
         if (!firstTry) col.addView(statsCard(), lp().margins(this, b = 16))
@@ -1014,6 +1041,24 @@ class MainActivity : Activity() {
      * tap Stop, and the words show up below with the other dictations. The timer ticks while it records.
      * [firstTry]: shown to someone who hasn't dictated yet and uses the mic button or keyboard, as a first try in the app.
      */
+    /**
+     * Home's actions: Record (a dictation, copied and saved on Home) and, with Notes on, Note and Reminder (saved to
+     * Notes). They record right here in the app, so they work without the floating mic or the keyboard set up.
+     */
+    private fun actionRow(firstTry: Boolean): View {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val buttons = FlowRow(this, dp(8))
+        buttons.addView(pill("Record", R.drawable.ic_mic, filled = true) { AppMic.toggle(this, AppMic.Mode.DICTATE) })
+        if (prefs.notesBeta) {
+            buttons.addView(pill("Note", R.drawable.ic_note) { AppMic.toggle(this, AppMic.Mode.NOTE) })
+            buttons.addView(pill("Reminder", R.drawable.ic_bell) { AppMic.toggle(this, AppMic.Mode.REMINDER) })
+        }
+        box.addView(buttons, lp())
+        if (firstTry) box.addView(text("Tap Record and say a sentence. It shows up below, ready to copy." +
+            (if (setupComplete()) "" else " The mic in other apps comes once setup is done."), 14f, C.SUB), lp().margins(this, t = 4, l = 4))
+        return box
+    }
+
     private fun recordCard(firstTry: Boolean = false): View {
         val c = card(18)
         val sub = text("", 14f, C.SUB)
@@ -1026,7 +1071,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             addView(text(when (AppMic.state) {
                 AppMic.State.IDLE -> if (firstTry) "Try your first dictation" else "Record"
-                AppMic.State.RECORDING -> "Listening…"
+                AppMic.State.RECORDING -> when (AppMic.mode) { AppMic.Mode.NOTE -> "Listening for a note…"; AppMic.Mode.REMINDER -> "Listening for a reminder…"; else -> "Listening…" }
                 AppMic.State.WORKING -> "Transcribing…"
             }, 17f))
             addView(sub)
@@ -1050,7 +1095,7 @@ class MainActivity : Activity() {
         when (AppMic.state) {
             AppMic.State.IDLE -> sub.text = if (firstTry) "Tap Record and say a sentence. It shows up below, ready to copy." +
                 (if (setupComplete()) "" else " The mic button in other apps comes once setup is done.") else "Talk, then tap Stop. The text is copied and saved below. Or share a voice message or audio file to Tokalot."
-            AppMic.State.WORKING -> sub.text = "The text is copied when it's ready."
+            AppMic.State.WORKING -> sub.text = if (AppMic.mode == AppMic.Mode.DICTATE) "The text is copied when it's ready." else "It goes into Notes when it's ready."
             AppMic.State.RECORDING -> {
                 val tick = object : Runnable {
                     override fun run() {
@@ -1144,7 +1189,7 @@ class MainActivity : Activity() {
         val words = prefs.suggestedWords
         if (words.isNotEmpty()) {
             items += Item(if (words.size == 1) "You spelled out “${words[0]}”" else "You spelled out ${words.size} words",
-                "Add to your dictionary so it's spelled right next time", false) { tab = Tab.DICTIONARY; render() }
+                "Add to your dictionary so it's spelled right next time", false) { tab = Tab.WORDS; wordsPage = WordsPage.DICTIONARY; render() }
         }
         if (items.isEmpty()) return null
         val c = card()

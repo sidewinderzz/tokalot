@@ -288,6 +288,11 @@ internal static class Shots
         Check("ordinary cleanup and real lists are not", !TextTools.AddedText(said, said) && !TextTools.AddedText("eggs milk bread", "- Eggs\n- Milk\n- Bread")
             && !TextTools.AddedText("we have three options option one we fix it ourselves option two we call the dealer option three we wait until spring", "We have three options:\n1. We fix it ourselves\n2. We call the dealer\n3. We wait until spring"));
 
+        // A list the model wrote with backslash-n gets real line breaks, but code with a spoken backslash keeps it.
+        Check("escaped line breaks become real ones", TextTools.RealLineBreaks("we have two options item one go to town item two eat food", "We have two options:\\n1. Go to town\\n2. Eat food") == "We have two options:\n1. Go to town\n2. Eat food"
+            && TextTools.RealLineBreaks("print hi backslash n", "print(\"hi\\n\")") == "print(\"hi\\n\")"
+            && TextTools.RealLineBreaks("hi there", "Hi\nthere") == "Hi\nthere");
+
         // Quick mode: what may skip the AI cleanup.
         bool Q(string t, bool snip = false, string style = "CASUAL", string cat = "OTHER", string custom = "") => TextTools.NothingToFix(t, snip, style, cat, custom);
         Check("quick: a short clean sentence skips", Q("Can you send me the report by Friday?") && Q("Sounds good, see you then.", cat: "MESSAGING") && Q("Fix the login bug first thing tomorrow.", cat: "AI_CODE", custom: Catalog.DefaultInstructions) == false);

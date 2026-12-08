@@ -272,7 +272,7 @@ public static class Sync
         "stt", "cleanup", "sttModels", "cleanupModels", "autoStop", "quickSkip", "liveStt", "liveWords", "weakSignal", "autoLanguage",
         "polish", "sounds", "soundSet", "theme", "accent", "learnWords", "learnedWords", "dismissedWords", "keyboardLearned", "notesBeta",
         "indicatorStyle", "showIdleIndicator", "appOverrides", "noteSkipSilence", "noteSkipUms", "noteSummaryLevel", "noteSpeed",
-        "noteAutoSpeed", "noteTargetWpm", "shellCommands", "shellCue",
+        "noteAutoSpeed", "noteTargetWpm", "shellCommands", "shellCue", "problemReports",
     };
 
     private static readonly string[] Themes = { "system", "light", "dark" };
