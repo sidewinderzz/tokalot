@@ -1,5 +1,8 @@
 **Beta.** This is the first Linux build of Tokalot. It is a port of the Windows app with the same pages, settings and dictation pipeline.
 
+## New in 0.26.0
+
+- Fixed: a dictated list ("option one... option two...") could be pasted as one line with \n in it, like "options:\n1. Go to town". Each item now goes on its own line again.
 ## New in 0.25.0
 
 - The ⓘ buttons next to switches (How sync works, Connect an AI assistant) are just the icon now, without a circle around them.

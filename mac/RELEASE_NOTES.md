@@ -2,6 +2,9 @@
 
 **Mac testers wanted:** if you try it, please comment on the ["Mac testers wanted" issue](https://github.com/sidewinderzz/tokalot/issues/6), even if everything works.
 
+## New in 0.22.0
+
+- Fixed: a dictated list ("option one... option two...") could be pasted as one line with \n in it, like "options:\n1. Go to town". Each item now goes on its own line again.
 ## New in 0.21.0
 
 - The ⓘ buttons next to switches (How sync works, Connect an AI assistant) are just the icon now, without a circle around them.

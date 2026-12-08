@@ -6,6 +6,9 @@ the text of each GitHub release. Add a "## <versionName>" section, newest first,
 versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per change.
 -->
 
+## 1.75 · 2026-12-08
+- Fixed: a dictated list ("option one... option two...") could come out as one line with \n in it, like "options:\n1. Go to town". Each item now goes on its own line again.
+
 ## 1.74 · 2026-12-07
 - New: smart autocorrect. A small language model on the phone now reads the whole sentence, so the keyboard picks the word that fits, not just the nearest one, and guesses the next word much better. Nothing you type leaves the phone for it. Switch it off with Read the whole sentence under Settings › Keyboard › Smart autocorrect.
 - New: Fix earlier words. A word that turns out wrong once you type on ("I need to by a new phone") is changed to the one you meant, with a flash where the app shows one and Undo on the bar. Undo leaves that word alone for the rest of the text box, and a fix you undo twice is no longer made.

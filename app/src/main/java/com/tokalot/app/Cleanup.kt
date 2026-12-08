@@ -113,7 +113,7 @@ object Cleanup {
     private fun formattingRules(bullet: String): List<String> = listOf(
         "- Formatting (like a careful writer would type it; applies in every style, but only when the speech calls for it, so short messages stay plain sentences):",
         "  - Lists: when the user introduces several items and walks through them, end the intro with a colon and put each item on its own line. Use a numbered list (1. 2. 3.) when they count or sequence the items (\"one... two... three\", \"first... second... finally\", \"step one\", \"option one... option two\", \"number one\") or when order matters (steps, rankings, priorities). Use a bulleted list starting each line with \"BULLET\" when the items have no order but are said as separate points (\"a few things...\", \"bullet point...\", or three or more longer phrases in a row). Drop the spoken markers once they become list numbers. Capitalize each item (unless the style is all lowercase); end an item with a period only if it is a full sentence. Text after the list starts a new paragraph.",
-        "  - Example: \"we have three options option one we fix it ourselves option two we call the dealer option three we wait until spring\" becomes \"We have three options:\\n1. We fix it ourselves\\n2. We call the dealer\\n3. We wait until spring\"",
+        "  - Example: \"we have three options option one we fix it ourselves option two we call the dealer option three we wait until spring\" becomes these four lines, with real line breaks (never the two characters backslash and n):\nWe have three options:\n1. We fix it ourselves\n2. We call the dealer\n3. We wait until spring",
         "  - Not a list: numbers that are quantities (\"I have one cat and two dogs\") or a short series inside a sentence (\"grab eggs, milk and bread\").",
         "  - Also not a list: asking for several things without saying what they are (\"give me three different designs\", \"list a few options\"). That stays a sentence. A list only ever holds items the user spoke; never write items of your own.",
         "  - Parentheses: when the user adds a side note mid-sentence (a clarification, an example, what an abbreviation stands for, an \"or whatever it's called\" remark), put it in parentheses. Example: \"the big conference room the one on the second floor is booked\" becomes \"The big conference room (the one on the second floor) is booked.\" Use an em dash instead for a sharp interruption or emphasis. Keep plain commas when the sentence just flows.",
@@ -148,7 +148,7 @@ object Cleanup {
         val inTok = reply.inTokens
         val outTok = reply.outTokens
         if (shell != null) return Result(tidyShell(out), inTok, outTok)
-        val clean = tidy(out)
+        val clean = TextTools.realLineBreaks(text, tidy(out))
         // The model replied to the dictation instead of cleaning it. Failing here hands over to the backup, then basic cleanup.
         if (TextTools.addedText(text, clean)) throw java.io.IOException("it added words of its own, so they were left out")
         return Result(clean, inTok, outTok)
