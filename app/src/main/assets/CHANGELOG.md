@@ -6,6 +6,10 @@ the text of each GitHub release. Add a "## <versionName>" section, newest first,
 versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per change.
 -->
 
+## 1.79 · 2026-12-08
+- Keyboard: if the keyboard closes while you're dictating (scrolling the screen, the back button), the words now go into the same text box when they're ready. Before, they were copied to the clipboard and the rough draft stayed in the box, so you had to delete it and paste.
+- Keyboard: when you move to another text box mid-dictation, the rough draft is taken out of the first box even in apps that keep underlined text, and the clean words are copied for you to paste.
+
 ## 1.78 · 2026-12-08
 - New keyboard look: Material gradient. Like Sunset and Aurora, with a gradient background and coloured letters, but in one colour: your phone's theme colour (Material You), or the keyboard colour you pick. Find it in the Keyboard tab or the keyboard's own menu.
 - Keyboard: the bar predicts the word you are in the middle of from the whole sentence, not just from the letters. After "this is the best thing that could ever happ" it offers "happen", where it used to offer "help". Letters count as where your finger landed, so a slip early in a word no longer hides it. Space puts the predicted word in when the sentence clearly expects it.

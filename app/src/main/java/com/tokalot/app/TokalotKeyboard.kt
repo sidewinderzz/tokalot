@@ -573,16 +573,15 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
 
     override fun onFinishInput() {
         // Moving to another text box mid-dictation: the draft comes out of this one (it's still the current box here).
-        if (draftInBox) {
-            draftInBox = false
-            currentInputConnection?.let { it.setComposingText("", 1); it.finishComposingText() }
-        }
+        takeDraftOut()
+        boxOpen = false
         super.onFinishInput()
     }
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
         session++
+        boxOpen = true
         fixes.clear()
         endSlides()
         resetWord()
@@ -699,8 +698,10 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         shown = false
         OfflineFlowService.instance?.keyboardChanged()
         kv?.reset()
-        // Leaving the text box mid-dictation: the draft comes out of it, and the clean text is copied when it's ready.
-        dropDraft()
+        // The keyboard going away mid-dictation (scrolling, the back button) stops the recording. When the text
+        // box is still the one being typed in, the draft stays in it and the clean text replaces it there; only
+        // leaving the box takes the draft out, and then the clean text is copied when it's ready.
+        if (finishingInput) dropDraft()
         if (micState == Mic.RECORDING) stopMic()
         commitWord(count = false) // or the app keeps the word underlined; half typed, it isn't a word used
         endSlides()
@@ -2988,6 +2989,13 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     /** The text around the cursor when the mic started, to space the draft and fit the result. */
     private var draftBefore: String? = null
     private var draftAfter: String? = null
+    /** The draft as last put in the box, and where in the box it starts (-1 when not known). */
+    private var draftText = ""
+    private var draftAt = -1
+    /** A text box is being typed in, shown or not (from onStartInput to onFinishInput). */
+    private var boxOpen = false
+    /** The last draft taken out couldn't be found to take out (the app took it as typed text). */
+    private var draftLeft = false
 
     private fun startDraft(r: Recorder) {
         draft?.close()
@@ -2995,30 +3003,69 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         val ic = currentInputConnection
         draftBefore = ic?.getTextBeforeCursor(AROUND, 0)?.toString()
         draftAfter = ic?.getTextAfterCursor(AROUND, 0)?.toString()
+        draftText = ""
+        draftLeft = false
+        draftAt = ic?.getExtractedText(ExtractedTextRequest(), 0)
+            ?.let { if (it.selectionStart >= 0 && it.selectionStart == it.selectionEnd) it.startOffset + it.selectionStart else -1 } ?: -1
         draft = LiveDraft(this, r, dictation.newLive()) { showDraft(it) }.also { it.start() }
     }
 
     /** Puts the draft in the text box as underlined text, replacing the last one. */
     private fun showDraft(text: String) {
-        if (micState == Mic.IDLE || !shown || session != micSession || text.isBlank()) return
+        if (micState == Mic.IDLE || !boxOpen || session != micSession || text.isBlank()) return
         val ic = currentInputConnection ?: return
         val t = TextTools.pad(text, draftBefore?.lastOrNull(), draftAfter?.firstOrNull())
-        if (ic.setComposingText(t, 1)) draftInBox = true
+        if (ic.setComposingText(t, 1)) { draftInBox = true; draftText = t }
     }
 
     /** Takes the draft back out of the text box, and stops it. */
     private fun dropDraft() {
-        if (draftInBox) {
-            draftInBox = false
-            currentInputConnection?.let { it.setComposingText("", 1); it.finishComposingText() }
-        }
+        takeDraftOut()
         draft?.close()
         draft = null
     }
 
+    /**
+     * Takes the draft's words out of the text box. Some apps take underlined text as typed when the keyboard
+     * goes away or the screen is scrolled, so when the words are still there after the underlined part is
+     * cleared, they're found where the draft started and taken out too. Otherwise the clean text would land
+     * next to the rough draft (or be copied with the draft still in the box).
+     */
+    private fun takeDraftOut() {
+        if (!draftInBox) return
+        draftInBox = false
+        val ic = currentInputConnection ?: return
+        val t = draftText
+        ic.setComposingText("", 1)
+        ic.finishComposingText()
+        draftLeft = false
+        if (t.isBlank()) return
+        if (draftAfter?.startsWith(t) == true) return // the text after the cursor was the same words: can't tell
+        val et = ic.getExtractedText(ExtractedTextRequest(), 0)
+        val box = et?.text?.toString()
+        if (box == null) {
+            // The box can't be read: if the words are still just before the cursor, they're the draft.
+            if (ic.getTextBeforeCursor(t.length, 0)?.toString() == t && draftBefore?.endsWith(t) != true) ic.deleteSurroundingText(t.length, 0)
+            return
+        }
+        val at = when {
+            draftAt >= 0 && box.startsWith(t, draftAt - et.startOffset) -> draftAt - et.startOffset
+            else -> box.indexOf(t).takeIf { it >= 0 && box.indexOf(t, it + 1) < 0 && draftBefore?.contains(t) != true && draftAfter?.contains(t) != true } ?: -1
+        }
+        if (at < 0) {
+            // Left in place only when it's really still there (taken as typed) and can't be pinned down.
+            draftLeft = box.contains(t) && draftBefore?.contains(t) != true && draftAfter?.contains(t) != true
+            return
+        }
+        val start = et.startOffset + at
+        ic.setComposingRegion(start, start + t.length)
+        ic.setComposingText("", 1)
+        ic.finishComposingText()
+    }
+
     /** Leaves the draft in the text box as ordinary text. True when there was one to leave. */
     private fun keepDraft(): Boolean {
-        val had = draftInBox && shown && session == micSession
+        val had = draftInBox && boxOpen && session == micSession
         if (draftInBox) currentInputConnection?.finishComposingText()
         draftInBox = false
         draft?.close()
@@ -3031,10 +3078,12 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         lastTouch = SystemClock.uptimeMillis()
         spaceTyped = false
         val ic = currentInputConnection
-        // The keyboard closed, or moved to another text box, while the words were being worked on.
-        if (ic == null || !shown || session != micSession) {
+        // Moved to another text box (or none) while the words were being worked on. Only hiding the keyboard
+        // keeps the same box, and the words are typed into it as usual.
+        if (ic == null || !boxOpen || session != micSession) {
             getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Tokalot", text))
-            Toast.makeText(this, "Copied: $text", Toast.LENGTH_SHORT).show()
+            val left = if (draftLeft) " (paste it over the rough draft)" else ""
+            Toast.makeText(this, "Copied$left: $text", Toast.LENGTH_SHORT).show()
             return
         }
         commitWord()
