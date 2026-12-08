@@ -61,7 +61,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         private const val APPS_FILE = "keyboard_apps.txt"
         private const val DIARY_FILE = "keyboard_fixes.txt"
         /** The typing diary for donating (see [TypingDiary]): this phone only, kept only with its switch on. */
-        private var typing: TypingDiary? = null
+        private var typingLog: TypingDiary? = null
         private const val TYPING_FILE = "typing_diary.jsonl"
         /** A pause this long after a word, and the sentence is read again (see [proofread]). */
         private const val PROOF_MS = 1300L
@@ -86,9 +86,9 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         }
         /** The typing diary, loaded from its file (see [TypingDiary]). */
         fun typingDiary(ctx: Context): TypingDiary = synchronized(LOCK) {
-            typing ?: (runCatching {
+            typingLog ?: (runCatching {
                 File(ctx.noBackupFilesDir, TYPING_FILE).takeIf { it.exists() }?.readText()?.let { TypingDiary.parse(it) }
-            }.getOrNull() ?: TypingDiary()).also { typing = it }
+            }.getOrNull() ?: TypingDiary()).also { typingLog = it }
         }
         /** The typing diary by text box, for Settings (see [TypingDiary.groups]). */
         fun typingGroups(ctx: Context): List<TypingDiary.Group> = synchronized(LOCK) { typingDiary(ctx).groups() }
@@ -104,7 +104,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
             runCatching { File(ctx.noBackupFilesDir, TYPING_FILE).writeText(text) }
         }
         fun clearTypingDiary(ctx: Context) {
-            synchronized(LOCK) { typing?.clear() }
+            synchronized(LOCK) { typingLog?.clear() }
             File(ctx.noBackupFilesDir, TYPING_FILE).delete()
         }
         /** A donation round sentence was typed: what was asked for and what the box held (see [TypingDiary.round]). */
@@ -1088,7 +1088,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
                 forgetUse(c.corrected, c.prev, c.prev2)
                 fixes.remove(c.corrected)
                 if (personal) synchronized(LOCK) { learnLog?.undid(c.typed) }
-                if (donate) synchronized(LOCK) { typing?.undo(session, c.corrected, c.typed, diaryWords()) }
+                if (donate) synchronized(LOCK) { typingLog?.undo(session, c.corrected, c.typed, diaryWords()) }
                 synchronized(LOCK) {
                     // Left as typed for the rest of this text box, whatever comes after it.
                     sessionKeep += c.typed.lowercase()
@@ -1525,7 +1525,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         val entry = synchronized(LOCK) {
             if (personal && one) { history?.unused(from, null); history?.used(to, null) }
             if (fitApps) appStyle?.fixed(pkg)
-            if (donate) typing?.fix(session, from, to, why, diaryWords())
+            if (donate) typingLog?.fix(session, from, to, why, diaryWords())
             if (diary) fixLog?.add(System.currentTimeMillis(), pkg, from, to, why) else null
         }
         offer("Undo “$to”") {
@@ -1538,7 +1538,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
                 for (w in from.lowercase().split(' ')) sessionKeep += w
                 if (personal && one) { learnLog?.undid(from); history?.unused(to, null); history?.used(from, null) }
                 if (fitApps) appStyle?.undid(pkg)
-                if (donate) typing?.undo(session, to, from, diaryWords())
+                if (donate) typingLog?.undo(session, to, from, diaryWords())
                 fixLog?.undone(entry)
             }
             if (fitApps) fitApp()
@@ -3304,7 +3304,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
 
     private fun donateWord(typed: String, out: String, why: String?, sep: String) {
         val app = TypingDiary.kind(pkg, packageName)
-        synchronized(LOCK) { typing?.word(session, app, taps.toList(), typed, out, why, sep, oneHanded, diaryWords()) }
+        synchronized(LOCK) { typingLog?.word(session, app, taps.toList(), typed, out, why, sep, oneHanded, diaryWords()) }
         taps.clear()
         donated = true
     }
@@ -3314,12 +3314,12 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         if (!donate || !donated) return
         val ic = currentInputConnection ?: return
         val t = runCatching { ic.getTextBeforeCursor(600, 0)?.toString() }.getOrNull() ?: return
-        synchronized(LOCK) { typing?.text(session, TypingDiary.kind(pkg, packageName), t, diaryWords()) }
+        synchronized(LOCK) { typingLog?.text(session, TypingDiary.kind(pkg, packageName), t, diaryWords()) }
         donated = false
     }
 
     private fun saveTyping() {
-        val add = synchronized(LOCK) { typing?.taken() } ?: return
+        val add = synchronized(LOCK) { typingLog?.taken() } ?: return
         if (add.isEmpty()) return
         val file = File(noBackupFilesDir, TYPING_FILE)
         Thread {
