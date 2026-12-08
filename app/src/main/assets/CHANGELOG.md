@@ -6,6 +6,11 @@ the text of each GitHub release. Add a "## <versionName>" section, newest first,
 versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per change.
 -->
 
+## 1.81 · 2026-12-08
+- Keyboard: swipe typing reads the whole sentence, not just the shape. "To" and "too", or "the" and "there", draw the same line, so the words before now decide which one goes in. On our test sentences swipes come out right 95 times in 100 for a careful swipe (83 before) and 88 for a sloppy one (59 before).
+- Keyboard: a swiped word is looked at again once you swipe or type the next word or two. If what followed shows it was another of the swipe's words ("the is a problem"), it is changed with a quick flash and Undo on the bar. A word you picked from the bar is left alone.
+- Keyboard: a swipe that starts or ends a little off its first or last letter still finds the word, and each swipe is matched point by point, so slowing down at some letters and hurrying past others no longer throws it.
+
 ## 1.80 · 2026-12-08
 - Keyboard: you can now donate typing data to help make autocorrect better. Turn on Settings › Keyboard › Donate typing data, type as usual or take a 3-minute typing round, then Review and export makes a .zip you share yourself by text, email or Drive. It keeps where your taps land and what came of each word. Names, numbers, emails and links are masked first, nothing from password boxes is kept, and the app never sends it anywhere. It's off unless you turn it on.
 

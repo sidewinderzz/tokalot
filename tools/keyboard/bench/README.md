@@ -27,6 +27,8 @@ model and the second look at earlier words). `BOPTS="-Ddecoder=1"` adds the tap 
 | `twins <file>` | Sentences with its/it's, were/we're, well/we'll written right, then swapped | Right ones left alone, wrong ones put back |
 | `swap <file>` | Each sound-alike swapped for its partner | Fixed, offered, missed, other words touched |
 | `list <file>` | Each word alone | Words changed |
+| `swipe <file> <sigma> <cut> <seed> <reps>` | Each word of 2+ letters swiped on a phone-sized keyboard: the path goes through every letter's key, each point moved by noise (sigma in key widths), the whole swipe shifted a little, corners cut (`cut`, 0 to 0.25) | Right first time, on the bar (top 3), and with `lm`/`retro` right after the second look once the next words are in. `-Dwhy=1` explains each miss |
+| `lp "<words>" <w1,w2>` | Nothing | The sentence model's log-probability for each word after those words, and its top 8 |
 | `t "<sentence so far and letters>"` | One case | What space would do and the bar |
 
 ## Data
@@ -37,6 +39,11 @@ corpus), so it is under the repository's licence.
 - `chat.txt`: 128 short chat messages. `clean2.txt`: sentences with easily confused words used correctly.
 - `texting.txt`: texting short forms. `jargon.txt`: 174 technical words. `extra_abbr.txt`: more short forms.
 - `twins.txt`: its/it's, were/we're, well/we'll sentences.
+- `swipe_holdout.txt`: 89 everyday sentences written after the swipe constants were tuned and never used to tune them.
+
+Swipe numbers (2026-12-08, `lm`, 2 reps): `swipe data/swipe_holdout.txt 0.25 0.2 1 2` 95.0% right, 98.8% on the bar,
+96.7% after the second look; `0.4 0.25` (sloppy) 87.8%, 95.2%, 91.2%. The swipe engine before (FlorisBoard-style shape
+matching and word frequency only): 82.7% and 58.6% right, 92.1% and 70.8% on the bar.
 
 ## Tuning and testing are not yet separate
 

@@ -364,6 +364,10 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     /** It came from a swipe: the bar shows [glideWords], and a backspace takes all of it. */
     private var glided = false
     private var glideWords: List<String> = emptyList()
+    /** A swiped word kept for a second look once the words after it are in: its other readings, and what went in. */
+    private class GlideLook(val cands: List<Glide.Candidate>, val shown: String)
+    private val glideLooks = ArrayDeque<GlideLook>()
+    @Volatile private var glideGen = 0
     /** A swiped word wants a space before whatever word comes next (but not before punctuation). */
     private var phantomSpace = false
     /** A space was added after a picked suggestion; punctuation typed next takes its place. */
@@ -634,7 +638,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         main.removeCallbacks(proofTick)
         backGen++
         synchronized(LOCK) { sessionKeep.clear() }
-        recent.clear(); proofSeen.clear(); pieces.clear()
+        recent.clear(); proofSeen.clear(); pieces.clear(); glideLooks.clear()
         taps.clear(); donated = false
         reach = null
         hands.gap()
@@ -915,8 +919,10 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         if (glided || phantomSpace) {
             // A word typed after a swiped one starts with a space.
             val space = phantomSpace
+            val was = glided
             commitWord()
             if (space) ic.commitText(" ", 1)
+            if (was) swipeLookBack()
         }
         lastCorrection = null
         autoSpaced = false
@@ -1445,11 +1451,61 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     }
 
     /**
+     * Swiped words read again once the words after them are in: a swipe that came out as "the" in "the is
+     * nice" was "there". Each of the swipe's readings is scored with the words that followed, and a clearly
+     * better one goes in with a flash and Undo, as with [lookBack]. A word is looked at after one word and
+     * again after [Glide.RETHINK_AFTER], then let go.
+     */
+    private fun swipeLookBack() {
+        if (glideLooks.isEmpty()) return
+        val m = model
+        if (!smart || !fixBack || m == null) { glideLooks.clear(); return }
+        if (busy()) return
+        val ic = currentInputConnection ?: return
+        val before = ic.getTextBeforeCursor(SENTENCE_CHARS, 0)?.toString() ?: return
+        val text = before.trimEnd(' ', '.', '!', '?', ',')
+        val ended = text.length < before.trimEnd(' ').length
+        val spans = SentenceModel.spans(if (ended) text else before)
+        val gen = ++glideGen
+        val box = session
+        for (look in glideLooks.toList()) {
+            // Where it stands now: one of the last few words, with the words after it that came since.
+            var i = spans.size - 1
+            while (i >= 0 && i >= spans.size - 1 - Glide.RETHINK_AFTER && spans[i].word != look.shown) i--
+            if (i < 0 || i < spans.size - 1 - Glide.RETHINK_AFTER) { glideLooks.remove(look); continue }
+            val after = spans.subList(i + 1, spans.size).map { it.word }
+            if (after.isEmpty()) { if (ended) glideLooks.remove(look); continue }
+            val last = ended || after.size >= Glide.RETHINK_AFTER
+            if (last) glideLooks.remove(look)
+            val kept = synchronized(LOCK) { look.shown.lowercase() in sessionKeep }
+            if (kept) continue
+            val lead = spans.subList(0, i).map { it.word }
+            val span = spans[i]
+            reader.execute {
+                if (gen != glideGen) return@execute
+                val to = runCatching { Glide.rethink(look.cands, look.shown, lead, after, m, LOCK) }
+                    .onFailure { android.util.Log.w("TokalotKeyboard", "reading a swipe again failed", it) }.getOrNull() ?: return@execute
+                main.post {
+                    if (gen != glideGen || box != session || instance !== this || busy()) return@post
+                    val cased = when {
+                        to.any { it.isUpperCase() } -> to
+                        look.shown.length > 1 && look.shown.all { !it.isLetter() || it.isUpperCase() } -> to.uppercase()
+                        look.shown[0].isUpperCase() -> to.replaceFirstChar { it.uppercaseChar() }
+                        else -> to
+                    }
+                    if (fixEarlier(before.substring(span.start), look.shown, cased, "swipe")) glideLooks.remove(look)
+                }
+            }
+        }
+    }
+
+    /**
      * A word was just finished: the few words before it are read again now that there is more of the sentence
      * to go on, and one that is clearly a different word ("I need to by a new phone") is changed, with a flash
      * and Undo on the bar. Worked out off the main thread; dropped if the text has moved on.
      */
     private fun lookBack() {
+        swipeLookBack()
         val c = check ?: return
         if (!fixBack || busy()) return
         val ic = currentInputConnection ?: return
@@ -1951,7 +2007,9 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         }
         if (word.isNotEmpty()) {
             if (glided) {
-                // Another of the swipe's words: swapped in, still waiting for what comes next.
+                // Another of the swipe's words: swapped in, still waiting for what comes next. Picked by hand, so
+                // it isn't second-guessed.
+                glideLooks.removeLastOrNull()
                 word.setLength(0); word.append(s)
                 ic.setComposingText(s, 1)
                 showStrip()
@@ -2195,8 +2253,10 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         lastTouch = SystemClock.uptimeMillis()
         spaceTyped = false
         if (word.isNotEmpty()) {
+            val was = glided
             if (glided) commitWord() else endWord("", correct = true)
             glideSpace = true
+            if (was) swipeLookBack()
         } else {
             val b = ic.getTextBeforeCursor(1, 0)?.toString()
             glideSpace = !b.isNullOrEmpty() && !b[0].isWhitespace() && b[0] !in "([{\"'/@#“‘"
@@ -2217,15 +2277,20 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
             notice(if (loading) "Swipe typing is still loading its words. Try again in a moment." else "Swipe typing's word list didn't load", 3000)
             return
         }
-        val prev = prevWord(ic.getTextBeforeCursor(64, 0))
+        val m = if (smart) model else null
+        val before = ic.getTextBeforeCursor(if (m != null) SENTENCE_CHARS else 64, 0)
+        val prev = prevWord(before)
         // Says on the bar why nothing was typed, rather than nothing happening.
-        val found = try {
-            g.words(5, prev, if (personal) history else null, if (spokenHere) spoken else null, System.currentTimeMillis())
+        val cands = try {
+            // The sentence model under the lock (usually already worked out for the bar); the swipe itself outside it.
+            val next = if (m != null) synchronized(LOCK) { m.after(SentenceModel.sentence(before)) } else null
+            g.candidates(5, prev, if (personal) history else null, if (spokenHere) spoken else null, System.currentTimeMillis(), next)
         } catch (e: Throwable) {
             android.util.Log.e("TokalotKeyboard", "swipe failed", e)
             notice("Swipe didn't work (${e.javaClass.simpleName}: ${e.message?.take(40)})", 6000)
             return
         }
+        val found = cands.map { it.form }
         if (found.isEmpty()) { notice("Couldn't make out that swipe (${g.points} points)", 3000); return }
         val case: (String) -> String = when (k.shift) {
             KeyboardView.Shift.LOCKED -> { s -> s.uppercase() }
@@ -2249,6 +2314,11 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         glided = true
         glideWords = list
         phantomSpace = true
+        // Looked at again once the next word or two are in ("the" or "there", "to" or "too").
+        if (m != null && fixBack) {
+            glideLooks += GlideLook(cands, list[0])
+            while (glideLooks.size > 3) glideLooks.removeFirst()
+        }
         ic.setComposingText(word, 1)
         if (k.shift == KeyboardView.Shift.ON) k.shift = KeyboardView.Shift.OFF
         showStrip()
