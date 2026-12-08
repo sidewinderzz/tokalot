@@ -151,7 +151,7 @@ object TextTools {
      */
     fun addedText(input: String, output: String) = spoken(output) > spoken(input) * 1.25 + 5
 
-    private val ESCAPED_BREAK = Regex("""\\r?\\n""")
+    private val ESCAPED_BREAK = Regex("""(?:\\r)?\\n""")
     private val SAYS_BACKSLASH = Regex("""(?i)\\|\bback ?slash""")
 
     /**

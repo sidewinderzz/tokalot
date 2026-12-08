@@ -69,7 +69,7 @@ public static class TextTools
      */
     public static bool AddedText(string input, string output) => Spoken(output) > Spoken(input) * 1.25 + 5;
 
-    private static readonly Regex EscapedBreak = new(@"\\r?\\n");
+    private static readonly Regex EscapedBreak = new(@"(?:\\r)?\\n");
     private static readonly Regex SaysBackslash = new(@"(?i)\\|\bback ?slash");
 
     /**
