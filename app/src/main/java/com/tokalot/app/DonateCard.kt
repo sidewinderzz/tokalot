@@ -38,7 +38,13 @@ internal fun MainActivity.donateCard(col: LinearLayout) {
         prefs.kbDonate,
         more = "Names, numbers, email addresses and links are masked before anything is written, and nothing is kept from password or private boxes. " +
             "It stays on this phone (not synced, not backed up) and is never sent by the app: you see it, then share the file yourself. Needs Learn from my typing.",
-    ) { prefs.kbDonate = it; render() })
+    ) { on ->
+        prefs.kbDonate = on
+        // Switched off with something kept: offer to delete it too, so nothing is left behind by surprise.
+        if (!on && runCatching { TokalotKeyboard.typingGroups(this).isNotEmpty() }.getOrDefault(false))
+            confirm("Also delete what the typing diary kept so far?", "Delete") { TokalotKeyboard.clearTypingDiary(this); render() }
+        render()
+    })
     val body = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(20), dp(14), dp(16), dp(14))
