@@ -69,6 +69,8 @@ public sealed class Settings
     public bool Polish { get; set; }
     /** Synced between devices (Android: in Termux): dictating into a terminal turns what you say into a shell command (pasted, never run). */
     public bool ShellCommands { get; set; }
+    /** Anonymous problem reports go to the developer (see Reports). Synced; set when loaded if the file predates it. */
+    public bool? ProblemReports { get; set; }
     /** With Terminal commands on: only a dictation that starts with the word "shell" becomes a command; anything else is dictated normally. */
     public bool ShellCue { get; set; } = true;
     public bool Sounds { get; set; } = true;
@@ -259,6 +261,8 @@ public sealed class Settings
                         break;
                     }
                 }
+                // Problem reports came after the privacy levels: an older file follows its level (off for Most private).
+                current.ProblemReports ??= !(current.Stt == "LOCAL" && current.Cleanup == "OFF");
                 return current;
             }
         }

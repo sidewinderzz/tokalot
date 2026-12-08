@@ -2792,6 +2792,39 @@ public sealed partial class MainWindow : Window
             .ToArray()));
     }
 
+    /** Sent reports (every line of each one that left this computer) and Send to developer for the app's log. */
+    private void BuildReports(StackPanel col)
+    {
+        var sent = Reports.SentList();
+        var list = new StackPanel { IsVisible = false, Margin = new Thickness(0, 8, 0, 0) };
+        if (sent.Count == 0) list.Children.Add(Spaced(Ui.Text("Nothing has been sent from this computer. When Send problem reports is on, each report shows here with every line that went.", 13, C.Sub), 4, 0, 0, 0));
+        foreach (var r in sent)
+        {
+            var body = new Border
+            {
+                Background = C.Field, CornerRadius = new CornerRadius(14), Padding = new Thickness(12), MaxHeight = 320, IsVisible = false, Margin = new Thickness(0, 4, 0, 8),
+                Child = new ScrollViewer
+                {
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                    Content = new SelectableTextBlock { Text = r.Text, TextWrapping = TextWrapping.Wrap, FontSize = 11.5, Foreground = C.Sub, FontFamily = new FontFamily("monospace"), Margin = new Thickness(0, 0, 12, 0) },
+                },
+            };
+            list.Children.Add(Ui.List(Ui.LinkRow(r.Title, r.At.ToString("MMM d, h:mm tt", System.Globalization.CultureInfo.InvariantCulture), () => body.IsVisible = !body.IsVisible)));
+            list.Children.Add(body);
+        }
+        if (sent.Count > 0) list.Children.Add(Spaced(Ui.Button("Clear list", () => { Reports.ClearSent(); Render(); }), 0, 4, 0, 0));
+        col.Children.Add(Spaced(Ui.List(
+            Ui.LinkRow("Sent reports", sent.Count == 0 ? "None sent from this computer yet" : $"{sent.Count} sent from this computer. See every line.", () => list.IsVisible = !list.IsVisible),
+            Ui.LinkRow("Send the app log to the developer", "For a problem that's hard to explain: times, settings names and errors, never what you said", async () =>
+            {
+                if (!await Ui.Dialog(this, "Tokalot's log goes to the developer as an anonymous problem report: start-ups, timings, settings names and errors. Never what you said or pasted. You'll see it under Sent reports.", "Send", title: "Send the log?")) return;
+                var ok = await Reports.SendLog("App log", Reports.ReadLog());
+                await Ui.Dialog(this, ok ? "Log sent. Thank you!" : "Couldn't send it just now. Try again when you're online.", cancel: null);
+                if (ok) Render();
+            })), 0, 12, 0, 0));
+        col.Children.Add(list);
+    }
+
     private async void SetLevel(Privacy.Level l)
     {
         var days = Privacy.KeepDays(l);
@@ -2983,9 +3016,10 @@ public sealed partial class MainWindow : Window
         Section(col, "Privacy");
         col.Children.Add(Spaced(Ui.Text("A level sets everything below at once. Then change any switch you like: a change made here or on another page shows up here too.", 14, C.Sub), 4, 0, 0, 10));
         BuildPrivacy(col);
+        BuildReports(col);
         col.Children.Add(Spaced(Ui.Text("Keep recordings", 14, C.Sub), 4, 16, 0, 8));
         col.Children.Add(KeepList());
-        col.Children.Add(Spaced(Ui.Text("At every level there's no Tokalot account or server, your keys stay on this computer, and dictations go only to the services you picked.", 13, C.Sub), 4, 8, 0, 0));
+        col.Children.Add(Spaced(Ui.Text("At every level there's no Tokalot account, your keys stay on this computer, and dictations go only to the services you picked. Problem reports never include what you say.", 13, C.Sub), 4, 8, 0, 0));
 
         // --- Appearance
         Section(col, "Appearance");
@@ -3302,7 +3336,7 @@ public sealed partial class MainWindow : Window
             Ui.LinkRow("Source code", "github.com/sidewinderzz/tokalot", () => Open(Updater.RepoUrl)),
             Ui.LinkRow("Quit Tokalot", "", () => App.Current.Quit())), 0, 12, 0, 0));
         col.Children.Add(licenses);
-        col.Children.Add(Spaced(Ui.Text("Your recordings, history and keys stay on this computer. Dictations go only to the speech and cleanup services you chose, with your own keys. No Tokalot servers, accounts or tracking. The " + Host.Shortcut + " listener only watches for that shortcut; it never records your typing.", 13, C.Sub), 4, 12, 0, 0));
+        col.Children.Add(Spaced(Ui.Text("Your recordings, history and keys stay on this computer. Dictations go only to the speech and cleanup services you chose, with your own keys. No Tokalot accounts or tracking; problem reports, if on, are anonymous and never include your words. The " + Host.Shortcut + " listener only watches for that shortcut; it never records your typing.", 13, C.Sub), 4, 12, 0, 0));
 
         BuildPages(col);
     }

@@ -6,6 +6,11 @@ the text of each GitHub release. Add a "## <versionName>" section, newest first,
 versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per change.
 -->
 
+## 1.76 · 2026-12-08
+- New: anonymous problem reports. When Tokalot crashes, Android stops it, or a dictation fails at a step (not just a lost connection), a short report goes to the developer: what broke and where in the app, the app and Android version and the phone model, and the last few app steps before it. Never your words, audio, notes, dictionary or keys. It's on unless your privacy level is Most private; switch it off with Send problem reports under Settings › Privacy.
+- New: Settings › Privacy › Sent reports shows every report sent from this phone, line by line.
+- New: Send to developer on the mic button log (Settings › Setup), so a log reaches the developer without sharing it by hand.
+
 ## 1.75 · 2026-12-08
 - Fixed: a dictated list ("option one... option two...") could come out as one line with \n in it, like "options:\n1. Go to town". Each item now goes on its own line again.
 

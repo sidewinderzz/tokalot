@@ -1031,7 +1031,7 @@ class SettingsScreen(private val a: MainActivity) {
             addView(text("Mic button log", 17f))
             addView(text(MicLog.status(this@with), 14f, if (ServiceGuard.running() || !serviceEnabled()) C.SUB else C.WARN))
             addView(text("What the mic button saw and decided: when Android started or stopped it, and why the button showed or stayed hidden. App names and yes/no answers only, never anything you typed. It stays on this phone unless you share it.", 13f, C.SUB), lp().margins(this@with, t = 4))
-            addView(row(pill("View") { showMicLog() }, spacer(wDp = 8), pill("Share") { MicLog.share(this@with) }), lp().margins(this@with, t = 8))
+            addView(row(pill("View") { showMicLog() }, spacer(wDp = 8), pill("Share") { MicLog.share(this@with) }, spacer(wDp = 8), pill("Send to developer") { sendMicLog() }), lp().margins(this@with, t = 8))
         })
         col.addView(setup)
 
@@ -1194,9 +1194,13 @@ class SettingsScreen(private val a: MainActivity) {
             pv.addView(switchRow(s.title, s.note, s.isOn(prefs)) { on -> s.set(prefs, on); privacyChanged() })
         }
         col.addView(pv)
+        col.addView(card().apply {
+            val n = Reports.sent(this@with).size
+            addView(linkRow("Sent reports", if (n == 0) "None sent from this phone yet" else "$n sent from this phone. See every line.") { showSentReports() })
+        }, lp().margins(this, t = 12))
         col.addView(text("Keep recordings", 14f, C.SUB), lp().margins(this, t = 16, b = 8, l = 4))
         col.addView(keepCard())
-        col.addView(text("At every level there's no Tokalot account or server, your keys stay on this phone, and dictations go only to the services you picked.", 13f, C.SUB), lp().margins(this, t = 8))
+        col.addView(text("At every level there's no Tokalot account, your keys stay on this phone, and dictations go only to the services you picked. Problem reports never include what you say or type.", 13f, C.SUB), lp().margins(this, t = 8))
 
         // --- Appearance
         section(col, "Appearance")
@@ -1763,13 +1767,36 @@ class SettingsScreen(private val a: MainActivity) {
             startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/${Updater.REPO}")))
         })
         col.addView(links, lp().margins(this, t = 12))
-        col.addView(text("Your recordings, history and keys stay on this phone. Dictations go only to the speech and cleanup services you chose, with your own keys. No Tokalot servers, accounts or tracking.", 13f, C.SUB), lp().margins(this, t = 12, l = 4))
+        col.addView(text("Your recordings, history and keys stay on this phone. Dictations go only to the speech and cleanup services you chose, with your own keys. No Tokalot accounts or tracking. Problem reports, if on, are anonymous and never include your words.", 13f, C.SUB), lp().margins(this, t = 12, l = 4))
 
         pages(col)
         scroll(col)
     }
 
     /** A section's small heading. Its title is kept on the view, so [fold] can put the section in its category. */
+    /** Sends the mic button log as a problem report, after saying what goes. */
+    private fun sendMicLog() = with(a) {
+        sheet("Send the log to the developer?", text("The mic button log goes to the developer as an anonymous problem report: app names, times and yes/no answers, never anything you typed. You'll see it under Settings › Privacy › Sent reports.", 15f),
+            positive = "Send", negative = "Cancel") {
+            Reports.sendLog(this, "Mic button log", MicLog.read(this)) { ok -> toast(if (ok) "Log sent. Thank you!" else "Couldn't send it just now. Try again when you're online.") }
+        }
+    }
+
+    /** Every report sent from this phone, newest first; tap one to see exactly what went. */
+    private fun showSentReports() = with(a) {
+        val list = Reports.sent(this)
+        val fmt = java.text.SimpleDateFormat("MMM d, h:mm a", java.util.Locale.US)
+        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        if (list.isEmpty()) body.addView(text("Nothing has been sent from this phone. When Send problem reports is on, each report shows here with every line that went.", 15f, C.SUB))
+        list.forEach { r ->
+            body.addView(linkRow(r.title, fmt.format(java.util.Date(r.at))) {
+                sheet(r.title, text(r.text, 11f).apply { typeface = android.graphics.Typeface.MONOSPACE; setTextIsSelectable(true) }, negative = "Close")
+            })
+        }
+        sheet("Sent reports", body, negative = "Close", neutral = if (list.isEmpty()) null else "Clear list",
+            onNeutral = { Reports.clearSent(this); toast("List cleared") })
+    }
+
     /** The mic button log in a sheet: Share hands it to another app, Clear starts it afresh. */
     private fun showMicLog() = with(a) {
         val body = text(MicLog.read(this), 12f).apply {

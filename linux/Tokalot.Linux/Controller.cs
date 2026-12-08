@@ -530,6 +530,7 @@ public sealed class Controller : IDisposable
         {
             var message = e is OperationCanceledException ? "Timed out" : e.Message;
             App.Log("Dictation failed: " + e);
+            Reports.DictationFailed("dictation", null, e, samples.Length / (double)Recorder.SampleRate);
             indicator.SetMode(IndicatorView.Mode.Idle);
             Sounds.Play(Sounds.Kind.Error);
             Say(message + " · the recording is in history" + await CopyDraft(), 4500);

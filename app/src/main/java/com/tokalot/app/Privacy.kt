@@ -75,6 +75,8 @@ object Privacy {
             { it.reminderLockText }) { p, on -> p.reminderLockText = on },
         Switch("Terminal commands (beta)", "In Termux, what you say becomes a shell command. Sends your Android version, processor type and whether Termux:API is installed to your AI cleanup with the request.", setOf(Level.FULL),
             { it.shellCommands }) { p, on -> p.shellCommands = on },
+        Switch("Send problem reports", "When Tokalot crashes or a dictation fails, a short anonymous report goes to the developer: what broke and where, the app and Android version and the phone model. Never your words, audio, notes, dictionary or keys. See each one in Sent reports.", CLOUD,
+            { it.problemReports }) { p, on -> p.problemReports = on },
     )
 
     /** How long recordings are kept at each level, in days (see [Prefs.audioKeepDays]). */
