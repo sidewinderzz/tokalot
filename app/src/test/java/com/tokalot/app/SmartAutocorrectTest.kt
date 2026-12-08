@@ -53,6 +53,25 @@ class SmartAutocorrectTest {
         assertEquals("don't", "ok. well, don't go".substring(spans[1].start, spans[1].end))
     }
 
+    /** Space before the word is finished: the word the sentence is waiting for goes in. */
+    @Test fun spaceFinishesAnExpectedWord() {
+        val a = ac()
+        fun fix(sentence: String, typed: String, ac: Autocorrect = a): Autocorrect.Result {
+            val ctx = sentence.split(' ')
+            return ac.suggest(typed, ctx.last(), null, null, true, prev2 = ctx.getOrNull(ctx.size - 2), next = model.after(ctx))
+        }
+        assertEquals("absolutely", fix("it was", "absol").correction)
+        assertEquals(Autocorrect.Why.COMPLETE, fix("it was", "absol").why)
+        assertEquals("tomorrow", fix("see you", "tomor").correction)
+        assertEquals("doing", fix("what are you", "doi").correction)
+        // Not a word that is one already, not where nothing in particular is expected, not without the sentence, not at Gentle.
+        assertNull(fix("check the", "rep").correction)
+        assertNull(fix("i use the", "kub").correction)
+        assertNull(a.suggest("absol", "was", null, null, true).correction)
+        val gentle = ac().also { Strength.GENTLE.apply(it, null) }
+        assertNull(fix("it was", "absol", gentle).correction)
+    }
+
     @Test fun theSentenceDecidesBetweenCloseWords() {
         val a = ac()
         fun fix(sentence: String, typed: String): String? {

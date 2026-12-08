@@ -60,6 +60,8 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
     var swapLead = SWAP_LEAD
     /** Added to what a split into two words must score: more for a gentler autocorrect. */
     var splitEdge = 0f
+    /** How expected (log probability) the rest of a half-typed word must be for space to finish it; 0 switches it off. */
+    var completeMin = COMPLETE_MIN
     /**
      * Texting short forms are written out here ("u" becomes "you"): the app the user is typing in has a formal
      * style, and they haven't shown they write that way in it (see [AppStyle]).
@@ -93,7 +95,7 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
     object Why {
         const val SLIP = "slip"; const val SPELLING = "spelling"; const val SHORTCUT = "shortcut"; const val SPLIT = "split"
         const val SENTENCE = "sentence"; const val YOURS = "yours"; const val NAME = "name"; const val STYLE = "style"
-        const val BACK = "back"; const val SOUND = "sound"; const val SPACE = "space"
+        const val BACK = "back"; const val SOUND = "sound"; const val SPACE = "space"; const val COMPLETE = "complete"
 
         fun say(why: String?): String = when (why) {
             SLIP -> "a slip onto a nearby key"
@@ -107,6 +109,7 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
             BACK -> "the words after it showed what was meant"
             SOUND -> "a sound-alike that fits the sentence better"
             SPACE -> "a letter that landed on the space bar"
+            COMPLETE -> "the sentence was waiting for this word, and you had started it"
             else -> "it looked like a typo"
         }
     }
@@ -156,6 +159,10 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         const val DROP_MOST = 2.5f
 
         /** Most edits a word of this many letters can be corrected by. */
+        const val COMPLETE_MIN = -3.5f
+        /** ...and how common the finished word must be. */
+        const val COMPLETE_PROB = 110
+
         fun budget(n: Int) = when {
             n <= 1 -> 0f
             n == 2 -> 0.6f
@@ -450,14 +457,31 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         if (typed.length < 2) return null
         // Something new (a name, an app, a technical term) is as likely as a fairly rare word: a correction has
         // to be clearly likelier than that, or what was typed stays ("kotlin" isn't "kaolin", "venmo" isn't "venom").
-        val best = bestOther ?: return led(typed, typedForm)
+        // Space before the word is finished: where the sentence plainly expects one word that starts this way,
+        // that word goes in ("it was absol" and a space is "absolutely").
+        fun finished(): String? {
+            val n = next ?: return null
+            if (completeMin >= 0f || typed.length < 3 || !typed.all { it.isLetter() } || typed.drop(1).any { it.isUpperCase() }) return null
+            val ends = cands.filter { c ->
+                val f = words.form(c.id)
+                c.whole == null && f.length > typed.length && f[0].isLowerCase() && f.startsWith(lowerTyped) && words.prob(c.id) >= COMPLETE_PROB && !words.offensive(c.id)
+            }.mapNotNull { c -> n.logProb(words.form(c.id))?.let { words.form(c.id) to it } }.sortedByDescending { it.second }
+            val top = ends.firstOrNull() ?: return null
+            val lead = top.second - (ends.getOrNull(1)?.second ?: -20f)
+            // Expected outright, or (with more of it typed) merely likely and well ahead of any other ending.
+            val sure = top.second >= completeMin || typed.length >= 5 && top.second >= completeMin - 3.5f && lead >= 2f
+            if (!sure) return null
+            reason = Why.COMPLETE
+            return top.first
+        }
+        val best = bestOther ?: return finished() ?: led(typed, typedForm)
         val form = words.form(best.id)
         // A likely slip onto a common word, and never a lower-case word into a name or an abbreviation ("jk" isn't "HK").
         val near = best.whole!! <= closeEnough && best.wholeScore >= CLOSE_SCORE && !(typed[0].isLowerCase() && form[0].isUpperCase())
         // Said to be the sentence's doing when the model's lift is what carried it over the line.
         val lifted = prev != null && (next?.lift(form) ?: 0f) * LIFT >= 1.5f
         reason = if (lifted && !near) Why.SENTENCE else if (best.whole!! <= 1.05f) Why.SLIP else null
-        return if (near || best.wholeScore >= sureEnough) form else led(typed, typedForm)
+        return if (near || best.wholeScore >= sureEnough) form else finished() ?: led(typed, typedForm)
     }
 
     /**

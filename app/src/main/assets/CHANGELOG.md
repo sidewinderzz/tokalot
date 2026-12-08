@@ -7,6 +7,7 @@ versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per 
 -->
 
 ## 1.75 · 2026-12-08
+- Keyboard: space finishes a word you've started. When the sentence is plainly waiting for one word that begins with what you typed ("it was absol", "see you tomor"), that word is highlighted on the bar and space puts it in. Backspace right after gives you back what you typed. Needs Read the whole sentence; off at Gentle.
 - Keyboard: Read my taps is much bolder with garbled words. A word that is no word at all ("heatcup", "wormong", "meavecnpw") is now worked out from its taps and the sentence ("heat up", "working", "leave now"), also when it is the last word before a full stop, comma or question mark. Real words and names are as safe as before.
 - Fixed: a dictated list ("option one... option two...") could come out as one line with \n in it, like "options:\n1. Go to town". Each item now goes on its own line again.
 
