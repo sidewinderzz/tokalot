@@ -34,6 +34,10 @@ public sealed partial class MainWindow : Window
     public Page CurrentPage { get; private set; } = Page.Home;
 
     private readonly StackPanel nav = new() { Margin = new Thickness(14, 18, 14, 0) };
+    /** Settings, at the bottom of the sidebar. */
+    private readonly StackPanel navBottom = new() { Margin = new Thickness(14, 0, 14, 8) };
+    /** The Words item's page (Dictionary, Snippets or Style), so it opens where it was left. */
+    private Page wordsPage = Page.Dictionary;
     private readonly ScrollViewer scroller = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
     private readonly Border toast;
     private readonly TextBlock toastText;
@@ -382,8 +386,11 @@ public sealed partial class MainWindow : Window
         g.Children.Add(head);
         Grid.SetRow(nav, 1);
         g.Children.Add(nav);
-        Grid.SetRow(hint, 2);
-        g.Children.Add(hint);
+        var bottom = new StackPanel();
+        bottom.Children.Add(navBottom);
+        bottom.Children.Add(hint);
+        Grid.SetRow(bottom, 2);
+        g.Children.Add(bottom);
         return g;
     }
 
@@ -396,9 +403,12 @@ public sealed partial class MainWindow : Window
     private void RenderNav()
     {
         nav.Children.Clear();
-        void Item(Page p, string icon, string label)
+        navBottom.Children.Clear();
+        static bool IsWords(Page p) => p is Page.Dictionary or Page.Style or Page.Snippets;
+        void Item(Page p, string icon, string label, bool bottom = false)
         {
-            var active = p == CurrentPage || (p == Page.Home && CurrentPage == Page.Stats); // word stats open from Home
+            var active = p == CurrentPage || (p == Page.Home && CurrentPage == Page.Stats) // word stats open from Home
+                || (IsWords(p) && IsWords(CurrentPage));
             var row = Ui.Row(
                 Spaced(Icons.Get(icon, 22, C.Text), 0, 0, 12, 0),
                 Ui.Text(label, 15, C.Text, bold: active));
@@ -410,15 +420,24 @@ public sealed partial class MainWindow : Window
             b.OnEnter(() => { if (!active) b.Background = C.Hover; });
             b.OnLeave(() => { if (!active) b.Background = Brushes.Transparent; });
             b.OnClick(() => Go(p));
-            nav.Children.Add(Ui.Keys(b, () => Go(p), label));
+            (bottom ? navBottom : nav).Children.Add(Ui.Keys(b, () => Go(p), label));
         }
+        // One item per job, like the phone's tabs: Home, Notes (when on) and Words (Dictionary, Snippets and Style
+        // together). Settings sits at the bottom.
         Item(Page.Home, "home", "Home");
-        Item(Page.Dictionary, "book", "Dictionary");
-        Item(Page.Style, "style", "Style");
-        Item(Page.Snippets, "snippet", "Snippets");
         if (S.NotesBeta) Item(Page.Notes, "notes", "Notes");
-        nav.Children.Add(new Border { Height = 14 });
-        Item(Page.Settings, "settings", "Settings");
+        Item(wordsPage, "book", "Words");
+        Item(Page.Settings, "settings", "Settings", bottom: true);
+    }
+
+    /** The chips at the top of Words: Dictionary, Snippets and Style, the three things that shape how Tokalot writes. */
+    private void WordsChips(StackPanel col)
+    {
+        wordsPage = CurrentPage;
+        var row = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
+        foreach (var (p, label) in new[] { (Page.Dictionary, "Dictionary"), (Page.Snippets, "Snippets"), (Page.Style, "Style") })
+            row.Children.Add(TagChip(label, () => Go(p), CurrentPage == p));
+        col.Children.Add(row);
     }
 
     /** Full height of the current page (screenshot mode). */
@@ -451,9 +470,9 @@ public sealed partial class MainWindow : Window
         else switch (CurrentPage)
         {
             case Page.Home: BuildHome(col); break;
-            case Page.Dictionary: BuildDictionary(col); break;
-            case Page.Style: BuildStyle(col); break;
-            case Page.Snippets: BuildSnippets(col); break;
+            case Page.Dictionary: WordsChips(col); BuildDictionary(col); break;
+            case Page.Style: WordsChips(col); BuildStyle(col); break;
+            case Page.Snippets: WordsChips(col); BuildSnippets(col); break;
             case Page.Notes: BuildNotes(col); break;
             case Page.Settings: BuildSettings(col); break;
             case Page.Stats: BuildStats(col); break;
@@ -2537,6 +2556,15 @@ public sealed partial class MainWindow : Window
         ("About", new[] { "About" }),
     };
 
+    /** The list of pages grouped by job, as on the phone (Keyboard is phone only). A page missing here still shows, at the end. */
+    private static readonly (string? Group, string[] Pages)[] PageGroups =
+    {
+        (null, new[] { SetupPage }),
+        ("Dictation", new[] { SpeechPage, "Recording", "AI assistants" }),
+        ("Notes", new[] { NotesPage }),
+        ("App", new[] { PrivacyPage, "Appearance", "Sync & backup", StoragePage, "About" }),
+    };
+
     /** Screenshot mode shows every Settings page one after another, so the pictures cover everything. */
     private static readonly bool ShotMode = Environment.GetCommandLineArgs().Skip(1).FirstOrDefault() == "--screenshots";
 
@@ -2606,7 +2634,16 @@ public sealed partial class MainWindow : Window
             pageList.Children.Clear();
             if (settingsQuery.Trim().Length == 0)
             {
-                foreach (var (name, _) in shown) pageList.Children.Add(PageItem(name, name == settingsPage));
+                // Grouped by job under small headings, as on the phone. Setup stays on top on its own.
+                foreach (var (group, names) in PageGroups)
+                {
+                    var here = shown.Where(s => names.Contains(s.Name)).ToList();
+                    if (here.Count == 0) continue;
+                    if (group != null) pageList.Children.Add(Spaced(Ui.Label(group), 14, 16, 0, 4));
+                    foreach (var (name, _) in here) pageList.Children.Add(PageItem(name, name == settingsPage));
+                }
+                foreach (var (name, _) in shown.Where(s => !PageGroups.Any(g => g.Pages.Contains(s.Name))))
+                    pageList.Children.Add(PageItem(name, name == settingsPage));
                 return;
             }
             var hits = SettingsSearch.Find(settingsQuery, rows);
@@ -3080,7 +3117,7 @@ public sealed partial class MainWindow : Window
         Section(col, NotesPage);
         var notesRows = new List<Control>
         {
-            Ui.SettingRow("Voice notes (beta)", "A Notes page with the voice notes from your other devices (when sync is set up), and recordings you add here, like a WhatsApp voice message, transcribed into notes you can summarize.",
+            Ui.SettingRow("Notes", "A Notes page with the voice notes from your other devices (when sync is set up), and recordings you add here, like a WhatsApp voice message, transcribed into notes you can summarize.",
                 Ui.Switch(S.NotesBeta, v => { S.NotesBeta = v; S.Save(); Render(); })),
         };
         if (S.NotesBeta)

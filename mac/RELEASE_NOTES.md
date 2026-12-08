@@ -2,6 +2,12 @@
 
 **Mac testers wanted:** if you try it, please comment on the ["Mac testers wanted" issue](https://github.com/sidewinderzz/tokalot/issues/6), even if everything works.
 
+## New in 0.24.0
+
+- The sidebar is one item per job, like the phone's tabs: Home, Notes (when it's on) and Words. Dictionary, Snippets and Style live together under Words, with chips at the top to switch. Settings sits at the bottom of the sidebar.
+- Settings' pages are grouped under Dictation, Notes and App, with Setup on top.
+- Voice notes are out of beta: the switch is now just Notes, under Settings › Notes.
+
 ## New in 0.23.0
 
 - New: anonymous problem reports. When Tokalot crashes or a dictation fails at a step (not just a lost connection), a short report goes to the developer: what broke and where in the app, the app version, the operating system, and the last few log lines before it. Never your words, audio, notes, dictionary or keys. It's on unless your privacy level is Most private; switch it off with Send problem reports under Settings › Privacy.
