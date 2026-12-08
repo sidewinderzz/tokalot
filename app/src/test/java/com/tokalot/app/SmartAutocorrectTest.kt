@@ -251,6 +251,13 @@ class TapDecoderTest {
         read("what i was wanting to", "do with mj life")!!.let { assertEquals("mj", it.from); assertEquals("my", it.to) }
     }
 
+    @Test fun aLetterThatWasTheSpaceBar() {
+        read("can", "you turn the heatcup")!!.let { assertEquals("heatcup", it.from); assertEquals("heat up", it.to); assertEquals(Autocorrect.Why.SPACE, it.why) }
+        read("", "we should probably meavecnpw")!!.let { assertEquals("leave now", it.to) }
+        // A garbled word has less to prove than a real one, even as the last word.
+        read("it", "is not wormong")!!.let { assertEquals("wormong", it.from); assertEquals("working", it.to) }
+    }
+
     @Test fun goodTypingIsLeftAlone() {
         for (s in listOf("see you at the game", "i said hi to her", "we can go to the store", "thanks a lot for that", "plan b is to wait", "he is on the way now")) {
             val w = s.split(' ')

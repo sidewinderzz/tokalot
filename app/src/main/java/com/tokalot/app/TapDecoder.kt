@@ -60,7 +60,10 @@ class TapDecoder(private val words: KeyboardWords, private val model: SentenceMo
         /** Words tried for one stretch of taps. */
         private const val TRIES = 8
         /** A word no list knows, where it stands: this, and one more for each letter (a long one is less likely a word). */
-        private const val UNKNOWN = -10f
+        private const val UNKNOWN = -12f
+        private const val PER_LETTER = 1.3f
+        /** Where everything a reading changes is no word as it stands, it has this much less to prove: there is little to lose. */
+        private const val NO_WORD = 2f
         /** A space bar tap that was no key at all. */
         private const val STRAY = 1.3f
         /** A space bar tap that was a letter, or a letter tap that was the space bar, where the spot isn't known. */
@@ -217,6 +220,7 @@ class TapDecoder(private val words: KeyboardWords, private val model: SentenceMo
             }
         }
         val best = finished.firstOrNull() ?: return null
+        trace?.let { t -> finished.take(4).forEach { h -> t("   ${h.list().joinToString(" ")}  ${h.score}") } }
 
         // What stands in the text, as a reading of its own.
         val asShown = held { (0 until n).map { i ->
@@ -256,7 +260,8 @@ class TapDecoder(private val words: KeyboardWords, private val model: SentenceMo
         if (to.map { it.lowercase() } == from.map { it.lowercase() }) return null
         val gain = curScore - score(asShown)
         trace?.invoke("${from.joinToString(" ")} => ${to.joinToString(" ")} ($gain); first ${best.list().joinToString(" ")}")
-        if (gain < sure) return null
+        val garbled = (0 until n).all { i -> cur.any { it.piece == i && it.closes == i && it.lower == asShown[i].lower } || asShown[i].prob < 0 }
+        if (gain < sure - (if (garbled) NO_WORD else 0f)) return null
         // Only the words that differ are touched.
         var a = 0
         while (a < min(to.size, n) - 1 && to[a].equals(from[a], ignoreCase = true)) a++
@@ -276,7 +281,7 @@ class TapDecoder(private val words: KeyboardWords, private val model: SentenceMo
 
     /** How likely [c] is next, in natural-log units: the model's word, or a guess from how common the word is. */
     private fun lp(lm: SentenceModel.NextWords, c: Cand): Float =
-        lm.logProb(c.lower) ?: if (c.prob >= 0) -8f - (160 - c.prob).coerceAtLeast(0) / 12f else UNKNOWN - c.lower.length
+        lm.logProb(c.lower) ?: if (c.prob >= 0) -8f - (160 - c.prob).coerceAtLeast(0) / 12f else UNKNOWN - PER_LETTER * c.lower.length
 
     /** What a space bar tap costs read as the key at [center]: less the nearer it landed. */
     private fun asLetter(t: Tap, center: FloatArray): Float {

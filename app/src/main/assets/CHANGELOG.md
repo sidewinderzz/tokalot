@@ -20,6 +20,7 @@ versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per 
 - New: Send to developer on the mic button log (Settings › Setup), so a log reaches the developer without sharing it by hand.
 
 ## 1.75 · 2026-12-08
+- Keyboard: Read my taps is much bolder with garbled words. A word that is no word at all ("heatcup", "wormong", "meavecnpw") is now worked out from its taps and the sentence ("heat up", "working", "leave now"), also when it is the last word before a full stop, comma or question mark. Real words and names are as safe as before.
 - Fixed: a dictated list ("option one... option two...") could come out as one line with \n in it, like "options:\n1. Go to town". Each item now goes on its own line again.
 
 ## 1.74 · 2026-12-07
