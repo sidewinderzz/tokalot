@@ -53,6 +53,23 @@ class SmartAutocorrectTest {
         assertEquals("don't", "ok. well, don't go".substring(spans[1].start, spans[1].end))
     }
 
+    /** A digit among letters is a thumb one row too high, or one tap too many; real numbers stay as typed. */
+    @Test fun aStrayDigitIsASlip() {
+        val a = ac()
+        fun at(prev: String, typed: String) = a.suggest(typed, prev, null, null, true, next = model.after(prev.split(' ')))
+        assertEquals("then", at("i think", "th3n").correction)
+        assertEquals("send", at("can you", "s3nd").correction)
+        assertEquals("going", at("i am", "g0ing").correction)
+        // Offered only: a digit at the end, two letters, or a word the list has with its digit.
+        assertNull(at("i will be", "the1").correction); assertTrue("the" in at("i will be", "the1").shown)
+        assertNull(at("the", "d0g").correction); assertTrue("dog" in at("the", "d0g").shown)
+        assertNull(at("glass of", "h2o").correction)
+        assertNull(at("a new", "web3").correction)
+        assertNull(at("my", "mp3").correction)
+        assertNull(at("on the", "2nd").correction)
+        assertNull(at("see you", "b4").correction)
+    }
+
     /** A few pairs typed twice don't push what the sentence calls for off the next-word bar; a real habit still shows. */
     @Test fun habitsAndTheSentenceShareTheBar() {
         val ctx = "i would like to".split(' ')

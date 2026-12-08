@@ -12,6 +12,7 @@ versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per 
 - Keyboard: the next-word bar weighs your own habits and the sentence together. Before, three word pairs you had typed could fill the whole bar whatever the sentence said.
 - Keyboard: one or two letters in, the bar shows the words the sentence expects ("reset my pa" offers "password", "look forward to he" offers "hearing").
 - Keyboard: "its" and "it's", "were" and "we're", "well" and "we'll" are put right from the words that follow.
+- Keyboard: a number typed by mistake inside a word is read as the letter under it, or as one tap too many. "th3n" becomes "then" and "g0ing" becomes "going". A number at the start or end of a word ("web3", "4u"), or one the dictionary knows ("MP3"), is only offered on the bar, never changed.
 - Keyboard: a key press no longer waits behind the background reading of the sentence, and long sentences (over 24 words) no longer slow each word down.
 
 ## 1.77 · 2026-12-08

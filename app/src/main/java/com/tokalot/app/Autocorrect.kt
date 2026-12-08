@@ -178,6 +178,9 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         const val NEXT_THREE_MOST = 6f
         /** Reading the letters so far as the start of a word: how many of the model's words are tried, what a slip costs against likelihood, and how much slipping is allowed (each letter, and in all). */
         const val LIVE_TRIES = 6
+        /** Each digit and the letter under it on the keys; a word with a stray digit is put right only if at least this common. */
+        val DIGIT_ROW = mapOf('1' to 'q', '2' to 'w', '3' to 'e', '4' to 'r', '5' to 't', '6' to 'y', '7' to 'u', '8' to 'i', '9' to 'o', '0' to 'p')
+        const val DIGIT_PROB = 100
         /** Up to this many letters, the bar is in the model's order (see [suggest]). */
         const val LIVE_LEAD = 2
         const val LIVE_EDIT = 3f
@@ -251,6 +254,9 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
             val r = suggest(typed.lowercase(), prev, xs, ys, auto, prev2 = prev2, next = next)
             return Result(r.shown.map { it.uppercase() }, r.pick, r.known, r.nearest, r.why)
         }
+        // A number in the middle of a word is a thumb that went one row too high ("th3n" is "then": 3 sits over e),
+        // or one tap too many. Real numbers ("mp3", "web3", "2day", "covid19") are left alone below.
+        strayDigit(typed, prev, xs, ys, auto, autoCap, prev2, next)?.let { return it }
         val k = KeyboardWords.key(typed)
         val lowerTyped = typed.lowercase()
         val exact = words.formsOf(k)
@@ -330,6 +336,44 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         val nearest = cands.values.filter { it.whole != null && words.prob(it.id) >= KeyboardLearn.NEAR_PROB && !words.form(it.id).equals(typed, ignoreCase = true) }
             .minOfOrNull { it.whole!! } ?: Float.POSITIVE_INFINITY
         return Result(shown, if (pick >= 0 && pick < shown.size) pick else -1, known, nearest, if (pick >= 0) reason else null)
+    }
+
+    /**
+     * [typed] with one digit among two or more letters: read with the digit as the letter under it on the keys,
+     * and with the digit left out, and the better of the two offered. Put in by space only when the digit sits
+     * between letters, there are three letters or more and the word is a common one; a digit at either end is far more often meant ("web3", "4u").
+     */
+    private fun strayDigit(typed: String, prev: String?, xs: FloatArray?, ys: FloatArray?, auto: Boolean, autoCap: Boolean,
+                           prev2: String?, next: SentenceModel.NextWords?): Result? {
+        if (typed.count { it.isDigit() } != 1 || typed.count { it.isLetter() } < 2 || !typed.all { it.isLetterOrDigit() || it == '\'' }) return null
+        // One the list or the user knows ("H2O", "MP3", "4x4") is meant.
+        if (words.formsOf(KeyboardWords.key(typed)).isNotEmpty() || (history?.count(typed) ?: 0) > 0) return null
+        val i = typed.indexOfFirst { it.isDigit() }
+        val under = DIGIT_ROW[typed[i]] ?: return null
+        val inner = i > 0 && i < typed.length - 1 && typed[i - 1].isLetter() && typed[i + 1].isLetter()
+        val upper = typed.getOrNull(if (i > 0) i - 1 else i + 1)?.isUpperCase() == true && typed.count { it.isUpperCase() } > 1
+        fun coords(a: FloatArray?, drop: Boolean) = a?.takeIf { it.size == typed.length }?.let { c ->
+            if (drop) FloatArray(c.size - 1) { j -> c[if (j < i) j else j + 1] } else c.copyOf().also { it[i] = Float.NaN }
+        }
+        val tries = listOf(
+            (typed.substring(0, i) + (if (upper) under.uppercaseChar() else under) + typed.substring(i + 1)) to false,
+            typed.removeRange(i, i + 1) to true,
+        )
+        var best: Pair<String, Float>? = null
+        for ((w, drop) in tries) {
+            val r = suggest(w, prev, coords(xs, drop), coords(ys, drop), true, autoCap, prev2 = prev2, next = next)
+            val word = r.correction ?: if (r.known) w else continue
+            // Never shorter than the letters typed: "h1me" isn't "me".
+            if (KeyboardWords.key(word).length < typed.count { it.isLetter() }) continue
+            val id = words.formsOf(KeyboardWords.key(word)).maxByOrNull { words.prob(it) } ?: continue
+            val s = score(id, if (word == w) 0f else 0.6f, prev, word, prev2)
+            if (best == null || s > best.second) best = word to s
+        }
+        val (word, _) = best ?: return Result(listOf(typed), -1, false)
+        // Two letters and a digit is as likely a code ("h2o", "b2b") as a slip: offered, never put in.
+        val common = words.probOf(word) >= DIGIT_PROB && typed.count { it.isLetter() } >= 3
+        reason = Why.SLIP
+        return Result(listOf(typed, word), if (auto && inner && common) 1 else -1, false, why = if (auto && inner && common) Why.SLIP else null)
     }
 
     /**
