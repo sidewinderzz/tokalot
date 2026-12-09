@@ -399,6 +399,7 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
             own[same ?: w] = (own[same] ?: 0) + c
         }
         val out = ArrayList(own.entries.sortedByDescending { it.value }.map { it.key }.take(n))
+        words.pairNext(prev)?.forEach { if (out.size < n && out.none { o -> o.equals(it, ignoreCase = true) } && words.probOf(it) > 0 && offerable(it)) out += it }
         words.next(prev)?.forEach { if (out.size < n && out.none { o -> o.equals(it, ignoreCase = true) } && words.probOf(it) > 0) out += it }
         return out.take(n)
     }

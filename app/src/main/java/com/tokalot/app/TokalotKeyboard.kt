@@ -486,6 +486,12 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
                 // en_US_chat.txt (how common words are in conversation) is under CC BY-SA 4.0: see its first lines.
                 main.use { m -> app.assets.open("keyboard/en_US_extra.txt").bufferedReader().use { extra ->
                     app.assets.open("keyboard/en_US_chat.txt").bufferedReader().use { chat -> KeyboardWords.load(m, extra, chat) }
+                }.also { loaded ->
+                    // Word pairs from everyday sentences (Tatoeba, CC BY 2.0 FR): see tools/keyboard/make_pairs.py. Optional.
+                    runCatching {
+                        (runCatching { app.assets.open("keyboard/en_US_pairs.txt") }.getOrNull()
+                            ?: GZIPInputStream(app.assets.open("keyboard/en_US_pairs.txt.gz"))).bufferedReader().use { loaded.addPairs(it) }
+                    }.onFailure { android.util.Log.w("TokalotKeyboard", "word pairs didn't load", it) }
                 } }
             }.onFailure { android.util.Log.e("TokalotKeyboard", "word list didn't load", it) }.getOrNull()
             val h = runCatching {
