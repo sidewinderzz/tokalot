@@ -3,13 +3,16 @@
  * Copyright (C) 2025 The FlorisBoard Contributors, Licensed under the Apache License, Version 2.0
  * (http://www.apache.org/licenses/LICENSE-2.0). Ported to plain Kotlin for Tokalot and changed: scores
  * are added as log-probabilities, word frequency and the word before count in the ranking, ideal path
- * lengths are cached per layout, and the gesture is sampled at fewer points.
+ * lengths are cached per layout, the gesture is sampled at fewer points, and the best words get a second
+ * look at the order their letters are passed and where the swipe turns.
  * The method itself comes from Étienne Desticourt's write-up for AnySoftKeyboard
  * (https://github.com/AnySoftKeyboard/AnySoftKeyboard/pull/1870).
  */
 package com.tokalot.app
 
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -19,10 +22,13 @@ import kotlin.math.min
  * from key centre to key centre). The user's path is compared with the ideal path of each likely word in
  * two ways: by shape (both scaled to the same size, so a small or offset swipe still matches) and by
  * location (where on the keyboard it actually went). Those two closeness scores, plus how common the word
- * is and whether it often follows the word before, rank the words.
+ * is and whether it often follows the word before, rank the words. The best [SECOND_LOOK] are then checked
+ * two more ways: are the word's letters passed in order, and does every sharp turn land on one of them?
  *
  * Only words whose first and last letters are near where the swipe started and ended, and whose ideal
  * path is about as long as the swipe, are compared at all, which keeps it fast.
+ *
+ * The numbers below were fitted on real swipes (FUTO's swipe.futo.org data, MIT).
  */
 class Glide(private val words: KeyboardWords) {
     /** Key centres in pixels, by letter, and the size of a key. */
@@ -43,12 +49,25 @@ class Glide(private val words: KeyboardWords) {
         private const val MAX_POINTS = 500
         private const val SAMPLES = 64
         /** How far, in key widths, a swipe's length may be from a word's ideal length. */
-        private const val LENGTH_SLACK = 8.42f
-        private const val SHAPE_STD = 22.08f * SAMPLES / 200f * 0.7f // the original's figure was a sum over 200 points; a little stricter here
-        private const val LOCATION_STD = 0.35f
+        private const val LENGTH_SLACK = 11f
+        private const val SHAPE_STD = 22.08f * SAMPLES / 200f * 0.7f * 1.3f // the original's figure was a sum over 200 points
+        private const val LOCATION_STD = 0.45f
+        /**
+         * How many keys nearest the start and the end of a swipe are tried as a word's first and last letter.
+         * More at the end: people lift early or overshoot far more often than they start on the wrong key.
+         */
+        private const val START_KEYS = 3
+        private const val END_KEYS = 6
+        /** How many of the best words get the second look (letters in order, turns on letters). */
+        private const val SECOND_LOOK = 30
+        private const val ORDER_WEIGHT = 2f
+        private const val TURN_WEIGHT = 0.6f
+        /** A change of direction sharper than this, in radians (about 45 degrees), is a turn. */
+        private const val TURN = 0.8f
+        private const val FAR_TURN = 4f
         /** Words rarer than this (0-255) are left out of swipe typing; they're still in the list for tapping. */
         const val MIN_PROB = 30
-        private const val WORD_WEIGHT = 1f / 64f
+        private const val WORD_WEIGHT = 1f / 28f
         private const val END_WEIGHT = 1f
 
         private fun pair(a: Char, b: Char) = a.code * 65536 + b.code
@@ -108,10 +127,11 @@ class Glide(private val words: KeyboardWords) {
         val userLen = length(xs, ys, count)
         val user = resample(xs, ys, count, SAMPLES)
         val userNorm = normalize(user)
-        val starts = closest(xs[0], ys[0], 2)
-        val ends = closest(xs[count - 1], ys[count - 1], 2)
+        val starts = closest(xs[0], ys[0], START_KEYS)
+        val ends = closest(xs[count - 1], ys[count - 1], END_KEYS)
         val next = prev?.let { words.next(it) }
 
+        val depth = max(n, SECOND_LOOK)
         val best = ArrayList<Pair<Int, Float>>()
         for (s in starts) for (e in ends) {
             val ids = buckets[pair(s, e)] ?: continue
@@ -123,21 +143,12 @@ class Glide(private val words: KeyboardWords) {
                     lengths[id] = len
                 }
                 if (abs(userLen - len) > LENGTH_SLACK * radius) continue
-                // A doubled letter may be swiped with a little loop or straight through: take whichever fits.
-                var fit = Float.NEGATIVE_INFINITY
-                for (loops in if (hasDouble(k)) booleanArrayOf(false, true) else booleanArrayOf(false)) {
-                    val path = idealPath(k, loops)
-                    val sampled = resample(path.first, path.second, path.third, SAMPLES)
-                    val shape = shapeDistance(normalize(sampled), userNorm)
-                    val location = locationDistance(sampled, user)
-                    fit = max(fit, -0.5f * sq(shape / SHAPE_STD) - 0.5f * sq(location / (LOCATION_STD * radius)))
-                }
                 val form = words.form(id)
                 // Where the swipe starts and ends is the most deliberate part of it.
                 val first = centers.getValue(k.first()); val last = centers.getValue(k.last())
                 val endMiss = sq(hypot(xs[0] - first[0], ys[0] - first[1]) / radius) +
                     sq(hypot(xs[count - 1] - last[0], ys[count - 1] - last[1]) / radius)
-                var score = fit - END_WEIGHT * endMiss + words.prob(id) * WORD_WEIGHT
+                var score = words.prob(id) * WORD_WEIGHT - END_WEIGHT * endMiss
                 // Names and abbreviations ("Harry", "GWR") only win when clearly better than an ordinary word.
                 if (form[0].isUpperCase() && form != "I" && !form.startsWith("I'")) score -= if (form.length > 1 && form[1].isUpperCase()) 1.5f else 1f
                 if (next != null) {
@@ -154,10 +165,81 @@ class Glide(private val words: KeyboardWords) {
                     score += 0.6f * spoken.weight(form, words.prob(id), now)
                     if (prev != null && spoken.pairCount(prev, form) >= SpokenWords.PAIR_MIN) score += 1.2f
                 }
-                insert(best, id to score, n)
+                // The path can only take away from this, so a word already too low needn't be compared.
+                if (best.size == depth && score <= best.last().second) continue
+                // A doubled letter may be swiped with a little loop or straight through: take whichever fits.
+                var fit = Float.NEGATIVE_INFINITY
+                for (loops in if (hasDouble(k)) booleanArrayOf(false, true) else booleanArrayOf(false)) {
+                    val path = idealPath(k, loops)
+                    val sampled = resample(path.first, path.second, path.third, SAMPLES)
+                    val shape = shapeDistance(normalize(sampled), userNorm)
+                    val location = locationDistance(sampled, user)
+                    fit = max(fit, -0.5f * sq(shape / SHAPE_STD) - 0.5f * sq(location / (LOCATION_STD * radius)))
+                }
+                insert(best, id to score + fit, depth)
             }
         }
-        return best.map { words.form(it.first) }.distinct()
+        val turns = turns(user)
+        return best
+            .map { (id, score) ->
+                val k = letters(id)!!
+                id to score - ORDER_WEIGHT * orderMiss(k, user, radius) - TURN_WEIGHT * turnMiss(k, user, turns, radius)
+            }
+            .sortedByDescending { it.second }
+            .take(n)
+            .map { words.form(it.first) }
+            .distinct()
+    }
+
+    /**
+     * How badly the swipe misses the word's letters taken in order: each letter is matched to a point of the swipe
+     * no earlier than the one before (the first to the start, the last to the end), as well as that can be done.
+     * The mean squared distance, in keys. Tells "pot" from "top", and a word from one that skips a letter's detour.
+     */
+    private fun orderMiss(k: String, user: FloatArray, radius: Float): Float {
+        val points = user.size / 2
+        fun miss(letter: Char, i: Int): Float {
+            val c = centers.getValue(letter)
+            return sq(hypot(user[2 * i] - c[0], user[2 * i + 1] - c[1]) / radius)
+        }
+        // cost[i]: the best total so far with the latest letter matched at point i.
+        val cost = FloatArray(points) { Float.MAX_VALUE }
+        cost[0] = miss(k[0], 0)
+        for (j in 1 until k.length) {
+            var before = Float.MAX_VALUE
+            for (i in 0 until points) {
+                before = min(before, cost[i])
+                cost[i] = before + miss(k[j], i)
+            }
+        }
+        return cost[points - 1] / k.length
+    }
+
+    /** The points of the swipe where it turns sharply: the sharpest within three points either way. */
+    private fun turns(user: FloatArray): IntArray {
+        val points = user.size / 2
+        val angle = FloatArray(points)
+        for (i in 3 until points - 3) {
+            val into = atan2(user[2 * i + 1] - user[2 * i - 5], user[2 * i] - user[2 * i - 6])
+            val out = atan2(user[2 * i + 7] - user[2 * i + 1], user[2 * i + 6] - user[2 * i])
+            val d = abs(into - out)
+            angle[i] = if (d > PI) 2 * PI.toFloat() - d else d
+        }
+        return (3 until points - 3).filter { i -> angle[i] > TURN && (i - 3..i + 3).all { angle[it] <= angle[i] } }.toIntArray()
+    }
+
+    /** People turn on letters: for each turn, how far (squared, in keys, at most [FAR_TURN]) to the word's nearest one. */
+    private fun turnMiss(k: String, user: FloatArray, turns: IntArray, radius: Float): Float {
+        var total = 0f
+        for (i in turns) {
+            var nearest = FAR_TURN
+            for (letter in k) {
+                val c = centers.getValue(letter)
+                nearest = min(nearest, sq(hypot(user[2 * i] - c[0], user[2 * i + 1] - c[1]) / radius))
+            }
+            total += nearest
+        }
+        return total
     }
 
     private fun insert(list: ArrayList<Pair<Int, Float>>, item: Pair<Int, Float>, n: Int) {
