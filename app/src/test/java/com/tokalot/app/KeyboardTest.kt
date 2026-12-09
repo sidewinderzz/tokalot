@@ -36,6 +36,13 @@ class KeyboardTest {
         assertTrue(ac.predict("see", 3).contains("you"))
     }
 
+    @Test fun twoWordsOfContextChangeTheBar() {
+        val ac = Autocorrect(words)
+        // "you" alone offers "are/can/know"-type words; after "thank" it is "for/very/so".
+        assertTrue(ac.predict("you", 3, "thank").containsAll(listOf("for", "very")))
+        assertTrue(ac.predict("you", 3, "thank") != ac.predict("you", 3))
+    }
+
     @Test fun wordListLoads() {
         assertTrue(words.size > 150_000)
         assertTrue(words.probOf("the") > 200)

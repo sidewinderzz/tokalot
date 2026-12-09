@@ -45,6 +45,6 @@ class TypingBenchmarkTest {
         assertTrue(pct(hurried.fixed, hurried.typos) > 47)
         assertTrue(pct(typical.changedWrong, typical.typos) < 14)
         // The bar before anything is typed.
-        assertTrue(pct(typical.predictionHit, typical.predicted) > 17)
+        assertTrue(pct(typical.predictionHit, typical.predicted) > 19)
     }
 }
