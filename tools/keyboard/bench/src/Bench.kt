@@ -62,6 +62,7 @@ fun main(args: Array<String>) {
                 val own = m.after(left).logProb(ws[at]) ?: 0f
                 var e = 0f; var c = left; for (x in exp) { e += m.after(c).logProb(x) ?: 0f; c = c + x }
                 println(String.format("%-40s own %.1f exp %.1f | rest after merged %.1f, after expanded %.1f  d=%.1f", args[i + 1], own, e, fol(left + ws[at]), fol(left + exp), fol(left + exp) - fol(left + ws[at]))); i += 4 }
+            "realswipe" -> { realSwipe(args[i + 1]); i += 2 }
             "swipe" -> { swipe(args[i + 1], args[i + 2].toFloat(), args[i + 3].toFloat(), args[i + 4].toInt(), args[i + 5].toInt()); i += 6 }
             "lp" -> { val c = args[i + 1].split(' ').filter { it.isNotEmpty() }; val n = B.model!!.after(c)
                 println(args[i + 1] + " | " + args[i + 2].split(',').joinToString { "$it ${n.logProb(it)}" } + " | top " + n.top(8)); i += 3 }
