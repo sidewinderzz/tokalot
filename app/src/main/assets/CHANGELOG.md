@@ -6,6 +6,9 @@ the text of each GitHub release. Add a "## <versionName>" section, newest first,
 versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per change.
 -->
 
+## 1.80 · 2026-12-08
+- Keyboard: you can now donate typing data to help make autocorrect better. Turn on Settings › Keyboard › Donate typing data, type as usual or take a 3-minute typing round, then Review and export makes a .zip you share yourself by text, email or Drive. It keeps where your taps land and what came of each word. Names, numbers, emails and links are masked first, nothing from password boxes is kept, and the app never sends it anywhere. It's off unless you turn it on.
+
 ## 1.79 · 2026-12-08
 - Keyboard: if the keyboard closes while you're dictating (scrolling the screen, the back button), the words now go into the same text box when they're ready. Before, they were copied to the clipboard and the rough draft stayed in the box, so you had to delete it and paste.
 - Keyboard: when you move to another text box mid-dictation, the rough draft is taken out of the first box even in apps that keep underlined text, and the clean words are copied for you to paste.

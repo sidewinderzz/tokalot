@@ -63,6 +63,8 @@ object Privacy {
             { it.kbCheckWords }) { p, on -> p.kbCheckWords = on },
         Switch("Keyboard: learn where I tap", "Notes where your finger lands on each letter, so the keys can be calibrated to your typing. Only the average spot per letter is kept, on this phone only.", CLOUD,
             { it.kbCalWatch }) { p, on -> p.kbCalWatch = on },
+        Switch("Keyboard: keep a typing diary to donate", "Keeps where your taps land and what came of each word, with names, numbers, emails and links masked, so you can export it as a file and hand it to the developer to improve autocorrect. On this phone only; nothing is ever sent by the app. Off at every level.", emptySet(),
+            { it.kbDonate }) { p, on -> p.kbDonate = on },
         Switch("Keyboard: clipboard", "Keeps what you copy for an hour, on this phone only.", CLOUD,
             { it.kbClipboard }) { p, on -> p.kbClipboard = on },
         Switch("Keyboard: suggest what I copied", "Something you just copied shows on the keyboard's bar, ready to paste.", setOf(Level.FULL),

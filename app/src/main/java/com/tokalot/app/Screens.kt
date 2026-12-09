@@ -1117,6 +1117,7 @@ class SettingsScreen(private val a: MainActivity) {
         col.addView(kb)
         smartAutocorrectCard(col)
         keyCalibrationCard(col)
+        donateCard(col)
 
         col.addView(text("On the keyboard itself, the four-squares button at the left of its top bar opens its menu: move, remove or add the top bar's buttons, change its height, and switch its look.", 13f, C.SUB), lp().margins(this, t = 8))
 

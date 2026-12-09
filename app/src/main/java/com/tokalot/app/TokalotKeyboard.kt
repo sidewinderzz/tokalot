@@ -60,6 +60,9 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         private var fixLog: FixLog? = null
         private const val APPS_FILE = "keyboard_apps.txt"
         private const val DIARY_FILE = "keyboard_fixes.txt"
+        /** The typing diary for donating (see [TypingDiary]): this phone only, kept only with its switch on. */
+        private var typingLog: TypingDiary? = null
+        private const val TYPING_FILE = "typing_diary.jsonl"
         /** A pause this long after a word, and the sentence is read again (see [proofread]). */
         private const val PROOF_MS = 1300L
         /** How much text before the cursor is read for the sentence. */
@@ -80,6 +83,37 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         fun clearDiary(ctx: Context) {
             synchronized(LOCK) { log(ctx).clear(); fixLog?.saved() }
             File(ctx.noBackupFilesDir, DIARY_FILE).delete()
+        }
+        /** The typing diary, loaded from its file (see [TypingDiary]). */
+        fun typingDiary(ctx: Context): TypingDiary = synchronized(LOCK) {
+            typingLog ?: (runCatching {
+                File(ctx.noBackupFilesDir, TYPING_FILE).takeIf { it.exists() }?.readText()?.let { TypingDiary.parse(it) }
+            }.getOrNull() ?: TypingDiary()).also { typingLog = it }
+        }
+        /** The typing diary by text box, for Settings (see [TypingDiary.groups]). */
+        fun typingGroups(ctx: Context): List<TypingDiary.Group> = synchronized(LOCK) { typingDiary(ctx).groups() }
+        fun typingLines(ctx: Context): List<String> = synchronized(LOCK) { typingDiary(ctx).all() }
+        /** Leaves lines out for good (the review's ✕) and writes the file again. */
+        fun removeTyping(ctx: Context, index: Collection<Int>) {
+            synchronized(LOCK) { typingDiary(ctx).remove(index) }
+            saveTypingDiary(ctx)
+        }
+        /** Writes the whole typing diary back (after lines were removed in the review). */
+        fun saveTypingDiary(ctx: Context) {
+            val text = synchronized(LOCK) { typingDiary(ctx).let { it.taken(); it.all().joinToString("\n", postfix = "\n") } }
+            runCatching { File(ctx.noBackupFilesDir, TYPING_FILE).writeText(text) }
+        }
+        fun clearTypingDiary(ctx: Context) {
+            synchronized(LOCK) { typingLog?.clear() }
+            File(ctx.noBackupFilesDir, TYPING_FILE).delete()
+        }
+        /** A donation round sentence was typed: what was asked for and what the box held (see [TypingDiary.round]). */
+        fun roundTyped(ctx: Context, target: String, text: String) {
+            val k = instance
+            val w = k?.diaryWords() ?: TypingDiary.Words({ true }, { false })
+            synchronized(LOCK) { typingDiary(ctx).round(k?.session ?: 0, target, text, w) }
+            k?.taps?.clear()
+            k?.saveTyping()
         }
         /** "Never again" in the diary: [typed] is left as typed from now on. */
         fun neverFix(ctx: Context, typed: String) {
@@ -278,6 +312,13 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     private var swipe = false
     /** Typing may be remembered (not a password, not an incognito tab). */
     private var personal = false
+    /** The typing diary for donating is kept here: switched on, and [personal]. */
+    private var donate = false
+    /** The keys tapped since the last word went into the typing diary, and when the last one was. */
+    private val taps = ArrayList<TypingDiary.Tap>()
+    private var tapAt = 0L
+    /** Something went into the typing diary in this text box, so what it holds at the end is worth a line. */
+    private var donated = false
     /** Taps in this box may go into the key calibration (Settings › Keyboard › Learn where I tap). */
     private var aim = false
     /** What's said in dictations may steer suggestions here: switched on, and not a password box or an incognito tab. */
@@ -294,7 +335,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
      * Goes up with every new text box (or the same one restarted by its app), so a dictation or AI fix that
      * finishes later can tell the text it was for is gone.
      */
-    private var session = 0
+    private var session = (Math.random() * 1_000_000).toInt() * 1000 // per text box; the start only tells phone runs apart in the typing diary
 
     private val word = StringBuilder()
     /** Where each letter was touched, in key widths and rows ([Autocorrect]'s units); NaN when not tapped. */
@@ -572,6 +613,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     }
 
     override fun onFinishInput() {
+        boxText()
         // Moving to another text box mid-dictation: the draft comes out of this one (it's still the current box here).
         takeDraftOut()
         boxOpen = false
@@ -593,6 +635,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         backGen++
         synchronized(LOCK) { sessionKeep.clear() }
         recent.clear(); proofSeen.clear(); pieces.clear()
+        taps.clear(); donated = false
         reach = null
         hands.gap()
     }
@@ -633,6 +676,8 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         phrases = fixBack && prefs.kbPhrase
         proof = smart && plainBox && prefs.kbProof
         diary = personal && prefs.kbDiary
+        donate = personal && prefs.kbDonate
+        if (donate) typingDiary(this)
         fitApps = personal && prefs.kbAppStyle
         absorbCounts()
         fitApp()
@@ -822,6 +867,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         if (page != null && page.kind == PageKind.LETTERS && page.unit > 0f && !x.isNaN() && (x != 0f || y != 0f)) {
             tapX = x / page.unit; tapY = (y - page.lettersTop) / page.rowHeight - 0.5f
         } else { tapX = Float.NaN; tapY = Float.NaN }
+        if (donate && code != KeyCode.SHIFT) noteTap(code)
         when (code) {
             KeyCode.SHIFT -> shiftAuto = false
             KeyCode.DELETE -> delete()
@@ -1003,6 +1049,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         // Send, Search, Go and Done send the word as it stands: a fix made at that moment would go out
         // unseen. A new line fixes the word like a space does.
         if (word.isNotEmpty()) { if (noAction) endWord("", correct = true) else commitWord() }
+        if (!noAction) boxText() // about to be sent: what it says is what was meant
         if (!noAction) settle() // sent: the last word stood
         autoSpaced = false; phantomSpace = false; lastCorrection = null; spaceTyped = false
         when {
@@ -1041,6 +1088,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
                 forgetUse(c.corrected, c.prev, c.prev2)
                 fixes.remove(c.corrected)
                 if (personal) synchronized(LOCK) { learnLog?.undid(c.typed) }
+                if (donate) synchronized(LOCK) { typingLog?.undo(session, c.corrected, c.typed, diaryWords()) }
                 synchronized(LOCK) {
                     // Left as typed for the rest of this text box, whatever comes after it.
                     sessionKeep += c.typed.lowercase()
@@ -1159,6 +1207,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
             }
             Correction(typed, final, sep, prev, prev2, res?.why, entry)
         } else null
+        if (donate) donateWord(typed, final, res?.why, sep)
         // Kept for the look back: the word as it went in and, if it wasn't changed in length, where its taps landed.
         if (chosen) synchronized(LOCK) { sessionKeep += typed.lowercase() }
         if (!glided && !final.contains(' ')) {
@@ -1476,6 +1525,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         val entry = synchronized(LOCK) {
             if (personal && one) { history?.unused(from, null); history?.used(to, null) }
             if (fitApps) appStyle?.fixed(pkg)
+            if (donate) typingLog?.fix(session, from, to, why, diaryWords())
             if (diary) fixLog?.add(System.currentTimeMillis(), pkg, from, to, why) else null
         }
         offer("Undo “$to”") {
@@ -1488,6 +1538,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
                 for (w in from.lowercase().split(' ')) sessionKeep += w
                 if (personal && one) { learnLog?.undid(from); history?.unused(to, null); history?.used(from, null) }
                 if (fitApps) appStyle?.undid(pkg)
+                if (donate) typingLog?.undo(session, to, from, diaryWords())
                 fixLog?.undone(entry)
             }
             if (fitApps) fitApp()
@@ -1598,6 +1649,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         if (count && typed != resumedAs) {
             val res = if (glided) null else searched()
             ownEdit(typed)
+            if (donate) donateWord(typed, typed, null, "")
             remember(typed, wordPrev, wordPrev2, kept = !glided && (res?.correction == null || typed == keepAsTyped),
                 nearest = res?.nearest ?: Float.POSITIVE_INFINITY, autoCap = wordAutoCap)
         }
@@ -3226,7 +3278,61 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         startActivity(i)
     }
 
+    // ------------------------------------------------------------------ the typing diary for donating
+
+    /** Notes a key for the typing diary: a letter, a space, punctuation or a backspace, and where it landed. */
+    private fun noteTap(code: Int) {
+        val c = when {
+            code == KeyCode.DELETE -> '\b'
+            code == KeyCode.SPACE -> ' '
+            code == KeyCode.ENTER -> '\n'
+            code > 0 && code < 0x10000 && !Character.isISOControl(code) -> code.toChar()
+            else -> return
+        }
+        val now = SystemClock.uptimeMillis()
+        val dt = if (tapAt == 0L) 0L else now - tapAt
+        tapAt = now
+        taps += TypingDiary.Tap(c, tapX, tapY, dt)
+        if (taps.size > 120) taps.subList(0, taps.size - 120).clear()
+    }
+
+    private fun diaryWords(): TypingDiary.Words {
+        val list = words
+        val mine = userWords.mapTo(HashSet()) { it.lowercase() }
+        return TypingDiary.Words({ w -> list == null || list.probOf(w) >= 0 }, { it in mine })
+    }
+
+    private fun donateWord(typed: String, out: String, why: String?, sep: String) {
+        val app = TypingDiary.kind(pkg, packageName)
+        synchronized(LOCK) { typingLog?.word(session, app, taps.toList(), typed, out, why, sep, oneHanded, diaryWords()) }
+        taps.clear()
+        donated = true
+    }
+
+    /** What the text box holds now (up to the cursor), as the answer to what the words in it were meant to be. */
+    private fun boxText() {
+        if (!donate || !donated) return
+        val ic = currentInputConnection ?: return
+        val t = runCatching { ic.getTextBeforeCursor(600, 0)?.toString() }.getOrNull() ?: return
+        synchronized(LOCK) { typingLog?.text(session, TypingDiary.kind(pkg, packageName), t, diaryWords()) }
+        donated = false
+    }
+
+    private fun saveTyping() {
+        val add = synchronized(LOCK) { typingLog?.taken() } ?: return
+        if (add.isEmpty()) return
+        val file = File(noBackupFilesDir, TYPING_FILE)
+        Thread {
+            runCatching {
+                file.appendText(add.joinToString("\n", postfix = "\n"))
+                // Past twice the limit, the file is cut back to the newest lines.
+                if (file.length() > 6_000_000) file.writeText(file.readLines().takeLast(TypingDiary.MAX).joinToString("\n", postfix = "\n"))
+            }
+        }.start()
+    }
+
     private fun saveHistory() {
+        saveTyping()
         for ((c, name) in listOf(calibration to CAL_FILE, calibrationOne to CAL_ONE_FILE)) {
             if (c == null || !c.changed) continue
             val text = synchronized(c) { c.saved(); c.serialize() }
