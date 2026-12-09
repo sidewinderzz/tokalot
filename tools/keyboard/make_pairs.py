@@ -2,7 +2,10 @@
 Builds the keyboard's word-pair table (app/src/main/assets/keyboard/en_US_pairs.txt.gz): which word tends to follow
 which, from the English sentences of Tatoeba (https://tatoeba.org, CC BY 2.0 FR; some CC0).
 
-    python3 tools/keyboard/make_pairs.py eng_sentences.tsv app/src/main/assets/keyboard
+    python3 tools/keyboard/make_pairs.py eng_sentences.tsv,common_voice_en.txt app/src/main/assets/keyboard typing-sentences.txt
+
+common_voice_en.txt is Mozilla Common Voice's English sentences (CC0), as in FUTO's swipe-5 data; the last argument leaves out
+the sentences the typing benchmark types, so the benchmark never scores words it was trained on.
 
 eng_sentences.tsv is https://downloads.tatoeba.org/exports/per_language/eng/eng_sentences.tsv.bz2 (unpacked).
 
@@ -34,13 +37,22 @@ def vocabulary(assets):
     return words
 
 
-def main(sentences, assets):
+def main(sentences, assets, skip=None):
+    """sentences: one or more files joined by commas, each a sentence per line (a tab-separated file uses its last column).
+    skip: a file of sentences to leave out, so a benchmark's own sentences are never counted."""
     vocab = vocabulary(assets)
+    leave = set()
+    if skip:
+        with open(skip, encoding="utf-8") as f:
+            leave = {l.rstrip("\n").split("\t")[-1].strip().lower() for l in f}
     uni, pair = collections.Counter(), collections.Counter()
     total = 0
-    with open(sentences, encoding="utf-8") as f:
+    for path in sentences.split(","):
+      with open(path, encoding="utf-8") as f:
         for line in f:
             text = line.rstrip("\n").split("\t")[-1].lower().replace("’", "'")
+            if text.strip() in leave:
+                continue
             for chunk in BREAKS.split(text):
                 before = None
                 for tok in chunk.split():
