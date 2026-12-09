@@ -6,12 +6,14 @@ package com.tokalot.app
  * never synced: it is a record of what was typed. New words that are worth keeping go into Tokalot's
  * dictionary instead, which does sync (see [KeyboardLearn]).
  *
- * Bounded: past [MAX] entries the least used half is dropped, so it can't grow without end.
+ * Bounded: each table is kept to [MAX] entries. When one is full, the oldest of its rarely used entries go first
+ * (see [trim]), so words you've just started using are not the ones lost, and what you type often stays.
  */
 class TypingHistory {
-    private val uni = HashMap<String, Int>()
-    private val bi = HashMap<String, Int>()
-    private val tri = HashMap<String, Int>()
+    // Oldest use first: a use moves the entry to the end, and the saved file keeps that order.
+    private val uni = LinkedHashMap<String, Int>()
+    private val bi = LinkedHashMap<String, Int>()
+    private val tri = LinkedHashMap<String, Int>()
     var changed = false
         private set
 
@@ -20,6 +22,8 @@ class TypingHistory {
 
     companion object {
         const val MAX = 6000
+        /** Used this few times or fewer, and not lately: the first to go when a table is full. */
+        private const val WEAK = 2
 
         fun parse(text: String): TypingHistory {
             val h = TypingHistory()
@@ -52,7 +56,7 @@ class TypingHistory {
         changed = true
     }
 
-    private fun drop(map: HashMap<String, Int>, k: String) {
+    private fun drop(map: LinkedHashMap<String, Int>, k: String) {
         val n = map[k] ?: return
         if (n <= 1) map.remove(k) else map[k] = n - 1
     }
@@ -87,11 +91,20 @@ class TypingHistory {
         }
     }
 
-    private fun bump(map: HashMap<String, Int>, k: String) {
-        map[k] = (map[k] ?: 0) + 1
-        if (map.size > MAX) {
-            val keep = map.entries.sortedByDescending { it.value }.take(MAX / 2).associate { it.key to it.value }
-            map.clear(); map.putAll(keep)
-        }
+    private fun bump(map: LinkedHashMap<String, Int>, k: String) {
+        map[k] = (map.remove(k) ?: 0) + 1
+        if (map.size > MAX) trim(map)
+    }
+
+    /**
+     * Down to three quarters of [MAX], so it isn't done on every word: first the entries used [WEAK] times or fewer,
+     * oldest first; if that isn't enough, the oldest of the rest. The entry just used is at the end, so it stays.
+     */
+    private fun trim(map: LinkedHashMap<String, Int>) {
+        val target = MAX * 3 / 4
+        val weak = map.entries.iterator()
+        while (map.size > target && weak.hasNext()) if (weak.next().value <= WEAK) weak.remove()
+        val oldest = map.entries.iterator()
+        while (map.size > target && oldest.hasNext()) { oldest.next(); oldest.remove() }
     }
 }
