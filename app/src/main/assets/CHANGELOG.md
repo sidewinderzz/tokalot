@@ -6,6 +6,11 @@ the text of each GitHub release. Add a "## <versionName>" section, newest first,
 versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per change.
 -->
 
+## 1.82 · 2026-12-09
+- Keyboard: swipe typing is checked against real people's swipes now, not just drawn ones, and gets the right word first more often (81 in 100 before, 85 now; the right word is among the three on the bar 91 times in 100). Each word's letters must be passed in order and the sharp turns of your finger must land on its letters, and a swipe that lifts short of or past the last letter still finds the word. Thanks to tester flyboy-byte, whose work this is.
+- Keyboard: when the keyboard's memory of what you type fills up, it forgets old words you rarely used, not the ones you started using lately.
+- Keyboard: with "Read the whole sentence" off, the bar's next-word guesses come from a table of everyday English word pairs, so "thank" offers "you" (right about 22 times in 100, was 15).
+
 ## 1.81 · 2026-12-08
 - Keyboard: swipe typing reads the whole sentence, not just the shape. "To" and "too", or "the" and "there", draw the same line, so the words before now decide which one goes in. On our test sentences swipes come out right 95 times in 100 for a careful swipe (83 before) and 88 for a sloppy one (59 before).
 - Keyboard: a swiped word is looked at again once you swipe or type the next word or two. If what followed shows it was another of the swipe's words ("the is a problem"), it is changed with a quick flash and Undo on the bar. A word you picked from the bar is left alone.

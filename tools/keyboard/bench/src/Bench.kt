@@ -13,6 +13,7 @@ object B {
     val A = "src/main/assets/keyboard"
     val words: KeyboardWords = GZIPInputStream(File("$A/en_US.txt.gz").inputStream()).bufferedReader().use {
         KeyboardWords.load(it, File("$A/en_US_extra.txt").bufferedReader(), File("$A/en_US_chat.txt").bufferedReader()) }
+        .also { w -> if (System.getProperty("nopairs") == null) GZIPInputStream(File("$A/en_US_pairs.txt.gz").inputStream()).bufferedReader().use { w.addPairs(it) } }
     var model: SentenceModel? = null
     val ac = Autocorrect(words)
     var retro = false
