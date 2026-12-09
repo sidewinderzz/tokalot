@@ -20,11 +20,20 @@ class KeyboardTest {
         /** A list of its own, for tests that add to it or take from it. */
         fun fresh(): KeyboardWords = GZIPInputStream(File("src/main/assets/keyboard/en_US.txt.gz").inputStream()).bufferedReader().use {
             KeyboardWords.load(it, File("src/main/assets/keyboard/en_US_extra.txt").bufferedReader(), File("src/main/assets/keyboard/en_US_chat.txt").bufferedReader())
+        }.also { w ->
+            GZIPInputStream(File("src/main/assets/keyboard/en_US_pairs.txt.gz").inputStream()).bufferedReader().use { w.addPairs(it) }
         }
     }
 
     private fun fixed(typed: String, prev: String? = null, history: TypingHistory? = null) =
         Autocorrect(words, history).suggest(typed, prev).correction
+
+    @Test fun everydayPairsFillTheBar() {
+        val ac = Autocorrect(words)
+        assertTrue(ac.predict("thank", 3).contains("you"))
+        assertTrue(ac.predict("how", 3).containsAll(listOf("to", "many")))
+        assertTrue(ac.predict("see", 3).contains("you"))
+    }
 
     @Test fun wordListLoads() {
         assertTrue(words.size > 150_000)

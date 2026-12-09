@@ -1,0 +1,79 @@
+"""
+Builds the keyboard's word-pair table (app/src/main/assets/keyboard/en_US_pairs.txt.gz): which word tends to follow
+which, from the English sentences of Tatoeba (https://tatoeba.org, CC BY 2.0 FR; some CC0).
+
+    python3 tools/keyboard/make_pairs.py eng_sentences.tsv app/src/main/assets/keyboard
+
+eng_sentences.tsv is https://downloads.tatoeba.org/exports/per_language/eng/eng_sentences.tsv.bz2 (unpacked).
+
+Only words of the keyboard's own list (en_US.txt.gz) are counted, and only pairs inside one clause: a comma, full
+stop, quote or other punctuation between two words breaks the pair, as the keyboard sees "the word before" the same way.
+
+Output, one line per word that has followers, gzipped:
+    word<TAB>next=lp,lift next=lp,lift ...
+  lp    -ln P(next | word) in quarter nats, rounded: 0 is certain, 8 is about one time in 7, 20 about one in 150.
+  lift  ln( P(next | word) / P(next) ) in quarter nats, never below 0: how much more likely the word makes it.
+Best followers first (by lp), at most KEEP of them, each seen at least MIN_PAIR times, for words seen at least MIN_WORD times.
+"""
+import collections, gzip, math, os, re, sys
+
+KEEP, MIN_PAIR, MIN_WORD = 10, 3, 30
+BREAKS = re.compile(r"[.,;:!?()\"“”‘’«»—–\-\[\]/]+|\s+['’]|['’]\s+")
+TOKEN = re.compile(r"^[a-z]+(?:'[a-z]+)?$")
+
+
+def vocabulary(assets):
+    words = set()
+    with gzip.open(os.path.join(assets, "en_US.txt.gz"), "rt", encoding="utf-8") as f:
+        for line in f:
+            if line.startswith("="):
+                break
+            parts = line.rstrip("\n").split("\t")
+            if len(parts) >= 2 and not (len(parts) > 2 and parts[2] == "x") and int(parts[1] or 0) > 0:
+                words.add(parts[0].lower())
+    return words
+
+
+def main(sentences, assets):
+    vocab = vocabulary(assets)
+    uni, pair = collections.Counter(), collections.Counter()
+    total = 0
+    with open(sentences, encoding="utf-8") as f:
+        for line in f:
+            text = line.rstrip("\n").split("\t")[-1].lower().replace("’", "'")
+            for chunk in BREAKS.split(text):
+                before = None
+                for tok in chunk.split():
+                    tok = tok.strip("'")
+                    word = tok if TOKEN.match(tok) and tok in vocab else None
+                    if word:
+                        uni[word] += 1
+                        total += 1
+                        if before:
+                            pair[(before, word)] += 1
+                    before = word
+    followers = collections.defaultdict(list)
+    for (a, b), n in pair.items():
+        if n >= MIN_PAIR and uni[a] >= MIN_WORD:
+            followers[a].append((n, b))
+    lines = []
+    seen = collections.Counter()
+    for (a, b), n in pair.items():
+        seen[a] += n
+    for a in sorted(followers):
+        items = []
+        for n, b in sorted(followers[a], reverse=True)[:KEEP]:
+            p = n / seen[a]
+            lp = round(-math.log(p) * 4)
+            lift = max(0, round(math.log(p / (uni[b] / total)) * 4))
+            items.append(f"{b}={lp},{lift}")
+        lines.append(a + "\t" + " ".join(items))
+    with gzip.GzipFile(os.path.join(assets, "en_US_pairs.txt.gz"), "wb", mtime=0) as g:
+        g.write(("\n".join(lines) + "\n").encode("utf-8"))
+    size = os.path.getsize(os.path.join(assets, "en_US_pairs.txt.gz"))
+    print(f"{total} words counted, {len(pair)} pairs seen, {len(lines)} words with followers, "
+          f"{sum(len(l.split()) - 1 for l in lines)} pairs kept, {size / 1e6:.2f} MB")
+
+
+if __name__ == "__main__":
+    main(*sys.argv[1:])

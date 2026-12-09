@@ -34,6 +34,12 @@ Licensed under the Creative Commons Attribution-ShareAlike 4.0 International lic
 Changed for Tokalot: turned into how common each word already in the keyboard's list is in conversation. That one file (keyboard/en_US_chat.txt) is shared under the same CC BY-SA 4.0 licence; the rest of Tokalot stays under the MIT licence.
 
 
+Keyboard next-word suggestions (English sentences from Tatoeba)
+https://tatoeba.org · https://tatoeba.org/en/terms_of_use
+Sentences contributed by the Tatoeba community, licensed under Creative Commons Attribution 2.0 France: https://creativecommons.org/licenses/by/2.0/fr/ (some are CC0)
+Changed for Tokalot: only counted, never copied. keyboard/en_US_pairs.txt.gz holds, for each common word, the words that most often follow it, with their counts turned into scores.
+
+
 Swipe typing (adapted from FlorisBoard's StatisticalGlideTypingClassifier)
 https://github.com/florisboard/florisboard
 Copyright (C) The FlorisBoard Contributors
