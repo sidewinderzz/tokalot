@@ -15,7 +15,8 @@ import kotlin.random.Random
  * carries on into the next word's context), and the words before are never retyped.
  */
 class TypingBenchmark(private val words: KeyboardWords, private val offsets: List<FloatArray>) {
-    class Scenario(val name: String, val omit: Float, val double: Float, val swap: Float, val slip: Float)
+    /** [join]: how often the space between two words is missed, per word boundary (the two words go in as one). */
+    class Scenario(val name: String, val omit: Float, val double: Float, val swap: Float, val slip: Float, val join: Float = 0f)
 
     /** The same finger noise in all three; what changes is how often a slip happens (per letter). */
     companion object {
@@ -24,6 +25,8 @@ class TypingBenchmark(private val words: KeyboardWords, private val offsets: Lis
             Scenario("typical", 0.008f, 0.004f, 0.004f, 0.01f),
             Scenario("hurried", 0.025f, 0.012f, 0.012f, 0.03f),
         )
+        /** Missed spaces are scored on their own so the three above keep their numbers. */
+        val JOINS = Scenario("missed spaces (finger noise, 5% of word boundaries)", 0f, 0f, 0f, 0f, join = 0.05f)
     }
 
     /** Counts for one scenario. */
@@ -32,6 +35,7 @@ class TypingBenchmark(private val words: KeyboardWords, private val offsets: Lis
         /** Words not in the list (names, slang): a correction of one of these is a wrong change too. */
         var unknown = 0; var unknownKept = 0
         var typos = 0; var fixed = 0; var offered = 0; var changedWrong = 0
+        var joined = 0; var joinSplit = 0; var joinWrong = 0
         var predicted = 0; var predictionHit = 0
         val micros = ArrayList<Long>()
         /** A few of each kind of mistake, for reading: what was meant, what was typed, what the keyboard did, the word before. */
@@ -46,6 +50,10 @@ class TypingBenchmark(private val words: KeyboardWords, private val offsets: Lis
             "  typos not fixed, right word offered on the bar  ${pct(offered, typos)}",
             "  typos changed to a wrong word  ${pct(changedWrong, typos)}",
             "  next word among the 3 shown  ${pct(predictionHit, predicted)}   ($predicted words)",
+        ) + (if (joined == 0) emptyList() else listOf(
+            "  two words run together, split right  ${pct(joinSplit, joined)}   ($joinSplit of $joined)",
+            "  two words run together, changed to something else  ${pct(joinWrong, joined)}",
+        )) + listOf(
             "  time to work out one word    median %.2f ms, 95th percentile %.2f ms".format(
                 micros.sorted().let { it[it.size / 2] } / 1000.0, micros.sorted().let { it[it.size * 95 / 100] } / 1000.0),
         )
@@ -63,7 +71,13 @@ class TypingBenchmark(private val words: KeyboardWords, private val offsets: Lis
         for (sentence in sentences) {
             var prev: String? = null
             var prev2: String? = null
-            for (intended in tokens(sentence)) {
+            val toks = tokens(sentence)
+            var at = 0
+            while (at < toks.size) {
+                var intended = toks[at++]
+                // A missed space: this word and the next go in as one.
+                var second: String? = null
+                if (scenario.join > 0f && at < toks.size && rnd.nextFloat() < scenario.join) { second = toks[at++]; intended += second }
                 // What the thumbs did: each letter a tap near its key, plus the slips.
                 val chars = StringBuilder(); val xs = ArrayList<Float>(); val ys = ArrayList<Float>()
                 fun tap(c: Char, slipTo: Char? = null) {
@@ -76,7 +90,7 @@ class TypingBenchmark(private val words: KeyboardWords, private val offsets: Lis
                 var i = 0
                 while (i < intended.length) {
                     val c = intended[i]
-                    val p = rnd.nextFloat()
+                    val p = if (second != null) 1f else rnd.nextFloat() // run-together words get finger noise only
                     when {
                         c !in rows -> tap(c)
                         i == 0 && p < scenario.omit + scenario.double + scenario.swap -> tap(c) // the first letter is rarely dropped, doubled or swapped
@@ -96,6 +110,15 @@ class TypingBenchmark(private val words: KeyboardWords, private val offsets: Lis
                 val committed = (res.correction ?: typed).lowercase()
                 // "dont" meant, "don't" made: right (the sentences come with their apostrophes taken out).
                 fun same(a: String, b: String) = KeyboardWords.key(a) == KeyboardWords.key(b)
+                if (second != null) {
+                    r.joined++
+                    val parts = committed.trim().split(' ')
+                    if (parts.size == 2 && same(parts[0], intended.dropLast(second.length)) && same(parts[1], second)) r.joinSplit++
+                    else if (committed != typed.lowercase()) { r.joinWrong++; r.examples += "JOINWRONG\t${intended.dropLast(second.length)} $second\t$typed\t$committed\t${prev ?: ""}" }
+                    else r.examples += "JOINMISSED\t${intended.dropLast(second.length)} $second\t$typed\t$committed\t${prev ?: ""}"
+                    prev2 = if (parts.size >= 2) parts[parts.size - 2] else prev; prev = parts.last()
+                    continue
+                }
                 val known = words.formsOf(KeyboardWords.key(intended)).isNotEmpty()
                 if (typed == intended) {
                     if (known) { r.clean++; if (same(committed, intended)) r.cleanKept++ else r.examples += "WRONGCHANGE\t$intended\t$typed\t$committed\t${prev ?: ""}" } else { r.unknown++; if (same(committed, intended)) r.unknownKept++ }
