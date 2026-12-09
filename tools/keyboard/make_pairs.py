@@ -12,7 +12,7 @@ eng_sentences.tsv is https://downloads.tatoeba.org/exports/per_language/eng/eng_
 Only words of the keyboard's own list (en_US.txt.gz) are counted, and only pairs inside one clause: a comma, full
 stop, quote or other punctuation between two words breaks the pair, as the keyboard sees "the word before" the same way.
 
-Output, one line per word that has followers, gzipped:
+Output, one line per word (and, after those, per two-word context) that has followers, gzipped:
     word<TAB>next=lp,lift next=lp,lift ...
   lp    -ln P(next | word) in quarter nats, rounded: 0 is certain, 8 is about one time in 7, 20 about one in 150.
   lift  ln( P(next | word) / P(next) ) in quarter nats, never below 0: how much more likely the word makes it.
@@ -21,6 +21,7 @@ Best followers first (by lp), at most KEEP of them, each seen at least MIN_PAIR 
 import collections, gzip, math, os, re, sys
 
 KEEP, MIN_PAIR, MIN_WORD = 10, 3, 30
+KEEP3, MIN_TRIPLE, MIN_CONTEXT = 4, 3, 20  # two-word contexts: "thank you" -> very, so, for
 BREAKS = re.compile(r"[.,;:!?()\"“”‘’«»—–\-\[\]/]+|\s+['’]|['’]\s+")
 TOKEN = re.compile(r"^[a-z]+(?:'[a-z]+)?$")
 
@@ -45,7 +46,7 @@ def main(sentences, assets, skip=None):
     if skip:
         with open(skip, encoding="utf-8") as f:
             leave = {l.rstrip("\n").split("\t")[-1].strip().lower() for l in f}
-    uni, pair = collections.Counter(), collections.Counter()
+    uni, pair, trip = collections.Counter(), collections.Counter(), collections.Counter()
     total = 0
     for path in sentences.split(","):
       with open(path, encoding="utf-8") as f:
@@ -54,7 +55,7 @@ def main(sentences, assets, skip=None):
             if text.strip() in leave:
                 continue
             for chunk in BREAKS.split(text):
-                before = None
+                before = before2 = None
                 for tok in chunk.split():
                     tok = tok.strip("'")
                     word = tok if TOKEN.match(tok) and tok in vocab else None
@@ -63,7 +64,9 @@ def main(sentences, assets, skip=None):
                         total += 1
                         if before:
                             pair[(before, word)] += 1
-                    before = word
+                            if before2:
+                                trip[(before2, before, word)] += 1
+                    before2, before = before, word
     followers = collections.defaultdict(list)
     for (a, b), n in pair.items():
         if n >= MIN_PAIR and uni[a] >= MIN_WORD:
@@ -80,6 +83,21 @@ def main(sentences, assets, skip=None):
             lift = max(0, round(math.log(p / (uni[b] / total)) * 4))
             items.append(f"{b}={lp},{lift}")
         lines.append(a + "\t" + " ".join(items))
+    # After two words: lines `first second<TAB>next=lp,lift ...`, in the same file and format (the key has a space).
+    ctx, by_ctx = collections.Counter(), collections.defaultdict(list)
+    for (a, b, c), n in trip.items():
+        ctx[(a, b)] += n
+        if n >= MIN_TRIPLE:
+            by_ctx[(a, b)].append((n, c))
+    for (a, b) in sorted(by_ctx):
+        if ctx[(a, b)] < MIN_CONTEXT:
+            continue
+        items = []
+        for n, c in sorted(by_ctx[(a, b)], reverse=True)[:KEEP3]:
+            lp = round(-math.log(n / ctx[(a, b)]) * 4)
+            lift = max(0, round(math.log(n / ctx[(a, b)] / (uni[c] / total)) * 4))
+            items.append(f"{c}={lp},{lift}")
+        lines.append(f"{a} {b}\t" + " ".join(items))
     with gzip.GzipFile(os.path.join(assets, "en_US_pairs.txt.gz"), "wb", mtime=0) as g:
         g.write(("\n".join(lines) + "\n").encode("utf-8"))
     size = os.path.getsize(os.path.join(assets, "en_US_pairs.txt.gz"))
