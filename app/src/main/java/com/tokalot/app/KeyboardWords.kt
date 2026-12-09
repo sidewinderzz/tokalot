@@ -268,6 +268,9 @@ class KeyboardWords private constructor() {
     /** Everyday sentences' likeliest next words after [word] (en_US_pairs.txt), best first. */
     fun pairNext(word: String): List<String>? = (pairs[word] ?: pairs[word.lowercase()])?.map { it.first }
 
+    /** How much more likely [word] makes each of its listed followers (lower case), in quarter nats: see [addPairs]. */
+    fun pairLifts(word: String): Map<String, Int>? = (pairs[word] ?: pairs[word.lowercase()])?.associate { it.first.lowercase() to it.second }
+
     /** The dictionary's likeliest next words after [word], best first. */
     fun next(word: String): Array<String>? = nextWords[word] ?: nextWords[word.lowercase()]
 

@@ -49,6 +49,7 @@ class Glide(private val words: KeyboardWords) {
         /** Words rarer than this (0-255) are left out of swipe typing; they're still in the list for tapping. */
         const val MIN_PROB = 30
         private const val WORD_WEIGHT = 1f / 64f
+        private const val PAIR_WEIGHT = 0.6f // per nat of lift from the everyday-sentence pair table
         private const val END_WEIGHT = 1f
 
         private fun pair(a: Char, b: Char) = a.code * 65536 + b.code
@@ -111,6 +112,7 @@ class Glide(private val words: KeyboardWords) {
         val starts = closest(xs[0], ys[0], 2)
         val ends = closest(xs[count - 1], ys[count - 1], 2)
         val next = prev?.let { words.next(it) }
+        val lifts = prev?.let { words.pairLifts(it) }
 
         val best = ArrayList<Pair<Int, Float>>()
         for (s in starts) for (e in ends) {
@@ -144,6 +146,7 @@ class Glide(private val words: KeyboardWords) {
                     val i = next.indexOfFirst { it.equals(form, ignoreCase = true) }
                     if (i >= 0) score += 1.5f - 0.3f * i
                 }
+                if (lifts != null) lifts[form.lowercase()]?.let { score += PAIR_WEIGHT * it / 4f }
                 if (history != null) {
                     val c = history.count(form)
                     if (c > 0) score += min(2f, 0.6f * kotlin.math.ln(1f + c))
