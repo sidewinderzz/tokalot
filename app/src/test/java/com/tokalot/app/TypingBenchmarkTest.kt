@@ -47,4 +47,14 @@ class TypingBenchmarkTest {
         // The bar before anything is typed.
         assertTrue(pct(typical.predictionHit, typical.predicted) > 12.5)
     }
+
+    @Test fun runTogetherWords() {
+        val r = benchmark.run(bundled, TypingBenchmark.JOINS)
+        r.lines().forEach(::println)
+        fun pct(a: Int, b: Int) = 100.0 * a / b
+        // Missing a space must not make the keyboard rewrite good words, and the splitting that exists keeps working.
+        assertTrue(pct(r.wrongChanges, r.clean + r.unknown) < 1.5)
+        assertTrue(pct(r.joinSplit, r.joined) > 20)
+        assertTrue(pct(r.joinWrong, r.joined) < 6)
+    }
 }
