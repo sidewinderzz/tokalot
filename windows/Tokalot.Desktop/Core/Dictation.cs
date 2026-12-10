@@ -112,6 +112,7 @@ public sealed class Dictation : IDisposable
         var clock = System.Diagnostics.Stopwatch.StartNew();
         LastTiming = "";
         Stage = 0;
+        Reports.Step("dictation", $"started: {(int)seconds} s of audio, into {category.Id}");
 
         // 1. Speech to text
         string? raw = null;
@@ -135,6 +136,7 @@ public sealed class Dictation : IDisposable
             {
                 raw = await CloudStt.Transcribe(c.BaseUrl, s.Key(c.Service), s.SttModel(c), samples, hint, !s.AutoLanguage, attempt.Token);
                 Usage.RecordStt(c.Id, seconds);
+                Reports.Step("dictation", $"speech to text done ({c.Id})");
                 if (c.Id != s.Stt) warnings.Add($"{s.SttOption.Label} unavailable, used {c.Label}");
                 break;
             }
@@ -146,6 +148,7 @@ public sealed class Dictation : IDisposable
             }
             catch (Exception e)
             {
+                Reports.DictationFailed("speech to text", c.Id, e, seconds);
                 if (warnings.Count == 0) warnings.Add($"{c.Label} failed: {Short(e.Message)}");
             }
         }
@@ -200,6 +203,7 @@ public sealed class Dictation : IDisposable
             catch (OperationCanceledException) when (userCt.IsCancellationRequested) { throw; }
             catch (Exception e)
             {
+                if (!ct.IsCancellationRequested) Reports.DictationFailed("cleanup", c.Id, e, seconds);
                 cleanupErr ??= ct.IsCancellationRequested ? "Cleanup took too long; basic cleanup used" : "Cleanup failed: " + Short(e.Message);
                 if (ct.IsCancellationRequested) break; // out of time: the text is in hand, don't try a second service
             }

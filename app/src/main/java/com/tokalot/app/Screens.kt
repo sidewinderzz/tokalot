@@ -171,6 +171,47 @@ class DictionaryScreen(private val a: MainActivity) {
 
         val words = prefs.words
         val learned = prefs.learnedWords
+        // Everything picked up on its own (by the keyboard, or from a correction), never a word added by hand.
+        val auto = words.filter { it in learned || it in prefs.kbLearned }
+        if (auto.isNotEmpty() && prefs.cleanupReady) {
+            val status = text("Asks your AI cleanup which of the ${auto.size} learned ${if (auto.size == 1) "word looks" else "words look"} like typos. Only those words are sent, and nothing is removed until you say so. Words you added yourself are never checked.", 14f, C.SUB)
+            var checking = false
+            val check = pill("Check learned words", filled = false) {
+                if (checking) return@pill
+                checking = true
+                status.text = "Checking…"
+                Thread {
+                    val res = runCatching { WordCheck.junk(prefs, auto) }
+                    runOnUiThread {
+                        checking = false
+                        val junk = res.getOrNull()?.toList()
+                        when {
+                            junk == null -> status.text = "Couldn't check: ${res.exceptionOrNull()?.message ?: "no answer"}"
+                            junk.isEmpty() -> status.text = "All ${auto.size} look like real words."
+                            else -> {
+                                status.text = "${junk.size} of ${auto.size} look like typos."
+                                confirm("These look like typos:\n\n${junk.joinToString(", ")}\n\nRemove them from your dictionary?", "Remove ${junk.size}") {
+                                    for (w in junk) {
+                                        prefs.words = prefs.words - w
+                                        prefs.learnedWords = prefs.learnedWords - w
+                                        prefs.kbLearned = prefs.kbLearned - w
+                                        prefs.kbLearnedAt = prefs.kbLearnedAt - w
+                                        TokalotKeyboard.wordRemoved(w)
+                                    }
+                                    toast("Removed ${junk.size} ${if (junk.size == 1) "word" else "words"}")
+                                    render()
+                                }
+                            }
+                        }
+                    }
+                }.start()
+            }
+            col.addView(card(18).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(status)
+                addView(row(check), lp().margins(this@with, t = 10))
+            }, lp().margins(this, b = 16))
+        }
         fun removeWord(w: String) {
             prefs.words = prefs.words - w
             if (w in learned) prefs.learnedWords = prefs.learnedWords - w
@@ -451,13 +492,13 @@ class NotesScreen(private val a: MainActivity) {
         val col = column()
         val all = Notes.all(this)
         // The how-to is for getting started; once there are notes, one line is enough (the empty state below has the rest).
-        intro(col, "Notes", if (all.none { !it.home }) "One note per dictation, saved here and copied to the clipboard. Start one from the Voice note tile in Quick Settings, or the accessibility shortcut if you set it to notes. Voice messages and text you share to Tokalot land on Home; Move to Notes files them here."
+        intro(col, "Notes", if (all.none { !it.home }) "One note per dictation, saved here and copied to the clipboard. Start one with Note or Reminder on Home, the Voice note tile in Quick Settings, or the accessibility shortcut if you set it to notes. Voice messages and text you share to Tokalot land on Home; Move to Notes files them here."
             else "One note per dictation, also copied to the clipboard.")
         // The beta asks whether it's worth keeping: a short public form on GitHub, nothing sent from here.
         // Answering or closing it hides it for good.
         if (!prefs.notesFeedbackDone) col.addView(card(18).apply {
             addView(row(
-                text("Voice notes are a beta. Worth keeping?", 16f, bold = true).apply {
+                text("Notes are new. Are they useful?", 16f, bold = true).apply {
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 },
                 iconButton(R.drawable.ic_close, "Close", 20, C.SUB) { prefs.notesFeedbackDone = true; render() },
@@ -478,7 +519,7 @@ class NotesScreen(private val a: MainActivity) {
         if (waiting.isNotEmpty()) col.addView(waitingCard(waiting), lp().margins(this, b = 8))
         if (notes.isEmpty() && waiting.isEmpty()) {
             col.addView(card(22).apply {
-                addView(text("No notes yet. Swipe down twice from the top of the screen, tap Tokalot Voice note and talk. Tap the button when you're done. Or share a voice message from WhatsApp to Tokalot.", 16f, C.SUB))
+                addView(text("No notes yet. Tap Note or Reminder on Home and talk, or use the Voice note tile in Quick Settings. Or share a voice message from WhatsApp to Tokalot.", 16f, C.SUB))
             })
             return scroll(col)
         }
@@ -865,6 +906,18 @@ class SettingsScreen(private val a: MainActivity) {
             "About" to listOf("About"),
         )
 
+        /**
+         * The list of pages, grouped by job under small headings, so you can tell where something lives without
+         * reading every row. Setup (what you use) stays on top on its own. Every page in [PAGES] is in one group.
+         */
+        val GROUPS: List<Pair<String?, List<String>>> = listOf(
+            null to listOf(SETUP),
+            "Dictation" to listOf(SPEECH, RECORDING, SHORTCUTS),
+            "Keyboard" to listOf(KEYBOARD),
+            "Notes" to listOf(NOTES),
+            "App" to listOf(PRIVACY, "Appearance", DATA, STORAGE, "About"),
+        )
+
         /** Pages that were folded into another; opening one opens where its settings are now. */
         private val MOVED = mapOf(KEYS to SPEECH, "Recordings & usage" to STORAGE)
 
@@ -916,9 +969,10 @@ class SettingsScreen(private val a: MainActivity) {
         section(col, "Setup")
         // How this phone uses Tokalot: it decides which rows below are must-dos and which are optional.
         val mode = useMode()
-        col.addView(text("How you use Tokalot", 14f, C.SUB), lp().margins(this, b = 8, l = 4))
+        col.addView(text("What you use", 14f, C.SUB), lp().margins(this, b = 8, l = 4))
         modePicker(col)
-        col.addView(text("Only the floating mic button needs the accessibility switch. You can use more than one: picking one just changes what this page asks for.", 13f, C.SUB), lp().margins(this, t = 8, b = 16, l = 4))
+        notesPicker(col)
+        col.addView(text("This decides which tabs you see and what this page asks for; nothing is switched off. Only the floating mic button needs the accessibility switch.", 13f, C.SUB), lp().margins(this, t = 8, b = 16, l = 4))
         val setup = card()
         fun setupRow(title: String, done: Boolean, doneText: String, action: String, optional: Boolean = false, onClick: () -> Unit): TextView {
             if (setup.childCount > 0) setup.addView(divider())
@@ -990,7 +1044,7 @@ class SettingsScreen(private val a: MainActivity) {
             addView(text("Mic button log", 17f))
             addView(text(MicLog.status(this@with), 14f, if (ServiceGuard.running() || !serviceEnabled()) C.SUB else C.WARN))
             addView(text("What the mic button saw and decided: when Android started or stopped it, and why the button showed or stayed hidden. App names and yes/no answers only, never anything you typed. It stays on this phone unless you share it.", 13f, C.SUB), lp().margins(this@with, t = 4))
-            addView(row(pill("View") { showMicLog() }, spacer(wDp = 8), pill("Share") { MicLog.share(this@with) }), lp().margins(this@with, t = 8))
+            addView(row(pill("View") { showMicLog() }, spacer(wDp = 8), pill("Share") { MicLog.share(this@with) }, spacer(wDp = 8), pill("Send to developer") { sendMicLog() }), lp().margins(this@with, t = 8))
         })
         col.addView(setup)
 
@@ -1046,8 +1100,9 @@ class SettingsScreen(private val a: MainActivity) {
         kbSwitch("Swipe typing", "Slide your finger from letter to letter instead of tapping.", prefs.kbSwipe) { prefs.kbSwipe = it }
         kbSwitch("Capitalize sentences", "A capital letter at the start of each sentence, where the app asks for one.", prefs.kbAutoCaps) { prefs.kbAutoCaps = it }
         kbSwitch("Double space for a period", "Two taps on the space bar type a period and a space.", prefs.kbDoubleSpace) { prefs.kbDoubleSpace = it }
-        kbSwitch("Learn from my typing", "Remembers the words you use and what follows what, on this phone only, for better suggestions. A word the keyboard doesn't know goes into your dictionary once you've kept it twice or tapped it on the bar, so it syncs. Hold a word on the bar to stop it being suggested.", prefs.kbLearn) { prefs.kbLearn = it }
+        kbSwitch("Learn from my typing", "Remembers the words you use and what follows what, on this phone only, for better suggestions. A word the keyboard doesn't know goes into your dictionary once you've kept it three times on two different days, or saved it from the bar, so it syncs. Hold a word on the bar to stop it being suggested.", prefs.kbLearn) { prefs.kbLearn = it }
         kbSwitch("Learn from my dictations (beta)", "Autocorrect and suggestions follow what you say: your names and terms count as words, typos near them are fixed to them, the bar offers what you usually say next, and something you just dictated ranks higher. Worked out from your dictation history on this phone; nothing new is saved or sent.", prefs.kbSpoken) { prefs.kbSpoken = it }
+        kbSwitch("Check new words with AI", "Before a word you keep typing goes into your dictionary, your AI cleanup is asked whether it's a typo, so slips don't get learned. Only that word is sent, never what you were writing. A word you save yourself is never checked. Needs AI cleanup; Dictionary has a button to check the words already learned.", prefs.kbCheckWords) { prefs.kbCheckWords = it }
         kbSwitch("Symbols on letters", "Each letter shows the symbol a long press gives.", prefs.kbSymbolHints) { prefs.kbSymbolHints = it }
         kbSwitch("Show key on press", "The key pops up bigger above your finger.", prefs.kbPopup) { prefs.kbPopup = it }
         kbSwitch("Vibrate on key press", "", prefs.kbVibrate) { prefs.kbVibrate = it }
@@ -1060,43 +1115,28 @@ class SettingsScreen(private val a: MainActivity) {
         kbSwitch("Offer codes from texts and emails", "A sign-in code that just came in a text, or in an email whose notification shows it, is on the bar for a few minutes, ready to paste. Needs Codes from texts and emails above. Tokalot only looks for the code, keeps nothing and sends nothing.", prefs.kbCodes) { prefs.kbCodes = it }
         kbSwitch("Suggest what I copied", "Something you just copied shows on the bar, ready to paste. A link, email address or phone number in it gets its own button.", prefs.kbClipSuggest) { prefs.kbClipSuggest = it }
         col.addView(kb)
+        smartAutocorrectCard(col)
         keyCalibrationCard(col)
+        donateCard(col)
 
         col.addView(text("On the keyboard itself, the four-squares button at the left of its top bar opens its menu: move, remove or add the top bar's buttons, change its height, and switch its look.", 13f, C.SUB), lp().margins(this, t = 8))
 
-        // How the keyboard looks: light or dark, the key style, and its colour.
-        col.addView(text("Keyboard look", 14f, C.SUB), lp().margins(this, t = 16, b = 8, l = 4))
-        val look = card()
-        listOf("auto" to "Match phone", "light" to "Light", "dark" to "Dark").forEachIndexed { i, (id, label) ->
-            if (i > 0) look.addView(divider())
-            look.addView(choiceRow(label, if (id == "auto") "Light by day, dark when your phone is in dark mode." else "", prefs.kbTheme == id) {
-                if (prefs.kbTheme != id) { prefs.kbTheme = id; render() }
-            })
-        }
-        col.addView(look)
-        val styleCard = card()
-        listOf(
-            KeyboardTheme.CLASSIC to ("Classic" to "Grey keys, softly raised with a light top edge and a gentle shadow."),
-            KeyboardTheme.FLAT to ("Flat" to "The same grey keys, flat."),
-            KeyboardTheme.TINTED to ("Tinted" to "Keys and background tinted with the keyboard colour."),
-            KeyboardTheme.BORDERLESS to ("Borderless" to "Just the letters, no key shapes."),
-            KeyboardTheme.CONTRAST to ("High contrast" to "Pure black or white, easiest to read in sunlight."),
-        ).forEachIndexed { i, (id, t) ->
-            if (i > 0) styleCard.addView(divider())
-            styleCard.addView(choiceRow(t.first, t.second, prefs.kbStyle == id) {
-                if (prefs.kbStyle != id) { prefs.kbStyle = id; render() }
-            })
-        }
-        col.addView(styleCard, lp().margins(this, t = 8))
+        // How the keyboard looks: light or dark and the key style, each drawn as a real keyboard; then its colour.
+        keyboardLooks(col)
         col.addView(text("Keyboard colour (enter key, mic, swipe trail)", 14f, C.SUB), lp().margins(this, t = 16, b = 8, l = 4))
         val kbSwatches = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        (listOf("Same as the app" to 0) + Accents.all).forEach { (name, color) ->
+        val phone = if (Accents.phoneColours) listOf("Phone colours" to Accents.PHONE) else emptyList()
+        (phone + listOf("Same as the app" to 0) + Accents.all).forEach { (name, color) ->
             val on = prefs.kbAccent == color
             val disc = View(this).apply {
                 background = android.graphics.drawable.GradientDrawable().apply {
                     shape = android.graphics.drawable.GradientDrawable.OVAL
-                    // "Same as the app": the app's colour as a ring.
-                    setColor(if (color == 0) android.graphics.Color.TRANSPARENT else color)
+                    // "Same as the app": the app's colour as a ring. "Phone colours": the wallpaper colour, half filled.
+                    if (color == Accents.PHONE && android.os.Build.VERSION.SDK_INT >= 31) {
+                        val wall = getColor(android.R.color.system_accent1_400)
+                        orientation = android.graphics.drawable.GradientDrawable.Orientation.TL_BR
+                        colors = intArrayOf(wall, wall, getColor(android.R.color.system_accent3_300), getColor(android.R.color.system_accent3_300))
+                    } else setColor(if (color == 0) android.graphics.Color.TRANSPARENT else color)
                     setStroke(dp(if (on) 4 else if (color == 0) 3 else 1), if (on) C.TEXT else if (color == 0) prefs.accent else C.PILL)
                 }
             }
@@ -1152,9 +1192,13 @@ class SettingsScreen(private val a: MainActivity) {
             pv.addView(switchRow(s.title, s.note, s.isOn(prefs)) { on -> s.set(prefs, on); privacyChanged() })
         }
         col.addView(pv)
+        col.addView(card().apply {
+            val n = Reports.sent(this@with).size
+            addView(linkRow("Sent reports", if (n == 0) "None sent from this phone yet" else "$n sent from this phone. See every line.") { showSentReports() })
+        }, lp().margins(this, t = 12))
         col.addView(text("Keep recordings", 14f, C.SUB), lp().margins(this, t = 16, b = 8, l = 4))
         col.addView(keepCard())
-        col.addView(text("At every level there's no Tokalot account or server, your keys stay on this phone, and dictations go only to the services you picked.", 13f, C.SUB), lp().margins(this, t = 8))
+        col.addView(text("At every level there's no Tokalot account, your keys stay on this phone, and dictations go only to the services you picked. Problem reports never include what you say or type.", 13f, C.SUB), lp().margins(this, t = 8))
 
         // --- Appearance
         section(col, "Appearance")
@@ -1354,12 +1398,9 @@ class SettingsScreen(private val a: MainActivity) {
         section(col, "Notes")
         groupLabel(col, "Voice notes", top = 0)
         val vn = card()
-        vn.addView(switchRow("Voice notes (beta)", "A Notes page and a Voice note tile", prefs.notesBeta,
-            "Adds a Notes page and a Voice note tile. Each dictation started from it is saved as its own note and copied to the clipboard. Voice messages and text shared to Tokalot from WhatsApp or any app become notes too, which you can play, summarize and index. Notes are in backups, and their text is in sync when it's set up.") { on ->
-            prefs.notesBeta = on
-            StartTile.setNoteTile(this, on)
-            if (!on && prefs.shortcutAction == "note") prefs.shortcutAction = "off"
-            if (on) StartTile.requestAdd(this, NoteTile::class.java, "Voice note", R.drawable.ic_note)
+        vn.addView(switchRow("Notes", "The Notes tab, Note and Reminder on Home, a Voice note tile", prefs.notesBeta,
+            "Adds the Notes tab, Note and Reminder buttons on Home and a Voice note tile. Each one is saved as its own note and copied to the clipboard. Voice messages and text shared to Tokalot from WhatsApp or any app become notes too, which you can play, summarize and index. Notes are in backups, and their text is in sync when it's set up.") { on ->
+            setNotes(on)
             render()
         })
         if (prefs.notesBeta) {
@@ -1707,6 +1748,10 @@ class SettingsScreen(private val a: MainActivity) {
         col.addView(about)
 
         val links = card()
+        links.addView(linkRow("Send feedback", "Ideas and problems, on GitHub") {
+            runCatching { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/${Updater.REPO}/issues/new/choose"))) }
+        })
+        links.addView(divider())
         links.addView(linkRow("What's new in ${Tour.VERSION}") { Tour.show(this) })
         links.addView(divider())
         links.addView(linkRow("Changelog") {
@@ -1721,13 +1766,36 @@ class SettingsScreen(private val a: MainActivity) {
             startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/${Updater.REPO}")))
         })
         col.addView(links, lp().margins(this, t = 12))
-        col.addView(text("Your recordings, history and keys stay on this phone. Dictations go only to the speech and cleanup services you chose, with your own keys. No Tokalot servers, accounts or tracking.", 13f, C.SUB), lp().margins(this, t = 12, l = 4))
+        col.addView(text("Your recordings, history and keys stay on this phone. Dictations go only to the speech and cleanup services you chose, with your own keys. No Tokalot accounts or tracking. Problem reports, if on, are anonymous and never include your words.", 13f, C.SUB), lp().margins(this, t = 12, l = 4))
 
         pages(col)
         scroll(col)
     }
 
     /** A section's small heading. Its title is kept on the view, so [fold] can put the section in its category. */
+    /** Sends the mic button log as a problem report, after saying what goes. */
+    private fun sendMicLog() = with(a) {
+        sheet("Send the log to the developer?", text("The mic button log goes to the developer as an anonymous problem report: app names, times and yes/no answers, never anything you typed. You'll see it under Settings › Privacy › Sent reports.", 15f),
+            positive = "Send", negative = "Cancel") {
+            Reports.sendLog(this, "Mic button log", MicLog.read(this)) { ok -> toast(if (ok) "Log sent. Thank you!" else "Couldn't send it just now. Try again when you're online.") }
+        }
+    }
+
+    /** Every report sent from this phone, newest first; tap one to see exactly what went. */
+    private fun showSentReports() = with(a) {
+        val list = Reports.sent(this)
+        val fmt = java.text.SimpleDateFormat("MMM d, h:mm a", java.util.Locale.US)
+        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        if (list.isEmpty()) body.addView(text("Nothing has been sent from this phone. When Send problem reports is on, each report shows here with every line that went.", 15f, C.SUB))
+        list.forEach { r ->
+            body.addView(linkRow(r.title, fmt.format(java.util.Date(r.at))) {
+                sheet(r.title, text(r.text, 11f).apply { typeface = android.graphics.Typeface.MONOSPACE; setTextIsSelectable(true) }, negative = "Close")
+            })
+        }
+        sheet("Sent reports", body, negative = "Close", neutral = if (list.isEmpty()) null else "Clear list",
+            onNeutral = { Reports.clearSent(this); toast("List cleared") })
+    }
+
     /** The mic button log in a sheet: Share hands it to another app, Clear starts it afresh. */
     private fun showMicLog() = with(a) {
         val body = text(MicLog.read(this), 12f).apply {
@@ -1774,9 +1842,12 @@ class SettingsScreen(private val a: MainActivity) {
             fun fill() {
                 list.removeAllViews()
                 if (query.isBlank()) {
-                    for ((name, titles) in PAGES) {
-                        if (titles.none { it in sections }) continue
-                        list.addView(pageRow(name), lp().margins(this, t = 10))
+                    for ((group, names) in GROUPS) {
+                        val shown = names.filter { n -> PAGES.firstOrNull { it.first == n }?.second?.any { it in sections } == true }
+                        if (shown.isEmpty()) continue
+                        if (group != null) list.addView(text(group.uppercase(java.util.Locale.US), 12f, C.SUB, bold = true).apply { letterSpacing = 0.08f },
+                            lp().margins(this, t = 20, b = 2, l = 4))
+                        for (name in shown) list.addView(pageRow(name), lp().margins(this, t = 10))
                     }
                     return
                 }
@@ -1910,7 +1981,7 @@ class SettingsScreen(private val a: MainActivity) {
                 // The battery row only counts on phones known to kill background services; elsewhere it's just there.
                 val battery = useMode() != UseMode.FLOATING || !ServiceGuard.strictMaker || ServiceGuard.batteryUnrestricted(this)
                 val left = (setupSteps() + battery).count { !it }
-                val how = useMode().label
+                val how = useMode().label + if (prefs.notesBeta) " + Notes" else ""
                 if (left == 0) "$how · all set" to false else "$how · $left ${if (left == 1) "thing" else "things"} to do" to true
             }
             PRIVACY -> (Privacy.current(prefs)?.label ?: "Custom") to false

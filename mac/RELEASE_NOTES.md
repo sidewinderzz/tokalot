@@ -2,6 +2,23 @@
 
 **Mac testers wanted:** if you try it, please comment on the ["Mac testers wanted" issue](https://github.com/sidewinderzz/tokalot/issues/6), even if everything works.
 
+## New in 0.24.0
+
+- The sidebar is one item per job, like the phone's tabs: Home, Notes (when it's on) and Words. Dictionary, Snippets and Style live together under Words, with chips at the top to switch. Settings sits at the bottom of the sidebar.
+- Settings' pages are grouped under Dictation, Notes and App, with Setup on top.
+- Voice notes are out of beta: the switch is now just Notes, under Settings › Notes.
+
+## New in 0.23.0
+
+- New: anonymous problem reports. When Tokalot crashes or a dictation fails at a step (not just a lost connection), a short report goes to the developer: what broke and where in the app, the app version, the operating system, and the last few log lines before it. Never your words, audio, notes, dictionary or keys. It's on unless your privacy level is Most private; switch it off with Send problem reports under Settings › Privacy.
+- New: Settings › Privacy › Sent reports shows every report sent from this computer, line by line, and "Send the app log to the developer" sends Tokalot's log when something is hard to explain.
+
+## New in 0.22.0
+
+- Fixed: a dictated list ("option one... option two...") could be pasted as one line with \n in it, like "options:\n1. Go to town". Each item now goes on its own line again.
+## New in 0.21.0
+
+- The ⓘ buttons next to switches (How sync works, Connect an AI assistant) are just the icon now, without a circle around them.
 ## New in 0.20.0
 
 - A voice note's ⋮ menu now has Auto speed (on or off) and "Auto speed aims for" with the paces to pick from, so you don't have to open the speed drawer or Settings. It's the same setting as Settings › Notes, for every note.

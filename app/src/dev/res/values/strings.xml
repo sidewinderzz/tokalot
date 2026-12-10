@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Tokalot Dev (the dev build type): names that tell it apart from the real app on the phone. -->
+<resources>
+    <string name="app_name">Tokalot Dev</string>
+    <string name="keyboard_name">Tokalot Dev Keyboard</string>
+</resources>

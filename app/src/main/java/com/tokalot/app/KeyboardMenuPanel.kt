@@ -28,6 +28,8 @@ class KeyboardMenuPanel(context: Context, private val listener: Listener) : Line
         /** A setting changed (already saved): the keyboard applies it. */
         fun onMenuSetting()
         fun onMenuAllSettings()
+        /** Open Tokalot itself, on its home page. */
+        fun onMenuOpenApp()
         fun onMenuClose()
         fun onPress(code: Int)
     }
@@ -78,6 +80,24 @@ class KeyboardMenuPanel(context: Context, private val listener: Listener) : Line
 
         list.removeAllViews()
 
+        // --- The way out to the app, first so it's found
+        val out = LinearLayout(context).apply { orientation = HORIZONTAL }
+        fun door(title: String, icon: Int, gap: Boolean, go: () -> Unit) {
+            val b = LinearLayout(context).apply {
+                orientation = HORIZONTAL
+                gravity = Gravity.CENTER
+                background = card()
+                contentDescription = title
+                setOnClickListener { listener.onPress(0); go() }
+            }
+            b.addView(icon(icon, t.accentText), LayoutParams(dp(20f), dp(20f)))
+            b.addView(label(title, 15f, t.text, bold = true).apply { setPadding(dp(8f), 0, 0, 0) })
+            out.addView(b, LayoutParams(0, dp(48f), 1f).apply { if (gap) marginStart = dp(8f) })
+        }
+        door("Tokalot settings", R.drawable.ic_kb_settings, false) { listener.onMenuAllSettings() }
+        door("Open Tokalot", R.drawable.ic_logo, true) { listener.onMenuOpenApp() }
+        list.addView(out, LayoutParams(LayoutParams.MATCH_PARENT, dp(48f)).apply { topMargin = dp(4f) })
+
         // --- The top bar's buttons
         heading("Top bar", "Arrows move a button, ✕ takes it off. The mic always stays.")
         val bar = KeyboardToolbar.parse(p.kbToolbar)
@@ -108,8 +128,7 @@ class KeyboardMenuPanel(context: Context, private val listener: Listener) : Line
             prefs().kbTheme = it; listener.onMenuSetting()
         })
         list.addView(View(context), LayoutParams(1, dp(8f)))
-        list.addView(pills(listOf("Classic" to KeyboardTheme.CLASSIC, "Flat" to KeyboardTheme.FLAT, "Tinted" to KeyboardTheme.TINTED,
-            "Borderless" to KeyboardTheme.BORDERLESS, "High contrast" to KeyboardTheme.CONTRAST), p.kbStyle) {
+        list.addView(pills(KeyboardTheme.STYLE_NAMES.map { (id, n) -> n.first to id }, p.kbStyle) {
             prefs().kbStyle = it; listener.onMenuSetting()
         })
         list.addView(label("Colours are in All settings › Keyboard.", 12f, t.hint).apply { setPadding(dp(4f), dp(6f), 0, 0) })
@@ -141,6 +160,11 @@ class KeyboardMenuPanel(context: Context, private val listener: Listener) : Line
         switch("Suggest what I copied", p.kbClipSuggest) { prefs().kbClipSuggest = it }
         switch("Sound on key press", p.kbSound) { prefs().kbSound = it }
         switch("Vibrate on key press", p.kbVibrate) { prefs().kbVibrate = it }
+
+        // --- Key calibration: watched in the background while this is on (see TapCalibration).
+        heading("Key calibration", if (p.kbCalWatch) calibrationNote() else "Off: the keyboard isn't watching where you tap.")
+        switch("Learn where I tap", p.kbCalWatch) { prefs().kbCalWatch = it }
+        link("Touch map, typing test and Calibrate", R.drawable.ic_kb_settings) { listener.onMenuAllSettings() }
 
         addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
     }
@@ -217,6 +241,33 @@ class KeyboardMenuPanel(context: Context, private val listener: Listener) : Line
         }
         row.addView(label(title, 15f, t.text), LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         row.addView(sw)
+        list.addView(row, LayoutParams(LayoutParams.MATCH_PARENT, dp(48f)).apply { topMargin = dp(4f) })
+    }
+
+    /** What the key calibration has seen so far, in a line. */
+    private fun calibrationNote(): String {
+        val cal = TokalotKeyboard.calibration(context)
+        val (taps, applied, ready) = synchronized(cal) { Triple(cal.taps, cal.applied.isNotEmpty(), cal.canApply()) }
+        return when {
+            ready -> "Watching in the background: $taps taps. A calibration is ready in Tokalot settings."
+            applied -> "Calibrated, and still watching in the background ($taps taps)."
+            else -> "Watching in the background as you type: $taps taps so far."
+        }
+    }
+
+    /** A tappable row with an icon that leads out of the keyboard (into the app). */
+    private fun link(title: String, iconRes: Int, onClick: () -> Unit) {
+        val t = theme
+        val row = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = card()
+            setPadding(dp(14f), 0, dp(14f), 0)
+            setOnClickListener { listener.onPress(0); onClick() }
+        }
+        row.addView(icon(iconRes, t.accentText), LayoutParams(dp(22f), dp(22f)))
+        row.addView(label(title, 15f, t.text).apply { setPadding(dp(12f), 0, 0, 0) }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(label("›", 18f, t.hint))
         list.addView(row, LayoutParams(LayoutParams.MATCH_PARENT, dp(48f)).apply { topMargin = dp(4f) })
     }
 
