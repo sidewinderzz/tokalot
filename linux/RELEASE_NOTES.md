@@ -1,5 +1,11 @@
 **Beta.** This is the first Linux build of Tokalot. It is a port of the Windows app with the same pages, settings and dictation pipeline.
 
+## New in 0.29.0
+
+- Voice notes: Skip silence now also shortens the longer pauses between words (half a second or more), measured from where each word's voice really starts and stops, since the word times from speech recognition run on into pauses. It trims firmly on clean recordings, gently on noisy ones, and only cuts parts with no sound. Short gaps are left, because each jump restarts the player here.
+- Auto speed no longer counts a pause hidden inside a word as slow talking.
+- Older voice notes are listened to again the first time you open them (no new transcription).
+
 ## New in 0.28.0
 
 - The sidebar is one item per job, like the phone's tabs: Home, Notes (when it's on) and Words. Dictionary, Snippets and Style live together under Words, with chips at the top to switch. Settings sits at the bottom of the sidebar.

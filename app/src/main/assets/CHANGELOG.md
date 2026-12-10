@@ -6,6 +6,12 @@ the text of each GitHub release. Add a "## <versionName>" section, newest first,
 versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per change.
 -->
 
+## 1.83 · 2026-12-10
+- Voice notes: Skip silence now evens out the pauses between words, not just the long silences. The word times from speech recognition are loose (a word often runs on into the pause after it), so Tokalot listens to each recording, finds where every word's voice really starts and stops, and cuts each pause down to a natural length, a little longer after commas and sentence ends.
+- How much it trims depends on how clean the recording is: firm on a clear recording, gentle on a noisy one, and not at all when the voice can't be told from the background. Only parts with no sound at all are cut, so a laugh or a word the transcript missed always plays.
+- Auto speed no longer counts a pause hidden inside a word as slow talking, so it speeds up the talking itself.
+- Older voice notes get the same: each is listened to again on the phone the first time you open it (no new transcription).
+
 ## 1.82 · 2026-12-09
 - Keyboard: swipe typing is checked against real people's swipes now, not just drawn ones, and gets the right word first more often (81 in 100 before, 85 now; the right word is among the three on the bar 91 times in 100). Each word's letters must be passed in order and the sharp turns of your finger must land on its letters, and a swipe that lifts short of or past the last letter still finds the word. Thanks to tester flyboy-byte, whose work this is.
 - Keyboard: when the keyboard's memory of what you type fills up, it forgets old words you rarely used, not the ones you started using lately.
