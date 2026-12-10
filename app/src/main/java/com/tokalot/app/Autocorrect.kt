@@ -136,6 +136,11 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         private const val NAME_EDGE = 1f
         /** What a missed space costs, against a single word; more when a letter was typed in its place. */
         private const val SPLIT = 2f
+        /** A long non-word is also fixed below [SURE_ENOUGH] when one reading stands this far above every other word
+         *  and still scores at least [CLEAR_SCORE] ("seperste": nothing else comes near "separate"). */
+        private const val CLEAR_LEAD = 3f
+        private const val CLEAR_LENGTH = 7
+        private const val CLEAR_SCORE = 2f
         /** A correction's score (word frequency / 16 minus 3.5 per edit, plus context) needed to replace unknown typing. */
         const val SURE_ENOUGH = 6f
         const val CLOSE_ENOUGH = 1.0f
@@ -625,7 +630,14 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         // Said to be the sentence's doing when the model's lift is what carried it over the line.
         val lifted = prev != null && (next?.lift(form) ?: 0f) * LIFT >= 1.5f
         reason = if (lifted && !near) Why.SENTENCE else if (best.whole!! <= 1.05f) Why.SLIP else null
-        return if (near || best.wholeScore >= sureEnough) form else finished() ?: led(typed, typedForm)
+        // Longer words leave less to chance: when nothing else is close to being what was typed, a fix that scores
+        // low on frequency alone (two slips, a middling word) is still the reading. Lower case only, never into a name.
+        // Other forms of the same word ("separated", "separates") are not rivals.
+        val bestKey = KeyboardWords.key(form)
+        val clear = typed.length >= CLEAR_LENGTH && typed.all { it.isLowerCase() } && form[0].isLowerCase() &&
+            best.wholeScore >= CLEAR_SCORE &&
+            others.all { it === best || KeyboardWords.key(words.form(it.id)).startsWith(bestKey) || best.wholeScore - it.wholeScore >= CLEAR_LEAD }
+        return if (near || clear || best.wholeScore >= sureEnough) form else finished() ?: led(typed, typedForm)
     }
 
     /**

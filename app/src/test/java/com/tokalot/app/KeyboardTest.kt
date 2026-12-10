@@ -87,6 +87,14 @@ class KeyboardTest {
         assertEquals("hello", fixed("helo"))
     }
 
+    @Test fun aLongTypoWithOneReadingIsFixed() {
+        // Two slips in a long word, with nothing else near.
+        assertEquals("different", fixed("dofferemt"))
+        assertEquals("important", fixed("impirtsnt"))
+        // Long words the list doesn't know, with no clear reading, stay as typed.
+        for (w in listOf("kubectl", "zustandjs", "prettierrc")) assertNull(w, fixed(w))
+    }
+
     @Test fun namesAndAbbreviationsDontBeatCommonWords() {
         assertEquals("and", fixed("nad"))
         assertEquals("much", fixed("mich"))
