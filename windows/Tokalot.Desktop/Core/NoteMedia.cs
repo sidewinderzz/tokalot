@@ -218,7 +218,7 @@ public static class NoteMedia
     // word is pulled in to where its voice actually is, and the pauses between words are cut down to a natural
     // length. How hard depends on how clean the recording is: gentle on noisy ones, firm on clean ones.
 
-    private static (float Floor, float Loud) Levels(float[] db)
+    private static (float Floor, float Loud) LoudnessLevels(float[] db)
     {
         var sorted = (float[])db.Clone();
         Array.Sort(sorted);
@@ -230,7 +230,7 @@ public static class NoteMedia
     public static float Clarity(float[] db)
     {
         if (db.Length == 0) return 0;
-        var (floor, loud) = Levels(db);
+        var (floor, loud) = LoudnessLevels(db);
         return loud - floor;
     }
 
@@ -242,7 +242,7 @@ public static class NoteMedia
     {
         var n = db.Length;
         if (n == 0) return Array.Empty<bool>();
-        var (floor, loud) = Levels(db);
+        var (floor, loud) = LoudnessLevels(db);
         var threshold = floor + Math.Max(4f, (loud - floor) * 0.2f);
         var raw = db.Select(d => d > threshold).ToArray();
         return Enumerable.Range(0, n).Select(i => raw[i] || (i > 0 && raw[i - 1]) || (i + 1 < n && raw[i + 1])).ToArray();
