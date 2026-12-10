@@ -69,6 +69,17 @@ public static class TextTools
      */
     public static bool AddedText(string input, string output) => Spoken(output) > Spoken(input) * 1.25 + 5;
 
+    private static readonly Regex EscapedBreak = new(@"(?:\\r)?\\n");
+    private static readonly Regex SaysBackslash = new(@"(?i)\\|\bback ?slash");
+
+    /**
+     * Some models write a line break as the two characters backslash and n ("options:\n1. Go to town"), which then got
+     * pasted as is. Turns those into real line breaks, unless the user's own text had a backslash or said "backslash"
+     * (code, a file path), where a typed \n may be meant.
+     */
+    public static string RealLineBreaks(string input, string output) =>
+        !output.Contains("\\n") || SaysBackslash.IsMatch(input) ? output : EscapedBreak.Replace(output, "\n");
+
     // Things only the AI cleanup can deal with: fillers, self-corrections, spoken punctuation and formatting,
     // and a word spelled out letter by letter ("K-U-B-O-T-A").
     private static readonly Regex NeedsAi = new(@"(?i)\b(?:um+|uh+|er+m?|hmm+|you know|i mean|actually|scratch that|no wait|wait no|sorry|or rather|correction|let me rephrase|new line|new paragraph|next line|bullet|number (?:one|two|three|four|five|\d+)|first(?:ly)?|second(?:ly)?|third(?:ly)?|comma|period|full stop|question mark|exclamation (?:point|mark)|colon|semicolon|quote|unquote|open paren\w*|close paren\w*|dash|hyphen|slash|at sign|dot com|hashtag|emoji|all caps|capital|lol|spelled|spelt)\b|(?<![\p{L}\d])\p{L}(?:[\s.,-]+\p{L}(?![\p{L}\d])){2,}(?![\p{L}\d])");

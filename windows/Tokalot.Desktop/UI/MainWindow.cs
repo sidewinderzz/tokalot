@@ -27,6 +27,10 @@ public sealed class MainWindow : Window
     public Page CurrentPage { get; private set; } = Page.Home;
 
     private readonly StackPanel nav = new() { Margin = new Thickness(14, 18, 14, 0) };
+    /** Settings, at the bottom of the sidebar. */
+    private readonly StackPanel navBottom = new() { Margin = new Thickness(14, 0, 14, 8) };
+    /** The Words item's page (Dictionary, Snippets or Style), so it opens where it was left. */
+    private Page wordsPage = Page.Dictionary;
     private readonly ScrollViewer scroller = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
     private readonly Border toast;
     private readonly TextBlock toastText;
@@ -290,8 +294,11 @@ public sealed class MainWindow : Window
         g.Children.Add(head);
         Grid.SetRow(nav, 1);
         g.Children.Add(nav);
-        Grid.SetRow(hint, 2);
-        g.Children.Add(hint);
+        var bottom = new StackPanel();
+        bottom.Children.Add(navBottom);
+        bottom.Children.Add(hint);
+        Grid.SetRow(bottom, 2);
+        g.Children.Add(bottom);
         return g;
     }
 
@@ -304,9 +311,12 @@ public sealed class MainWindow : Window
     private void RenderNav()
     {
         nav.Children.Clear();
-        void Item(Page p, string icon, string label)
+        navBottom.Children.Clear();
+        static bool IsWords(Page p) => p is Page.Dictionary or Page.Style or Page.Snippets;
+        void Item(Page p, string icon, string label, bool bottom = false)
         {
-            var active = p == CurrentPage || (p == Page.Home && CurrentPage == Page.Stats); // word stats open from Home
+            var active = p == CurrentPage || (p == Page.Home && CurrentPage == Page.Stats) // word stats open from Home
+                || (IsWords(p) && IsWords(CurrentPage));
             var row = Ui.Row(
                 Spaced(Icons.Get(icon, 22, C.Text), 0, 0, 12, 0),
                 Ui.Text(label, 15, C.Text, bold: active));
@@ -318,15 +328,24 @@ public sealed class MainWindow : Window
             b.MouseEnter += (_, _) => { if (!active) b.Background = C.Hover; };
             b.MouseLeave += (_, _) => { if (!active) b.Background = Brushes.Transparent; };
             b.MouseLeftButtonUp += (_, _) => Go(p);
-            nav.Children.Add(Ui.Keys(b, () => Go(p), label));
+            (bottom ? navBottom : nav).Children.Add(Ui.Keys(b, () => Go(p), label));
         }
+        // One item per job, like the phone's tabs: Home, Notes (when on) and Words (Dictionary, Snippets and Style
+        // together). Settings sits at the bottom.
         Item(Page.Home, "home", "Home");
-        Item(Page.Dictionary, "book", "Dictionary");
-        Item(Page.Style, "style", "Style");
-        Item(Page.Snippets, "snippet", "Snippets");
         if (S.NotesBeta) Item(Page.Notes, "notes", "Notes");
-        nav.Children.Add(new Border { Height = 14 });
-        Item(Page.Settings, "settings", "Settings");
+        Item(wordsPage, "book", "Words");
+        Item(Page.Settings, "settings", "Settings", bottom: true);
+    }
+
+    /** The chips at the top of Words: Dictionary, Snippets and Style, the three things that shape how Tokalot writes. */
+    private void WordsChips(StackPanel col)
+    {
+        wordsPage = CurrentPage;
+        var row = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
+        foreach (var (p, label) in new[] { (Page.Dictionary, "Dictionary"), (Page.Snippets, "Snippets"), (Page.Style, "Style") })
+            row.Children.Add(TagChip(label, () => Go(p), CurrentPage == p));
+        col.Children.Add(row);
     }
 
     /** Full height of the current page (screenshot mode). */
@@ -381,9 +400,9 @@ public sealed class MainWindow : Window
         else switch (CurrentPage)
         {
             case Page.Home: BuildHome(col); break;
-            case Page.Dictionary: BuildDictionary(col); break;
-            case Page.Style: BuildStyle(col); break;
-            case Page.Snippets: BuildSnippets(col); break;
+            case Page.Dictionary: WordsChips(col); BuildDictionary(col); break;
+            case Page.Style: WordsChips(col); BuildStyle(col); break;
+            case Page.Snippets: WordsChips(col); BuildSnippets(col); break;
             case Page.Notes: BuildNotes(col); break;
             case Page.Settings: BuildSettings(col); break;
             case Page.Stats: BuildStats(col); break;
@@ -1526,8 +1545,12 @@ public sealed class MainWindow : Window
                 {
                     var found = NotePlayer.FindSilence(file!, words, duration);
                     if (found == null) return;
-                    NoteImport.Update(id, o => o["silence"] = new System.Text.Json.Nodes.JsonArray(
-                        found.Select(c => (System.Text.Json.Nodes.JsonNode)new System.Text.Json.Nodes.JsonArray(c.Start, c.End)).ToArray()));
+                    NoteImport.Update(id, o =>
+                    {
+                        o["silenceV"] = NoteImport.Info.SilenceV;
+                        o["silence"] = new System.Text.Json.Nodes.JsonArray(
+                            found.Select(c => (System.Text.Json.Nodes.JsonNode)new System.Text.Json.Nodes.JsonArray(c.Start, c.End)).ToArray());
+                    });
                     Dispatcher.BeginInvoke(() => { if (openNoteId == id) { noteSilence = found; NoteRecut(); } });
                 });
             }
@@ -2130,7 +2153,7 @@ public sealed class MainWindow : Window
         var now = DateTime.Now;
         if ((now - noteAutoAt).TotalSeconds < (SmoothSpeed ? 0.5 : 2.5)) return;
         var dt = noteAutoAt == default ? 1 : (now - noteAutoAt).TotalSeconds;
-        var want = NoteMedia.AutoSpeed(NoteMedia.PaceAt(noteWords, at), S.NoteTargetWpm);
+        var want = NoteMedia.AutoSpeed(NoteMedia.PaceAt(noteWords, at, quiet: noteSilence), S.NoteTargetWpm);
         var next = NoteMedia.Glide(noteAutoNow, want, dt);
         if (Math.Abs(next - noteAutoNow) < (SmoothSpeed ? 0.01 : 0.1)) { noteAutoAt = now; return; }
         // Where changing speed restarts the sound, it waits for a gap between words.
@@ -2455,6 +2478,15 @@ public sealed class MainWindow : Window
         ("About", new[] { "About" }),
     };
 
+    /** The list of pages grouped by job, as on the phone (Keyboard is phone only). A page missing here still shows, at the end. */
+    private static readonly (string? Group, string[] Pages)[] PageGroups =
+    {
+        (null, new[] { SetupCategory }),
+        ("Dictation", new[] { SpeechCategory, "Recording", "AI assistants" }),
+        ("Notes", new[] { NotesPage }),
+        ("App", new[] { PrivacyPage, "Appearance", "Sync & backup", StoragePage, "About" }),
+    };
+
     /** Screenshot mode shows every page one after another, so the pictures cover everything. */
     private static readonly bool ShotMode = Environment.GetCommandLineArgs().Skip(1).FirstOrDefault() == "--screenshots";
 
@@ -2526,7 +2558,16 @@ public sealed class MainWindow : Window
             pageList.Children.Clear();
             if (settingsQuery.Trim().Length == 0)
             {
-                foreach (var (name, _) in shown) pageList.Children.Add(PageItem(name, name == settingsPage));
+                // Grouped by job under small headings, as on the phone. Setup stays on top on its own.
+                foreach (var (group, names) in PageGroups)
+                {
+                    var here = shown.Where(s => names.Contains(s.Name)).ToList();
+                    if (here.Count == 0) continue;
+                    if (group != null) pageList.Children.Add(Spaced(Ui.Label(group), 14, 16, 0, 4));
+                    foreach (var (name, _) in here) pageList.Children.Add(PageItem(name, name == settingsPage));
+                }
+                foreach (var (name, _) in shown.Where(s => !PageGroups.Any(g => g.Pages.Contains(s.Name))))
+                    pageList.Children.Add(PageItem(name, name == settingsPage));
                 return;
             }
             var hits = SettingsSearch.Find(settingsQuery, rows);
@@ -2693,6 +2734,38 @@ public sealed class MainWindow : Window
         col.Children.Add(Ui.List(Privacy.Here
             .Select(w => (UIElement)Ui.SettingRow(w.Title, w.Note, Ui.Switch(w.IsOn(S), v => { w.Set(S, v); PrivacyChanged(); })))
             .ToArray()));
+    }
+
+    /** Sent reports (every line of each one that left this PC) and Send to developer for the app's log. */
+    private void BuildReports(StackPanel col)
+    {
+        var sent = Reports.SentList();
+        var list = new StackPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 8, 0, 0) };
+        if (sent.Count == 0) list.Children.Add(Spaced(Ui.Text("Nothing has been sent from this PC. When Send problem reports is on, each report shows here with every line that went.", 13, C.Sub), 4, 0, 0, 0));
+        foreach (var r in sent)
+        {
+            var body = new TextBox
+            {
+                Text = r.Text, IsReadOnly = true, TextWrapping = TextWrapping.Wrap, FontSize = 11.5, FontFamily = new FontFamily("Consolas"), Foreground = C.Sub,
+                Background = C.Field, BorderThickness = new Thickness(0), Padding = new Thickness(12), MaxHeight = 320,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 4, 0, 8),
+            };
+            list.Children.Add(Ui.List(Ui.LinkRow(r.Title, r.At.ToString("MMM d, h:mm tt", System.Globalization.CultureInfo.InvariantCulture), () =>
+                body.Visibility = body.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible)));
+            list.Children.Add(body);
+        }
+        if (sent.Count > 0) list.Children.Add(Spaced(Ui.Button("Clear list", () => { Reports.ClearSent(); Render(); }), 0, 4, 0, 0));
+        col.Children.Add(Spaced(Ui.List(
+            Ui.LinkRow("Sent reports", sent.Count == 0 ? "None sent from this PC yet" : $"{sent.Count} sent from this PC. See every line.", () =>
+                list.Visibility = list.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible),
+            Ui.LinkRow("Send the app log to the developer", "For a problem that's hard to explain: times, settings names and errors, never what you said", async () =>
+            {
+                if (!Ui.Dialog(this, "Tokalot's log goes to the developer as an anonymous problem report: start-ups, timings, settings names and errors. Never what you said or pasted. You'll see it under Sent reports.", "Send", title: "Send the log?")) return;
+                var ok = await Reports.SendLog("App log", Reports.ReadLog());
+                Ui.Dialog(this, ok ? "Log sent. Thank you!" : "Couldn't send it just now. Try again when you're online.", cancel: null);
+                if (ok) Render();
+            })), 0, 12, 0, 0));
+        col.Children.Add(list);
     }
 
     private void SetLevel(Privacy.Level l)
@@ -2882,9 +2955,10 @@ public sealed class MainWindow : Window
         Section(col, "Privacy");
         col.Children.Add(Spaced(Ui.Text("A level sets everything below at once. Then change any switch you like: a change made here or on another page shows up here too.", 14, C.Sub), 4, 0, 0, 10));
         BuildPrivacy(col);
+        BuildReports(col);
         col.Children.Add(Spaced(Ui.Text("Keep recordings", 14, C.Sub), 4, 16, 0, 8));
         col.Children.Add(KeepList());
-        col.Children.Add(Spaced(Ui.Text("At every level there's no Tokalot account or server, your keys stay on this PC, and dictations go only to the services you picked.", 13, C.Sub), 4, 8, 0, 0));
+        col.Children.Add(Spaced(Ui.Text("At every level there's no Tokalot account, your keys stay on this PC, and dictations go only to the services you picked. Problem reports never include what you say.", 13, C.Sub), 4, 8, 0, 0));
 
         // --- Appearance
         Section(col, "Appearance");
@@ -2944,7 +3018,7 @@ public sealed class MainWindow : Window
         Section(col, NotesPage);
         var notesRows = new List<UIElement>
         {
-            Ui.SettingRow("Voice notes (beta)", "A Notes page, a tray item and Ctrl+Shift+Win to dictate a note without a text box. Each dictation is saved as its own note and copied to the clipboard, and recordings you add are transcribed into notes you can summarize. Note text goes in sync when it's set up.",
+            Ui.SettingRow("Notes", "A Notes page, a tray item and Ctrl+Shift+Win to dictate a note without a text box. Each dictation is saved as its own note and copied to the clipboard, and recordings you add are transcribed into notes you can summarize. Note text goes in sync when it's set up.",
                 Ui.Switch(S.NotesBeta, v => { S.NotesBeta = v; S.Save(); Render(); })),
         };
         if (S.NotesBeta)
@@ -3114,7 +3188,7 @@ public sealed class MainWindow : Window
 
         // --- AI assistants (optional)
         Section(col, "AI assistants");
-        var mcpInfo = Ui.Button("", () => Ui.Dialog(this, NotesMcp.Help, "Got it", cancel: null, title: "Connect an AI assistant"), icon: "info");
+        var mcpInfo = Ui.Button("", () => Ui.Dialog(this, NotesMcp.Help, "Got it", cancel: null, title: "Connect an AI assistant"), icon: "info", bare: true);
         mcpInfo.Margin = new Thickness(0, 0, 8, 0);
         mcpInfo.ToolTip = "How to connect an AI assistant";
         System.Windows.Automation.AutomationProperties.SetName(mcpInfo, "How to connect an AI assistant");
@@ -3209,7 +3283,7 @@ public sealed class MainWindow : Window
             Ui.LinkRow("Source code", "github.com/sidewinderzz/tokalot", () => Open(Updater.RepoUrl)),
             Ui.LinkRow("Quit Tokalot", "", () => App.Current.Quit())), 0, 12, 0, 0));
         col.Children.Add(licenses);
-        col.Children.Add(Spaced(Ui.Text("Your recordings, history and keys stay on this PC. Dictations go only to the speech and cleanup services you chose, with your own keys. No Tokalot servers, accounts or tracking. The Ctrl+Win listener only watches for that shortcut; it never records your typing.", 13, C.Sub), 4, 12, 0, 0));
+        col.Children.Add(Spaced(Ui.Text("Your recordings, history and keys stay on this PC. Dictations go only to the speech and cleanup services you chose, with your own keys. No Tokalot accounts or tracking; problem reports, if on, are anonymous and never include your words. The Ctrl+Win listener only watches for that shortcut; it never records your typing.", 13, C.Sub), 4, 12, 0, 0));
 
         BuildPages(col);
     }
@@ -3335,7 +3409,7 @@ public sealed class MainWindow : Window
     /** Optional: share dictionary, snippets, styles, instructions and voice notes between devices through one file in a synced folder. */
     private void BuildSync(StackPanel col)
     {
-        var info = Ui.Button("", () => Ui.Dialog(this, SyncInfo, "Got it", cancel: null, title: "How sync works"), icon: "info");
+        var info = Ui.Button("", () => Ui.Dialog(this, SyncInfo, "Got it", cancel: null, title: "How sync works"), icon: "info", bare: true);
         info.ToolTip = "How sync works";
         System.Windows.Automation.AutomationProperties.SetName(info, "How sync works");
 

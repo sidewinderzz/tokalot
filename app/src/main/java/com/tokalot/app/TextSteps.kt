@@ -19,6 +19,20 @@ object TextSteps {
     }
 
     /**
+     * How long until a held backspace deletes again, [heldMs] after the finger went down: steady at first,
+     * then quicker the longer it's held, down to [REPEAT_FAST].
+     */
+    fun repeatDelay(heldMs: Long): Long = when {
+        heldMs <= REPEAT_RAMP_FROM -> REPEAT_SLOW
+        heldMs >= REPEAT_RAMP_TO -> REPEAT_FAST
+        else -> REPEAT_SLOW - (REPEAT_SLOW - REPEAT_FAST) * (heldMs - REPEAT_RAMP_FROM) / (REPEAT_RAMP_TO - REPEAT_RAMP_FROM)
+    }
+    const val REPEAT_SLOW = 55L
+    const val REPEAT_FAST = 22L
+    const val REPEAT_RAMP_FROM = 1200L
+    const val REPEAT_RAMP_TO = 3000L
+
+    /**
      * How many characters (UTF-16 units) the last [n] words of [before] take, with the spaces after them:
      * what a slide left from backspace selects. A run of punctuation or an emoji counts as a word too.
      */

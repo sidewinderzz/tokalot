@@ -2,6 +2,7 @@ package com.tokalot.app
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -20,11 +21,27 @@ class KeyboardTest {
         /** A list of its own, for tests that add to it or take from it. */
         fun fresh(): KeyboardWords = GZIPInputStream(File("src/main/assets/keyboard/en_US.txt.gz").inputStream()).bufferedReader().use {
             KeyboardWords.load(it, File("src/main/assets/keyboard/en_US_extra.txt").bufferedReader(), File("src/main/assets/keyboard/en_US_chat.txt").bufferedReader())
+        }.also { w ->
+            GZIPInputStream(File("src/main/assets/keyboard/en_US_pairs.txt.gz").inputStream()).bufferedReader().use { w.addPairs(it) }
         }
     }
 
     private fun fixed(typed: String, prev: String? = null, history: TypingHistory? = null) =
         Autocorrect(words, history).suggest(typed, prev).correction
+
+    @Test fun everydayPairsFillTheBar() {
+        val ac = Autocorrect(words)
+        assertTrue(ac.predict("thank", 3).contains("you"))
+        assertTrue(ac.predict("how", 3).containsAll(listOf("to", "many")))
+        assertTrue(ac.predict("see", 3).contains("you"))
+    }
+
+    @Test fun twoWordsOfContextChangeTheBar() {
+        val ac = Autocorrect(words)
+        // "you" alone offers "are/can/know"-type words; after "thank" it is "for/very/so".
+        assertTrue(ac.predict("you", 3, "thank").containsAll(listOf("for", "very")))
+        assertTrue(ac.predict("you", 3, "thank") != ac.predict("you", 3))
+    }
 
     @Test fun wordListLoads() {
         assertTrue(words.size > 150_000)
@@ -268,6 +285,21 @@ class KeyboardTest {
         assertEquals(text.length, TextSteps.move(text, text.length, 3))
         // A position inside an emoji moves to its edge, never further inside.
         assertEquals(1 + family.length, TextSteps.move(text, 2, 1))
+    }
+
+    @Test fun heldBackspaceSpeedsUp() {
+        // Steady for the first second or so, then quicker the longer it's held, and never past the fast rate.
+        assertEquals(TextSteps.REPEAT_SLOW, TextSteps.repeatDelay(400))
+        assertEquals(TextSteps.REPEAT_SLOW, TextSteps.repeatDelay(TextSteps.REPEAT_RAMP_FROM))
+        var last = TextSteps.REPEAT_SLOW
+        for (t in TextSteps.REPEAT_RAMP_FROM..TextSteps.REPEAT_RAMP_TO step 100) {
+            val d = TextSteps.repeatDelay(t)
+            assertTrue(d <= last)
+            last = d
+        }
+        assertTrue(TextSteps.repeatDelay(2100) < TextSteps.REPEAT_SLOW)
+        assertEquals(TextSteps.REPEAT_FAST, TextSteps.repeatDelay(TextSteps.REPEAT_RAMP_TO))
+        assertEquals(TextSteps.REPEAT_FAST, TextSteps.repeatDelay(60_000))
     }
 
     @Test fun deleteSlideWords() {
@@ -551,5 +583,64 @@ class KeyboardTest {
         assertFalse(log.keeps("hwllo"))
         assertNull(log.fixFor("wrold"))
         assertEquals("", log.serialize())
+    }
+
+    @Test fun aLowTapOnALetterThatCarriesTheWordOnIsThatLetter() {
+        // "sou" + n is "sound(s)": the space bar's reach gives the letter back.
+        assertTrue(KeyboardLearn.letterMeant("sou", 'n', words))
+        assertTrue(KeyboardLearn.letterMeant("Sou", 'n', words))
+        assertTrue(KeyboardLearn.letterMeant("tha", 'n', words))
+        // A finished common word, or a letter that leads nowhere: still the space bar.
+        assertFalse(KeyboardLearn.letterMeant("the", 'n', words))
+        assertFalse(KeyboardLearn.letterMeant("good", 'b', words))
+        assertFalse(KeyboardLearn.letterMeant("hello", 'v', words))
+        assertFalse(KeyboardLearn.letterMeant("eve", 'n', words))
+        assertFalse(KeyboardLearn.letterMeant("ha", 'n', words))
+        assertFalse(KeyboardLearn.letterMeant("", 'n', words))
+    }
+
+    @Test fun plainLettersNeverBecomeALoneLettersPossessive() {
+        assertNotEquals("D's", ac().suggest("ds", "sou").correction)
+        assertNotEquals("D's", ac().suggest("ds", null).correction)
+        // The ordinary apostrophe fixes stay.
+        assertEquals("don't", ac().suggest("dont", null).correction)
+        assertEquals("I'm", ac().suggest("im", null).correction)
+    }
+
+    @Test fun aWordTheCheckTurnedDownStopsCounting() {
+        var day = 1L
+        val log = LearnLog { day }
+        log.used("sounfs"); day = 2; log.used("sounfs")
+        log.refuse("sounfs")
+        assertTrue(log.refused("Sounfs"))
+        day = 3
+        repeat(5) { assertFalse(log.used("sounfs")) }
+        assertEquals(0, log.uses("sounfs"))
+        // It survives a save and load, and saving the word by hand lifts it.
+        val back = LearnLog.parse(log.serialize())
+        assertTrue(back.refused("sounfs"))
+        back.drop("sounfs")
+        assertFalse(back.refused("sounfs"))
+    }
+
+    @Test fun aCheckThatCouldNotBeMadeAsksAgainAtTheNextUse() {
+        var day = 1L
+        val log = LearnLog { day }
+        log.used("zibblet"); day = 2; log.used("zibblet")
+        assertTrue(log.used("zibblet"))
+        log.again("zibblet")
+        assertTrue(log.used("zibblet"))
+    }
+
+    @Test fun theWordCheckOnlyNamesWordsItWasAsked() {
+        val asked = listOf("zibblet", "sounfs", "Kowalski", "thr", "teh")
+        assertEquals(setOf("sounfs", "thr"), WordCheck.parse("sounfs\nthr\n", asked))
+        assertEquals(setOf("sounfs", "thr"), WordCheck.parse("- Sounfs\n- \"thr\"\nsounds", asked))
+        assertEquals(setOf("sounfs", "teh"), WordCheck.parse("sounfs, teh", asked))
+        assertEquals(emptySet<String>(), WordCheck.parse("NONE", asked))
+        assertEquals(emptySet<String>(), WordCheck.parse("None of these are mistakes.", asked))
+        // Everything called junk: the question was misread, so nothing goes.
+        assertEquals(emptySet<String>(), WordCheck.parse(asked.joinToString("\n"), asked))
+        assertTrue(WordCheck.question(listOf("a", "b")).contains("a\nb"))
     }
 }

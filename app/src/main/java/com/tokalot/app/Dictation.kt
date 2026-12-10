@@ -191,6 +191,9 @@ class Dictation(context: Context) {
                 result = run(job, id, samples, appPkg, sparse, retry)
             } catch (t: Throwable) {
                 failure = t.message ?: "Transcription failed"
+                // Setup problems (no model, no key) are told to the user, not reported.
+                val setup = t is IllegalStateException && (t.message.orEmpty().startsWith("No speech model") || "isn't downloaded" in t.message.orEmpty())
+                if (!setup && job.halted == null) Reports.dictationFailed("dictation", null, t, audioMs)
             }
             // A cancel or timeout wins, unless the transcript was already saved when it came.
             val halted = job.halted
@@ -244,6 +247,7 @@ class Dictation(context: Context) {
         val seconds = samples.size.toDouble() / Recorder.SAMPLE_RATE
         val audioMs = (seconds * 1000).toLong()
         val began = System.nanoTime()
+        Reports.step("dictation", "started: %.0f s of audio, into ${category.name.lowercase()}".format(java.util.Locale.US, seconds))
 
         // 1. Speech to text: the pieces sent while talking, if there are any; otherwise the chosen cloud
         // provider, then any other cloud provider with a key, then on-device.
@@ -296,10 +300,12 @@ class Dictation(context: Context) {
                     if (attempt !== call) { call.prepMs += attempt.prepMs; call.sendMs += attempt.sendMs; call.waitMs += attempt.waitMs }
                 }
                 Usage.recordStt(app, c, seconds)
+                Reports.step("dictation", "speech to text done (${c.name})")
                 if (c != prefs.stt) warnings += "${prefs.stt.label} unavailable, used ${c.label}"
                 break
             } catch (e: Exception) {
                 call.check()
+                if (!outOfTime.get()) Reports.dictationFailed("speech to text", c.name, e, audioMs)
                 if (outOfTime.get()) weakSwitch = true
                 else if (warnings.isEmpty()) warnings += "${c.label} failed: ${e.message?.take(80)}"
                 // No answer at all (rather than an error from the service): the connection is the problem, and the
@@ -373,11 +379,13 @@ class Dictation(context: Context) {
                 val r = Cleanup.run(prefs, c, protectedText, map.isNotEmpty(), category, appLabel, call, polish, inPieces, spot, shell = shellEnv)
                 Usage.recordLlm(app, c, r.inTokens, r.outTokens)
                 cleaned = true
+                Reports.step("dictation", "cleanup done (${c.name})")
                 finalText = TextTools.restore(r.text, map)
                 if (c != prefs.cleanup) warnings += "${prefs.cleanup.label} unavailable, cleaned with ${c.label}"
                 break
             } catch (e: Exception) {
                 call.check()
+                Reports.dictationFailed("cleanup", c.name, e, audioMs)
                 if (cleanupErr == null) cleanupErr = "Cleanup failed: ${e.message?.take(80)}"
             }
         }
