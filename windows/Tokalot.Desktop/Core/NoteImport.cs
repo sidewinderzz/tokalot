@@ -49,8 +49,10 @@ public static class NoteImport
             new NoteMedia.Word((string)w![0]!, (double)w[1]!, (double)w[2]!)).ToList() ?? new();
         /** The app a shared recording came from ("WhatsApp"), if known. */
         public string? Source => (string?)O["source"] is { Length: > 0 } src ? src : null;
+        /** Bumped when how silence is found changes, so notes listened to before are listened to again. 2: even pauses. */
+        public const int SilenceV = 2;
         /** The stretches with no voice, found once and kept (see NoteMedia.SilenceCuts). */
-        public List<NoteMedia.Cut>? Silence => (O["silence"] as JsonArray)?.Select(c => new NoteMedia.Cut((double)c![0]!, (double)c[1]!)).ToList();
+        public List<NoteMedia.Cut>? Silence => (int?)O["silenceV"] != SilenceV ? null : (O["silence"] as JsonArray)?.Select(c => new NoteMedia.Cut((double)c![0]!, (double)c[1]!)).ToList();
         public List<NoteMedia.Point>? Index => (O["index"] as JsonArray)?.Select(p =>
             new NoteMedia.Point((double)p![0]!, (string)p[1]!, (string)p[2]!)).ToList();
     }

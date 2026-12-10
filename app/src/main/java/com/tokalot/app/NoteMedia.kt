@@ -206,6 +206,125 @@ object NoteMedia {
         return merge(cuts.filter { it.endInclusive - it.start >= MIN_SILENCE })
     }
 
+    // ---------- even pauses ----------
+    // Whisper's word times are loose: a word often runs on into the pause after it, or starts early, so some pauses
+    // hide inside words and Skip silence (which never cuts where a word is placed) can't reach them. Here each
+    // word is pulled in to where its voice actually is, and the pauses between words are cut down to a natural
+    // length. How hard depends on how clean the recording is: gentle on noisy ones, firm on clean ones.
+
+    /** How clean a recording is: how many dB its loud parts stand above its quiet ones. */
+    fun clarity(db: FloatArray): Float {
+        if (db.isEmpty()) return 0f
+        val sorted = db.sortedArray()
+        val n = sorted.size
+        return sorted[(n * 0.90).toInt().coerceIn(0, n - 1)] - sorted[(n * 0.10).toInt().coerceIn(0, n - 1)]
+    }
+
+    /**
+     * Frames with any voice in them. A lower bar than [speechFrames] so soft word ends ("s", "f", "th") still
+     * count, and only one frame of padding, so the edges of words are found closely.
+     */
+    fun voiceFrames(db: FloatArray): BooleanArray {
+        val n = db.size
+        if (n == 0) return BooleanArray(0)
+        val sorted = db.sortedArray()
+        val floor = sorted[(n * 0.10).toInt().coerceIn(0, n - 1)]
+        val loud = sorted[(n * 0.90).toInt().coerceIn(0, n - 1)]
+        val threshold = floor + maxOf(4f, (loud - floor) * 0.2f)
+        val raw = BooleanArray(n) { db[it] > threshold }
+        return BooleanArray(n) { raw[it] || (it > 0 && raw[it - 1]) || (it + 1 < n && raw[it + 1]) }
+    }
+
+    /** Kept before the first voiced frame of a word, and after its last, so a word's edges are never clipped. */
+    private const val EDGE_BEFORE = 0.04
+    private const val EDGE_AFTER = 0.08
+
+    /**
+     * Each word pulled in to where its voice is. A word never grows, and one where no voice is found (a quiet
+     * speaker) or that would come out very short keeps the times the transcript gave it.
+     */
+    fun tighten(words: List<Word>, voice: BooleanArray): List<Word> = words.map { w ->
+        val a = Math.floor(w.start / FRAME).toInt().coerceAtLeast(0)
+        val b = (Math.ceil(w.end / FRAME).toInt() - 1).coerceAtMost(voice.size - 1)
+        var first = -1; var last = -1
+        for (i in a..b) if (voice[i]) { if (first < 0) first = i; last = i }
+        if (first < 0) return@map w
+        val s = maxOf(w.start, first * FRAME - EDGE_BEFORE)
+        val e = minOf(w.end, (last + 1) * FRAME + EDGE_AFTER)
+        if (e - s < 0.08) w else Word(w.text, s, e)
+    }
+
+    /** How hard to trim pauses: what's left of a pause after a word, a comma and a sentence, and the shortest jump. */
+    data class Trim(val word: Double, val comma: Double, val sentence: Double, val minCut: Double)
+
+    /**
+     * From a recording's [clarity]: clean recordings keep short pauses, noisier ones longer ones, and one too noisy
+     * to tell voice from background gets null (only the long silences are skipped, as before). [smoothSeek] is
+     * false where every jump restarts the player (Linux, Mac), so only longer pauses are worth a jump there.
+     */
+    fun trimFor(clarity: Float, smoothSeek: Boolean = true): Trim? {
+        val minCut = if (smoothSeek) 0.15 else 0.5
+        return when {
+            clarity >= 25f -> Trim(0.12, 0.25, 0.4, minCut)
+            clarity >= 18f -> Trim(0.2, 0.35, 0.5, minCut)
+            clarity >= 12f -> Trim(0.3, 0.45, 0.6, minCut)
+            else -> null
+        }
+    }
+
+    private fun pauseAfter(word: String, trim: Trim): Double {
+        val last = word.trim().lastOrNull() ?: return trim.word
+        return when (last) {
+            '.', '!', '?', '…' -> trim.sentence
+            ',', ';', ':', '-', '—' -> trim.comma
+            else -> trim.word
+        }
+    }
+
+    /**
+     * Cuts that bring each pause between words down to about [trim]'s length, measured from where the voice
+     * really stops and starts. Only frames with no voice at all are cut, so a laugh or a word the transcript
+     * missed always plays.
+     */
+    fun pauseCuts(words: List<Word>, voice: BooleanArray, duration: Double, trim: Trim): List<ClosedFloatingPointRange<Double>> {
+        if (words.isEmpty() || voice.isEmpty()) return emptyList()
+        val tight = tighten(words, voice)
+        val cuts = ArrayList<ClosedFloatingPointRange<Double>>()
+        fun quiet(from: Double, to: Double) {
+            if (to - from < trim.minCut) return
+            val end = minOf(Math.floor(to / FRAME).toInt(), voice.size)
+            var i = Math.ceil(from / FRAME).toInt().coerceAtLeast(0)
+            var run = -1
+            while (i <= end) {
+                val silent = i < end && !voice[i]
+                if (silent && run < 0) run = i
+                if (!silent && run >= 0) {
+                    if ((i - run) * FRAME >= trim.minCut) cuts.add(run * FRAME..i * FRAME)
+                    run = -1
+                }
+                i++
+            }
+        }
+        quiet(0.0, tight[0].start - 0.15)
+        for (i in 0 until tight.size - 1) {
+            val keep = pauseAfter(words[i].text, trim)
+            quiet(tight[i].end + keep / 2, tight[i + 1].start - keep / 2)
+        }
+        val total = if (duration > 0) duration else voice.size * FRAME
+        quiet(tight.last().end + 0.2, total)
+        return merge(cuts, minLength = trim.minCut)
+    }
+
+    /**
+     * Everything Skip silence jumps over: the long silences, as before, plus the pauses between words evened out
+     * when the recording is clean enough to tell where the voice is.
+     */
+    fun quietCuts(db: FloatArray, words: List<Word>, duration: Double, smoothSeek: Boolean = true): List<ClosedFloatingPointRange<Double>> {
+        val long = silenceCuts(speechFrames(db), words, duration)
+        val trim = trimFor(clarity(db), smoothSeek) ?: return long
+        return merge(long + pauseCuts(words, voiceFrames(db), duration, trim))
+    }
+
     /** Loudness in dB of each [FRAME] of mono 16-bit samples, after a gentle high-pass that drops rumble below speech. */
     fun frameLoudness(samples: ShortArray, count: Int, rate: Int, state: FloatArray, out: MutableList<Float>) {
         // state: [previous input, previous output, running sum of squares, samples in the current frame]
@@ -359,16 +478,23 @@ object NoteMedia {
     /**
      * How fast the talking is around [t], in words a minute, over the [window] seconds before it. Counted in
      * syllables (then turned back into words), so long words said slowly count as slow and a string of short
-     * words said quickly counts as quick. Only the time spent saying the words counts: gaps between them are
-     * Skip silence's job. Null when there's too little talking there to tell.
+     * words said quickly counts as quick. Only the time spent saying the words counts: gaps between them, and
+     * [quiet] stretches inside a word's loose time, are Skip silence's job. Null when there's too little talking there to tell.
      */
-    fun paceAt(words: List<Word>, t: Double, window: Double = 4.0): Double? {
+    fun paceAt(words: List<Word>, t: Double, window: Double = 4.0, quiet: List<ClosedFloatingPointRange<Double>> = emptyList()): Double? {
         var syl = 0
         var talk = 0.0
         for (w in words) {
             if (w.end < t - window) continue
             if (w.start > t + 0.3) break
-            val d = (w.end - w.start).coerceIn(0.05, 2.0)
+            // A word's time minus any pause it swallowed ([quiet], from Skip silence's listening), so a pause
+            // hidden inside a word doesn't make the talking look slow.
+            var inside = 0.0
+            for (q in quiet) {
+                if (q.start >= w.end) break
+                if (q.endInclusive > w.start) inside += minOf(q.endInclusive, w.end) - maxOf(q.start, w.start)
+            }
+            val d = (w.end - w.start - inside).coerceIn(0.05, 2.0)
             syl += syllables(w.text)
             talk += d
         }

@@ -212,6 +212,137 @@ public static class NoteMedia
         return Merge(cuts.Where(c => c.End - c.Start >= MinSilence));
     }
 
+    // ---------- even pauses ----------
+    // Whisper's word times are loose: a word often runs on into the pause after it, or starts early, so some pauses
+    // hide inside words and Skip silence (which never cuts where a word is placed) can't reach them. Here each
+    // word is pulled in to where its voice actually is, and the pauses between words are cut down to a natural
+    // length. How hard depends on how clean the recording is: gentle on noisy ones, firm on clean ones.
+
+    private static (float Floor, float Loud) Levels(float[] db)
+    {
+        var sorted = (float[])db.Clone();
+        Array.Sort(sorted);
+        var n = sorted.Length;
+        return (sorted[Math.Clamp((int)(n * 0.10), 0, n - 1)], sorted[Math.Clamp((int)(n * 0.90), 0, n - 1)]);
+    }
+
+    /** How clean a recording is: how many dB its loud parts stand above its quiet ones. */
+    public static float Clarity(float[] db)
+    {
+        if (db.Length == 0) return 0;
+        var (floor, loud) = Levels(db);
+        return loud - floor;
+    }
+
+    /**
+     * Frames with any voice in them. A lower bar than SpeechFrames so soft word ends ("s", "f", "th") still count,
+     * and only one frame of padding, so the edges of words are found closely.
+     */
+    public static bool[] VoiceFrames(float[] db)
+    {
+        var n = db.Length;
+        if (n == 0) return Array.Empty<bool>();
+        var (floor, loud) = Levels(db);
+        var threshold = floor + Math.Max(4f, (loud - floor) * 0.2f);
+        var raw = db.Select(d => d > threshold).ToArray();
+        return Enumerable.Range(0, n).Select(i => raw[i] || (i > 0 && raw[i - 1]) || (i + 1 < n && raw[i + 1])).ToArray();
+    }
+
+    /** Kept before the first voiced frame of a word, and after its last, so a word's edges are never clipped. */
+    private const double EdgeBefore = 0.04, EdgeAfter = 0.08;
+
+    /**
+     * Each word pulled in to where its voice is. A word never grows, and one where no voice is found (a quiet
+     * speaker) or that would come out very short keeps the times the transcript gave it.
+     */
+    public static List<Word> Tighten(IReadOnlyList<Word> words, bool[] voice) => words.Select(w =>
+    {
+        var a = Math.Max(0, (int)Math.Floor(w.Start / Frame));
+        var b = Math.Min(voice.Length - 1, (int)Math.Ceiling(w.End / Frame) - 1);
+        int first = -1, last = -1;
+        for (var i = a; i <= b; i++) if (voice[i]) { if (first < 0) first = i; last = i; }
+        if (first < 0) return w;
+        var s = Math.Max(w.Start, first * Frame - EdgeBefore);
+        var e = Math.Min(w.End, (last + 1) * Frame + EdgeAfter);
+        return e - s < 0.08 ? w : w with { Start = s, End = e };
+    }).ToList();
+
+    /** How hard to trim pauses: what's left of a pause after a word, a comma and a sentence, and the shortest jump. */
+    public sealed record Trim(double Word, double Comma, double Sentence, double MinCut);
+
+    /**
+     * From a recording's Clarity: clean recordings keep short pauses, noisier ones longer ones, and one too noisy
+     * to tell voice from background gets null (only the long silences are skipped, as before). smoothSeek is
+     * false where every jump restarts the player (Linux, Mac), so only longer pauses are worth a jump there.
+     */
+    public static Trim? TrimFor(float clarity, bool smoothSeek = true)
+    {
+        var minCut = smoothSeek ? 0.15 : 0.5;
+        if (clarity >= 25) return new Trim(0.12, 0.25, 0.4, minCut);
+        if (clarity >= 18) return new Trim(0.2, 0.35, 0.5, minCut);
+        if (clarity >= 12) return new Trim(0.3, 0.45, 0.6, minCut);
+        return null;
+    }
+
+    private static double PauseAfter(string word, Trim trim)
+    {
+        var t = word.Trim();
+        if (t.Length == 0) return trim.Word;
+        return t[^1] switch
+        {
+            '.' or '!' or '?' or '…' => trim.Sentence,
+            ',' or ';' or ':' or '-' or '—' => trim.Comma,
+            _ => trim.Word,
+        };
+    }
+
+    /**
+     * Cuts that bring each pause between words down to about trim's length, measured from where the voice really
+     * stops and starts. Only frames with no voice at all are cut, so a laugh or a word the transcript missed
+     * always plays.
+     */
+    public static List<Cut> PauseCuts(IReadOnlyList<Word> words, bool[] voice, double duration, Trim trim)
+    {
+        if (words.Count == 0 || voice.Length == 0) return new();
+        var tight = Tighten(words, voice);
+        var cuts = new List<Cut>();
+        void Quiet(double from, double to)
+        {
+            if (to - from < trim.MinCut) return;
+            var end = Math.Min((int)Math.Floor(to / Frame), voice.Length);
+            var run = -1;
+            for (var i = Math.Max(0, (int)Math.Ceiling(from / Frame)); i <= end; i++)
+            {
+                var silent = i < end && !voice[i];
+                if (silent && run < 0) run = i;
+                if (!silent && run >= 0)
+                {
+                    if ((i - run) * Frame >= trim.MinCut) cuts.Add(new Cut(run * Frame, i * Frame));
+                    run = -1;
+                }
+            }
+        }
+        Quiet(0, tight[0].Start - 0.15);
+        for (var i = 0; i < tight.Count - 1; i++)
+        {
+            var keep = PauseAfter(words[i].Text, trim);
+            Quiet(tight[i].End + keep / 2, tight[i + 1].Start - keep / 2);
+        }
+        Quiet(tight[^1].End + 0.2, duration > 0 ? duration : voice.Length * Frame);
+        return Merge(cuts, trim.MinCut);
+    }
+
+    /**
+     * Everything Skip silence jumps over: the long silences, as before, plus the pauses between words evened out
+     * when the recording is clean enough to tell where the voice is.
+     */
+    public static List<Cut> QuietCuts(float[] db, IReadOnlyList<Word> words, double duration, bool smoothSeek = true)
+    {
+        var longOnes = SilenceCuts(SpeechFrames(db), words, duration);
+        if (TrimFor(Clarity(db), smoothSeek) is not { } trim) return longOnes;
+        return Merge(longOnes.Concat(PauseCuts(words, VoiceFrames(db), duration, trim)));
+    }
+
     /** Loudness in dB of each [Frame] of mono samples (-1 to 1), after a gentle high-pass that drops rumble below speech. */
     public static List<float> FrameLoudness(IEnumerable<float> samples, int rate)
     {
@@ -357,14 +488,23 @@ public static class NoteMedia
      * How fast the talking is around t, in words a minute, over the window seconds before it, counted in syllables
      * so long words said slowly count as slow. Only time spent saying words counts. Null with too little talking.
      */
-    public static double? PaceAt(IReadOnlyList<Word> words, double t, double window = 4)
+    public static double? PaceAt(IReadOnlyList<Word> words, double t, double window = 4, IReadOnlyList<Cut>? quiet = null)
     {
         int syl = 0; double talk = 0;
         foreach (var w in words)
         {
             if (w.End < t - window) continue;
             if (w.Start > t + 0.3) break;
-            talk += Math.Clamp(w.End - w.Start, 0.05, 2.0);
+            // A word's time minus any pause it swallowed (quiet, from Skip silence's listening), so a pause hidden
+            // inside a word doesn't make the talking look slow.
+            double inside = 0;
+            if (quiet != null)
+                foreach (var q in quiet)
+                {
+                    if (q.Start >= w.End) break;
+                    if (q.End > w.Start) inside += Math.Min(q.End, w.End) - Math.Max(q.Start, w.Start);
+                }
+            talk += Math.Clamp(w.End - w.Start - inside, 0.05, 2.0);
             syl += Syllables(w.Text);
         }
         if (talk < 1 || syl < 3) return null;
