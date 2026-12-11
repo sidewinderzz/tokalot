@@ -6,6 +6,13 @@ the text of each GitHub release. Add a "## <versionName>" section, newest first,
 versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per change.
 -->
 
+## 1.84 · 2026-12-11
+- Keyboard: a long word with two slips in it ("dofferemt") is now fixed when only one word comes anywhere near it, even when that word isn't a common one. On our test sentences, 77 typos in 100 get fixed (72 before), and no more good words get changed by mistake.
+- Keyboard: b, n or v typed instead of the space ("needbmore") is now split into two words ("need more") as readily as a space you missed. Those keys sit right above the space bar.
+- Keyboard: when you swipe, resting for a moment on a letter tells the keyboard that letter is in the word, so "pot", "pit" and "put" (the same straight line) come out as the one you paused on. A swipe without a pause works as before.
+- Keyboard: with "Read the whole sentence" off, swipe also uses the everyday word pairs for the word before.
+- Thanks to tester flyboy-byte, whose work all of these are.
+
 ## 1.83 · 2026-12-10
 - Voice notes: Skip silence now evens out the pauses between words, not just the long silences. The word times from speech recognition are loose (a word often runs on into the pause after it), so Tokalot listens to each recording, finds where every word's voice really starts and stops, and cuts each pause down to a natural length, a little longer after commas and sentence ends.
 - How much it trims depends on how clean the recording is: firm on a clear recording, gentle on a noisy one, and not at all when the voice can't be told from the background. Only parts with no sound at all are cut, so a laugh or a word the transcript missed always plays.
