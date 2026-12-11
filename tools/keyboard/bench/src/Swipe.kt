@@ -152,6 +152,8 @@ fun realSwipe(file: String) {
     System.getProperty("shapestd")?.let { Glide.SHAPE_STD = it.toFloat() }
     System.getProperty("locstd")?.let { Glide.LOCATION_STD = it.toFloat() }
     System.getProperty("ww")?.let { Glide.WORD_WEIGHT = it.toFloat() }
+    System.getProperty("pausems")?.let { Glide.PAUSE_MS = it.toLong() }
+    System.getProperty("pausew")?.let { Glide.PAUSE_WEIGHT = it.toFloat() }
     val f = File(file)
     val lines = (if (file.endsWith(".gz")) java.util.zip.GZIPInputStream(f.inputStream()).bufferedReader().readLines() else f.readLines())
         .filter { it.isNotBlank() }
@@ -163,8 +165,12 @@ fun realSwipe(file: String) {
         val (word, prev, width, height, path) = line.split('\t')
         val keyW = width.toFloat() / 10; val keyH = height.toFloat() / 3
         g.setLayout(Qwerty.centers.mapValues { floatArrayOf(it.value[0] * keyW, (it.value[1] + 0.5f) * keyH) }, keyW, keyH)
-        val pts = path.split(' ').map { p -> val (x, y) = p.split(','); x.toFloat() * width.toFloat() to y.toFloat() * height.toFloat() }
-        g.start(pts[0].first, pts[0].second); for (i in 1 until pts.size) g.add(pts[i].first, pts[i].second)
+        for ((i, p) in path.split(' ').withIndex()) {
+            val c = p.split(',')
+            val x = c[0].toFloat() * width.toFloat(); val y = c[1].toFloat() * height.toFloat()
+            val t = c.getOrNull(2)?.toLong() ?: 0L
+            if (i == 0) g.start(x, y, t) else g.add(x, y, t)
+        }
         val ctx = if (prev.isEmpty()) emptyList() else listOf(prev)
         val t0 = System.nanoTime()
         val found = g.candidates(3, prev.ifEmpty { null }, next = B.model?.after(ctx)).map { KeyboardWords.key(it.form).filter(Char::isLetter) }
