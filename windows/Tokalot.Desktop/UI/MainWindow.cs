@@ -1545,8 +1545,12 @@ public sealed class MainWindow : Window
                 {
                     var found = NotePlayer.FindSilence(file!, words, duration);
                     if (found == null) return;
-                    NoteImport.Update(id, o => o["silence"] = new System.Text.Json.Nodes.JsonArray(
-                        found.Select(c => (System.Text.Json.Nodes.JsonNode)new System.Text.Json.Nodes.JsonArray(c.Start, c.End)).ToArray()));
+                    NoteImport.Update(id, o =>
+                    {
+                        o["silenceV"] = NoteImport.Info.SilenceV;
+                        o["silence"] = new System.Text.Json.Nodes.JsonArray(
+                            found.Select(c => (System.Text.Json.Nodes.JsonNode)new System.Text.Json.Nodes.JsonArray(c.Start, c.End)).ToArray());
+                    });
                     Dispatcher.BeginInvoke(() => { if (openNoteId == id) { noteSilence = found; NoteRecut(); } });
                 });
             }
@@ -2149,7 +2153,7 @@ public sealed class MainWindow : Window
         var now = DateTime.Now;
         if ((now - noteAutoAt).TotalSeconds < (SmoothSpeed ? 0.5 : 2.5)) return;
         var dt = noteAutoAt == default ? 1 : (now - noteAutoAt).TotalSeconds;
-        var want = NoteMedia.AutoSpeed(NoteMedia.PaceAt(noteWords, at), S.NoteTargetWpm);
+        var want = NoteMedia.AutoSpeed(NoteMedia.PaceAt(noteWords, at, quiet: noteSilence), S.NoteTargetWpm);
         var next = NoteMedia.Glide(noteAutoNow, want, dt);
         if (Math.Abs(next - noteAutoNow) < (SmoothSpeed ? 0.01 : 0.1)) { noteAutoAt = now; return; }
         // Where changing speed restarts the sound, it waits for a gap between words.
