@@ -130,3 +130,59 @@ fun swipe(file: String, sigma: Float, cut: Float, seed: Int, reps: Int) {
     if (B.model != null) println(String.format("  after a second look: right %.2f%% (%d fixed, %d broken)", 100.0 * after / total, rFixed, rBroke))
     if (show > 0) println("  misses: " + misses.entries.sortedByDescending { it.value }.take(show).joinToString(", ") { "${it.key}${if (it.value > 1) " x${it.value}" else ""}" })
 }
+
+/**
+ * realswipe <tsv>: real people's swipes (lines as tools/keyboard/make_swipes.py writes them: word, word before,
+ * canvas width, height, x,y points 0-1). With `lm`/`retro` the word before goes to the sentence model.
+ * The bundled 300 are app/src/test/resources/swipes.tsv.gz (gzipped files are read as such).
+ */
+fun realSwipe(file: String) {
+    System.getProperty("close")?.let { Glide.CLOSE = it.toInt() }
+    System.getProperty("warp")?.let { Glide.WARP = it.toFloat() }
+    System.getProperty("end")?.let { Glide.END = it.toFloat() }
+    System.getProperty("lmw")?.let { Glide.LM = it.toFloat() }
+    System.getProperty("lmword")?.let { Glide.LM_WORD = it.toFloat() }
+    System.getProperty("near")?.let { Glide.NEAR = it.toFloat() }
+    System.getProperty("ends")?.let { Glide.END_KEYS = it.toInt() }
+    System.getProperty("starts")?.let { Glide.START_KEYS = it.toInt() }
+    System.getProperty("rprior")?.let { Glide.ROUGH_PRIOR = it.toFloat() }
+    System.getProperty("pairw")?.let { Glide.PAIR_WEIGHT = it.toFloat() }
+    System.getProperty("pairlm")?.let { Glide.PAIR_WEIGHT_LM = it.toFloat() }
+    System.getProperty("order")?.let { Glide.ORDER_WEIGHT = it.toFloat() }
+    System.getProperty("turn")?.let { Glide.TURN_WEIGHT = it.toFloat() }
+    System.getProperty("slack")?.let { Glide.LENGTH_SLACK = it.toFloat() }
+    System.getProperty("shapestd")?.let { Glide.SHAPE_STD = it.toFloat() }
+    System.getProperty("locstd")?.let { Glide.LOCATION_STD = it.toFloat() }
+    System.getProperty("ww")?.let { Glide.WORD_WEIGHT = it.toFloat() }
+    System.getProperty("pausems")?.let { Glide.PAUSE_MS = it.toLong() }
+    System.getProperty("pausew")?.let { Glide.PAUSE_WEIGHT = it.toFloat() }
+    val f = File(file)
+    val lines = (if (file.endsWith(".gz")) java.util.zip.GZIPInputStream(f.inputStream()).bufferedReader().readLines() else f.readLines())
+        .filter { it.isNotBlank() }
+    val g = Glide(B.words)
+    var count = 0; var first = 0; var shown = 0; var ns = 0L
+    val show = System.getProperty("show")?.toInt() ?: 0
+    val misses = ArrayList<String>()
+    for (line in lines) {
+        val (word, prev, width, height, path) = line.split('\t')
+        val keyW = width.toFloat() / 10; val keyH = height.toFloat() / 3
+        g.setLayout(Qwerty.centers.mapValues { floatArrayOf(it.value[0] * keyW, (it.value[1] + 0.5f) * keyH) }, keyW, keyH)
+        for ((i, p) in path.split(' ').withIndex()) {
+            val c = p.split(',')
+            val x = c[0].toFloat() * width.toFloat(); val y = c[1].toFloat() * height.toFloat()
+            val t = c.getOrNull(2)?.toLong() ?: 0L
+            if (i == 0) g.start(x, y, t) else g.add(x, y, t)
+        }
+        val ctx = if (prev.isEmpty()) emptyList() else listOf(prev)
+        val t0 = System.nanoTime()
+        val found = g.candidates(3, prev.ifEmpty { null }, next = B.model?.after(ctx)).map { KeyboardWords.key(it.form).filter(Char::isLetter) }
+        ns += System.nanoTime() - t0
+        val meant = KeyboardWords.key(word).filter(Char::isLetter)
+        count++
+        if (found.firstOrNull() == meant) first++ else if (misses.size < show) misses += "$prev [$word] -> ${found.joinToString("/")}"
+        if (meant in found) shown++
+    }
+    println(String.format("realswipe %s: %d swipes, right first %.1f%%, top three %.1f%%, %.1f ms a swipe",
+        f.name, count, 100.0 * first / count, 100.0 * shown / count, ns / 1e6 / count))
+    misses.forEach { println("  $it") }
+}

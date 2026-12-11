@@ -114,6 +114,68 @@ class NoteMediaTest {
         assertTrue(NoteMedia.silenceCuts(speech, emptyList(), 2.0).isEmpty())
     }
 
+    /** Words at [voiced] frame ranges over a -50 dB floor, as a clean recording at -15 dB speech. */
+    private fun clean(n: Int, vararg voiced: IntRange) = FloatArray(n) { i -> if (voiced.any { i in it }) -15f else -50f }
+
+    @Test fun wordsAreTightenedToTheirVoiceNeverGrown() {
+        // Voice 1.00-1.40 s, but Whisper says the word runs 0.90-2.00 s (it swallowed the pause after it).
+        val voice = NoteMedia.voiceFrames(clean(200, 50 until 70))
+        val w = NoteMedia.tighten(listOf(Word("hello", 0.9, 2.0)), voice)[0]
+        assertTrue(w.start in 0.9..1.0)
+        assertTrue(w.end in 1.4..1.55)
+        // A word with no voice found (a very quiet speaker) keeps its times.
+        assertEquals(Word("hm", 3.0, 3.5), NoteMedia.tighten(listOf(Word("hm", 3.0, 3.5)), BooleanArray(200))[0])
+    }
+
+    @Test fun pausesAreEvenedOutOnCleanRecordings() {
+        // "one" 0.5-0.9 s, "two" 2.0-2.4 s; Whisper stretched "one" to 1.8 s, so the old silence cuts can't reach it.
+        val db = clean(150, 25 until 45, 100 until 120)
+        val words = listOf(Word("one", 0.5, 1.8), Word("two", 2.0, 2.4))
+        assertTrue(NoteMedia.silenceCuts(NoteMedia.speechFrames(db), words, 3.0).none { it.start < 1.8 && it.endInclusive > 1.0 })
+        val cuts = NoteMedia.quietCuts(db, words, 3.0)
+        val between = cuts.filter { it.start >= 0.9 && it.endInclusive <= 2.0 }
+        assertEquals(1, between.size)
+        // What's left of the pause is about the clean-recording word gap (0.12 s) plus the kept word edges.
+        val left = (2.0 - 0.9) - (between[0].endInclusive - between[0].start)
+        assertTrue("left $left", left in 0.1..0.35)
+        // Nothing with voice is cut.
+        assertTrue(cuts.none { it.endInclusive > 0.5 && it.start < 0.9 })
+        assertTrue(cuts.none { it.endInclusive > 2.0 && it.start < 2.4 })
+    }
+
+    @Test fun soundInAPauseIsKept() {
+        // A laugh at 1.3-1.4 s that the transcript missed stays.
+        val db = clean(150, 25 until 45, 65 until 70, 100 until 120)
+        val cuts = NoteMedia.quietCuts(db, listOf(Word("one", 0.5, 0.9), Word("two", 2.0, 2.4)), 3.0)
+        assertTrue(cuts.none { it.start < 1.4 && it.endInclusive > 1.3 })
+    }
+
+    @Test fun noisyRecordingsTrimGentlyOrNotAtAll() {
+        assertEquals(0.12, NoteMedia.trimFor(35f)!!.word, 0.001)
+        assertTrue(NoteMedia.trimFor(15f)!!.word > NoteMedia.trimFor(30f)!!.word)
+        assertNull(NoteMedia.trimFor(8f))
+        // Too noisy: only the long silences, as before.
+        val db = FloatArray(150) { i -> if (i in 25 until 45 || i in 100 until 120) -30f else -38f }
+        val words = listOf(Word("one", 0.5, 0.9), Word("two", 2.0, 2.4))
+        assertEquals(NoteMedia.silenceCuts(NoteMedia.speechFrames(db), words, 3.0), NoteMedia.quietCuts(db, words, 3.0))
+        // Where jumps restart the player, short pauses aren't worth one.
+        assertEquals(0.5, NoteMedia.trimFor(30f, smoothSeek = false)!!.minCut, 0.001)
+    }
+
+    @Test fun sentenceEndsKeepALongerPause() {
+        val db = clean(150, 25 until 45, 100 until 120)
+        fun left(first: String) = NoteMedia.quietCuts(db, listOf(Word(first, 0.5, 0.9), Word("two", 2.0, 2.4)), 3.0)
+            .filter { it.start >= 0.9 && it.endInclusive <= 2.0 }.let { c -> 1.1 - c.sumOf { it.endInclusive - it.start } }
+        assertTrue(left("one.") > left("one") + 0.2)
+    }
+
+    @Test fun paceIgnoresAPauseHiddenInAWord() {
+        // Ten words of 0.2 s, but each stretched to 0.6 s by loose times; the quiet part is known.
+        val loose = List(10) { Word("go", it * 0.6, it * 0.6 + 0.6) }
+        val quiet = List(10) { (it * 0.6 + 0.2)..(it * 0.6 + 0.6) }
+        assertEquals(207.0, NoteMedia.paceAt(loose, 6.0, window = 6.0, quiet = quiet)!!, 1.0)
+    }
+
     @Test fun titlesAreCleanedUp() {
         assertEquals("Hose for the 4020", NoteMedia.cleanTitle("\"Hose for the 4020.\"\n"))
         assertEquals("Grab the hose", NoteMedia.cleanTitle("Title: Grab the hose"))

@@ -21,11 +21,27 @@ class KeyboardTest {
         /** A list of its own, for tests that add to it or take from it. */
         fun fresh(): KeyboardWords = GZIPInputStream(File("src/main/assets/keyboard/en_US.txt.gz").inputStream()).bufferedReader().use {
             KeyboardWords.load(it, File("src/main/assets/keyboard/en_US_extra.txt").bufferedReader(), File("src/main/assets/keyboard/en_US_chat.txt").bufferedReader())
+        }.also { w ->
+            GZIPInputStream(File("src/main/assets/keyboard/en_US_pairs.txt.gz").inputStream()).bufferedReader().use { w.addPairs(it) }
         }
     }
 
     private fun fixed(typed: String, prev: String? = null, history: TypingHistory? = null) =
         Autocorrect(words, history).suggest(typed, prev).correction
+
+    @Test fun everydayPairsFillTheBar() {
+        val ac = Autocorrect(words)
+        assertTrue(ac.predict("thank", 3).contains("you"))
+        assertTrue(ac.predict("how", 3).containsAll(listOf("to", "many")))
+        assertTrue(ac.predict("see", 3).contains("you"))
+    }
+
+    @Test fun twoWordsOfContextChangeTheBar() {
+        val ac = Autocorrect(words)
+        // "you" alone offers "are/can/know"-type words; after "thank" it is "for/very/so".
+        assertTrue(ac.predict("you", 3, "thank").containsAll(listOf("for", "very")))
+        assertTrue(ac.predict("you", 3, "thank") != ac.predict("you", 3))
+    }
 
     @Test fun wordListLoads() {
         assertTrue(words.size > 150_000)
@@ -69,6 +85,20 @@ class KeyboardTest {
         // An ordinary typo is still a typo, not two words.
         assertEquals("because", fixed("becuase"))
         assertEquals("hello", fixed("helo"))
+    }
+
+    @Test fun aLongTypoWithOneReadingIsFixed() {
+        // Two slips in a long word, with nothing else near.
+        assertEquals("different", fixed("dofferemt"))
+        assertEquals("important", fixed("impirtsnt"))
+        // Long words the list doesn't know, with no clear reading, stay as typed.
+        for (w in listOf("kubectl", "zustandjs", "prettierrc")) assertNull(w, fixed(w))
+    }
+
+    @Test fun aBottomRowLetterTypedForTheSpace() {
+        for ((typed, want) in listOf("needbmore" to "need more", "backnagain" to "back again", "thinknabout" to "think about"))
+            assertEquals(typed, want, fixed(typed))
+        for (w in listOf("carbon", "cabinet")) assertNull(w, fixed(w))
     }
 
     @Test fun namesAndAbbreviationsDontBeatCommonWords() {
@@ -131,6 +161,29 @@ class KeyboardTest {
         w.addUserWords(listOf("Marisolz"))
         assertNull(Autocorrect(w).suggest("Marisolz", null).correction)
         assertEquals("Marisolz", Autocorrect(w).suggest("marisolz", null).correction)
+    }
+
+    @Test fun pausingOnALetterPutsItInTheWord() {
+        val g = Glide(words)
+        val kw = 100f; val kh = 135f
+        val centers = Qwerty.centers.mapValues { floatArrayOf(it.value[0] * kw, it.value[1] * kh) }
+        g.setLayout(centers, kw, kh)
+        // "pot", "pit" and "put" are the same straight line from p to t: only a pause says which.
+        fun swipe(pauseOn: Char): String {
+            val from = centers.getValue('p'); val to = centers.getValue('t'); val stop = centers.getValue(pauseOn)[0]
+            var time = 0L; var stopped = false
+            g.start(from[0], from[1], time)
+            for (i in 1..40) {
+                val x = from[0] + (to[0] - from[0]) * i / 40
+                time += 10
+                if (!stopped && x <= stop) { g.add(stop, from[1], time); time += 400; stopped = true }
+                else g.add(x, from[1], time)
+            }
+            return g.words(1, null).first()
+        }
+        assertEquals("pot", swipe('o'))
+        assertEquals("pit", swipe('i'))
+        assertEquals("put", swipe('u'))
     }
 
     @Test fun swipeFindsTheWord() {

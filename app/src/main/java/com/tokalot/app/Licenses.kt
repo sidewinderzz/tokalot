@@ -41,6 +41,12 @@ The model (keyboard/en.nwp.bin) is licensed under the Open Data Commons Attribut
 Changed for Tokalot: the model file is used as released. Its reader (OpenSwipe's engine, MIT licence, Copyright 2026 Destin Moss) was ported from C++ to plain Kotlin, and a table of how likely the model finds each word in general (keyboard/en.nwp.usual) was worked out from the model.
 
 
+Keyboard next-word suggestions (English sentences from Tatoeba)
+https://tatoeba.org · https://tatoeba.org/en/terms_of_use
+Sentences contributed by the Tatoeba community, licensed under Creative Commons Attribution 2.0 France: https://creativecommons.org/licenses/by/2.0/fr/ (some are CC0)
+Changed for Tokalot: only counted, never copied. keyboard/en_US_pairs.txt.gz holds, for each common word, the words that most often follow it, with their counts turned into scores.
+
+
 Swipe typing (adapted from FlorisBoard's StatisticalGlideTypingClassifier)
 https://github.com/florisboard/florisboard
 Copyright (C) The FlorisBoard Contributors

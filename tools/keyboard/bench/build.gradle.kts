@@ -4,7 +4,7 @@ val app = rootDir.resolve("../../../app").canonicalPath
 kotlin { jvmToolchain(21) }
 sourceSets {
   main { kotlin.srcDirs("$app/src/main/java", "src"); java.srcDirs("gen", "stubs") }
-  test { kotlin.srcDirs("$app/src/test/java") }
+  test { kotlin.srcDirs("$app/src/test/java"); resources.srcDirs("$app/src/test/resources") }
 }
 dependencies {
   compileOnly("org.robolectric:android-all:14-robolectric-10818077")

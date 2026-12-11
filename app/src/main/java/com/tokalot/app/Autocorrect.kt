@@ -136,6 +136,11 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         private const val NAME_EDGE = 1f
         /** What a missed space costs, against a single word; more when a letter was typed in its place. */
         private const val SPLIT = 2f
+        /** A long non-word is also fixed below [SURE_ENOUGH] when one reading stands this far above every other word
+         *  and still scores at least [CLEAR_SCORE] ("seperste": nothing else comes near "separate"). */
+        private const val CLEAR_LEAD = 3f
+        private const val CLEAR_LENGTH = 7
+        private const val CLEAR_SCORE = 2f
         /** A correction's score (word frequency / 16 minus 3.5 per edit, plus context) needed to replace unknown typing. */
         const val SURE_ENOUGH = 6f
         const val CLOSE_ENOUGH = 1.0f
@@ -153,6 +158,8 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         /** ...and this when the two words aren't known to follow each other. */
         private const val SPLIT_UNKNOWN = 7.75f
         private const val SPACE_ROW = "cvbnm"
+        /** The keys most of the space bar sits under: one of these for a space is as likely as a space missed outright. */
+        private const val SPACE_KEYS = "bnv"
         private const val VOWELS = "aeiou"
         private const val VOWEL = 0.65f
         /** How much of the language model's lift (see [SentenceModel.NextWords.lift]) goes into a word's score... */
@@ -399,6 +406,8 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
             own[same ?: w] = (own[same] ?: 0) + c
         }
         val out = ArrayList(own.entries.sortedByDescending { it.value }.map { it.key }.take(n))
+        if (prev2 != null) words.pairNext("$prev2 $prev")?.forEach { if (out.size < n && out.none { o -> o.equals(it, ignoreCase = true) } && words.probOf(it) > 0 && offerable(it)) out += it }
+        words.pairNext(prev)?.forEach { if (out.size < n && out.none { o -> o.equals(it, ignoreCase = true) } && words.probOf(it) > 0 && offerable(it)) out += it }
         words.next(prev)?.forEach { if (out.size < n && out.none { o -> o.equals(it, ignoreCase = true) } && words.probOf(it) > 0) out += it }
         return out.take(n)
     }
@@ -623,7 +632,14 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         // Said to be the sentence's doing when the model's lift is what carried it over the line.
         val lifted = prev != null && (next?.lift(form) ?: 0f) * LIFT >= 1.5f
         reason = if (lifted && !near) Why.SENTENCE else if (best.whole!! <= 1.05f) Why.SLIP else null
-        return if (near || best.wholeScore >= sureEnough) form else finished() ?: led(typed, typedForm)
+        // Longer words leave less to chance: when nothing else is close to being what was typed, a fix that scores
+        // low on frequency alone (two slips, a middling word) is still the reading. Lower case only, never into a name.
+        // Other forms of the same word ("separated", "separates") are not rivals.
+        val bestKey = KeyboardWords.key(form)
+        val clear = typed.length >= CLEAR_LENGTH && typed.all { it.isLowerCase() } && form[0].isLowerCase() &&
+            best.wholeScore >= CLEAR_SCORE &&
+            others.all { it === best || KeyboardWords.key(words.form(it.id)).startsWith(bestKey) || best.wholeScore - it.wholeScore >= CLEAR_LEAD }
+        return if (near || clear || best.wholeScore >= sureEnough) form else finished() ?: led(typed, typedForm)
     }
 
     /**
@@ -674,7 +690,7 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         }
         for (i in 1 until typed.length) {
             consider(typed.substring(0, i), typed.substring(i), SPLIT)
-            if (i < typed.length - 1 && typed[i].lowercaseChar() in SPACE_ROW) consider(typed.substring(0, i), typed.substring(i + 1), SPLIT + 2.5f)
+            if (i < typed.length - 1 && typed[i].lowercaseChar() in SPACE_ROW) consider(typed.substring(0, i), typed.substring(i + 1), if (typed[i].lowercaseChar() in SPACE_KEYS) SPLIT else SPLIT + 2.5f)
         }
         return best?.let { (w, s, known) -> Triple(matchCase(w, typed), s, known) }
     }

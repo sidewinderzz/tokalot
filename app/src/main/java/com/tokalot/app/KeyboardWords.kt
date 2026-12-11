@@ -36,6 +36,8 @@ class KeyboardWords private constructor() {
 
     private val nextWords = HashMap<String, Array<String>>()
     private val shortcuts = HashMap<String, Pair<String, Int>>()
+    /** From en_US_pairs.txt: for a word, the words that follow it in everyday sentences, likeliest first, with how much more likely it makes each. */
+    private val pairs = HashMap<String, List<Pair<String, Int>>>()
     /** Words the user asked not to be suggested (see [hide]). */
     private val hidden = HashSet<Int>()
 
@@ -247,6 +249,27 @@ class KeyboardWords private constructor() {
         val lower = word.lowercase()
         return formsOf(key(word)).filter { forms[it].lowercase() == lower }.maxOfOrNull { probs[it] } ?: -1
     }
+
+    /**
+     * Reads en_US_pairs.txt (made by tools/keyboard/make_pairs.py): lines of `word<TAB>next=lp,lift ...`, where lift is
+     * how much more likely [word] makes `next` than it is anyway, in quarter nats.
+     */
+    fun addPairs(reader: BufferedReader) {
+        reader.forEachLine { line ->
+            val t = line.split('\t')
+            if (t.size < 2) return@forEachLine
+            pairs[t[0]] = t[1].split(' ').mapNotNull { e ->
+                val eq = e.indexOf('='); val comma = e.indexOf(',')
+                if (eq <= 0 || comma < eq) null else e.substring(0, eq) to (e.substring(comma + 1).toIntOrNull() ?: 0)
+            }
+        }
+    }
+
+    /** Everyday sentences' likeliest next words after [word] (en_US_pairs.txt), best first. */
+    fun pairNext(word: String): List<String>? = (pairs[word] ?: pairs[word.lowercase()])?.map { it.first }
+
+    /** How much more likely [word] makes each of its listed followers (lower case), in quarter nats: see [addPairs]. */
+    fun pairLifts(word: String): Map<String, Int>? = (pairs[word] ?: pairs[word.lowercase()])?.associate { it.first.lowercase() to it.second }
 
     /** The dictionary's likeliest next words after [word], best first. */
     fun next(word: String): Array<String>? = nextWords[word] ?: nextWords[word.lowercase()]
