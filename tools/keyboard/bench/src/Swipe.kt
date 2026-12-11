@@ -146,6 +146,8 @@ fun realSwipe(file: String) {
     System.getProperty("ends")?.let { Glide.END_KEYS = it.toInt() }
     System.getProperty("starts")?.let { Glide.START_KEYS = it.toInt() }
     System.getProperty("rprior")?.let { Glide.ROUGH_PRIOR = it.toFloat() }
+    System.getProperty("pairw")?.let { Glide.PAIR_WEIGHT = it.toFloat() }
+    System.getProperty("pairlm")?.let { Glide.PAIR_WEIGHT_LM = it.toFloat() }
     System.getProperty("order")?.let { Glide.ORDER_WEIGHT = it.toFloat() }
     System.getProperty("turn")?.let { Glide.TURN_WEIGHT = it.toFloat() }
     System.getProperty("slack")?.let { Glide.LENGTH_SLACK = it.toFloat() }

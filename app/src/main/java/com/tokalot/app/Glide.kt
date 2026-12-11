@@ -86,6 +86,9 @@ class Glide(private val words: KeyboardWords) {
         /** Weight of the sentence model's log-probability, and of plain word frequency beside it (0-255). */
         @JvmField var LM = 1f
         @JvmField var LM_WORD = 1f / 128f
+        /** Per nat of lift from the everyday-sentence pair table for the word before (tester flyboy-byte, PR #102). */
+        @JvmField var PAIR_WEIGHT = 0.6f
+        @JvmField var PAIR_WEIGHT_LM = 0f
         /** The log-probability given to a word the sentence model doesn't list. */
         @JvmField var UNKNOWN = -13f
 
@@ -205,6 +208,7 @@ class Glide(private val words: KeyboardWords) {
         val starts = near(xs[0], ys[0], START_KEYS)
         val ends = near(xs[count - 1], ys[count - 1], END_KEYS)
         val pairNext = prev?.let { words.next(it) }
+        val lifts = prev?.let { words.pairLifts(it) }
 
         val pauses = pauses()
         // First pass: every likely word, roughly.
@@ -259,6 +263,8 @@ class Glide(private val words: KeyboardWords) {
             else words.prob(id) * WORD_WEIGHT
             // Names and abbreviations ("Harry", "GWR") only win when clearly better than an ordinary word.
             if (form[0].isUpperCase() && form != "I" && !form.startsWith("I'")) score -= if (form.length > 1 && form[1].isUpperCase()) 1.5f else 1f
+            val lift = lifts?.get(form.lowercase())
+            if (lift != null) score += (if (next == null) PAIR_WEIGHT else PAIR_WEIGHT_LM) * lift / 4f
             if (next == null && pairNext != null) {
                 val i = pairNext.indexOfFirst { it.equals(form, ignoreCase = true) }
                 if (i >= 0) score += 1.5f - 0.3f * i

@@ -93,6 +93,7 @@ class KeyboardTest {
         assertEquals("important", fixed("impirtsnt"))
         // Long words the list doesn't know, with no clear reading, stay as typed.
         for (w in listOf("kubectl", "zustandjs", "prettierrc")) assertNull(w, fixed(w))
+    }
 
     @Test fun aBottomRowLetterTypedForTheSpace() {
         for ((typed, want) in listOf("needbmore" to "need more", "backnagain" to "back again", "thinknabout" to "think about"))
