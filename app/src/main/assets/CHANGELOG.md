@@ -6,6 +6,11 @@ the text of each GitHub release. Add a "## <versionName>" section, newest first,
 versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per change.
 -->
 
+## 1.84 · 2026-12-11
+- New: anonymous problem reports. When Tokalot crashes, Android stops it, or a dictation fails at a step (not just a lost connection), a short report goes to the developer: what broke and where in the app, the app and Android version and the phone model, and the last few app steps before it. Never your words, audio, notes, dictionary or keys. It's on unless your privacy level is Most private; switch it off with Send problem reports under Settings › Privacy.
+- New: Settings › Privacy › Sent reports shows every report sent from this phone, line by line.
+- New: Send to developer on the mic button log (Settings › Setup), so a log reaches the developer without sharing it by hand.
+
 ## 1.83 · 2026-12-10
 - Voice notes: Skip silence now evens out the pauses between words, not just the long silences. The word times from speech recognition are loose (a word often runs on into the pause after it), so Tokalot listens to each recording, finds where every word's voice really starts and stops, and cuts each pause down to a natural length, a little longer after commas and sentence ends.
 - How much it trims depends on how clean the recording is: firm on a clear recording, gentle on a noisy one, and not at all when the voice can't be told from the background. Only parts with no sound at all are cut, so a laugh or a word the transcript missed always plays.
