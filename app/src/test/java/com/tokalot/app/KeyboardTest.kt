@@ -87,6 +87,12 @@ class KeyboardTest {
         assertEquals("hello", fixed("helo"))
     }
 
+    @Test fun aBottomRowLetterTypedForTheSpace() {
+        for ((typed, want) in listOf("needbmore" to "need more", "backnagain" to "back again", "thinknabout" to "think about"))
+            assertEquals(typed, want, fixed(typed))
+        for (w in listOf("carbon", "cabinet")) assertNull(w, fixed(w))
+    }
+
     @Test fun namesAndAbbreviationsDontBeatCommonWords() {
         assertEquals("and", fixed("nad"))
         assertEquals("much", fixed("mich"))
