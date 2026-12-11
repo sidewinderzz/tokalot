@@ -1,10 +1,5 @@
 **Beta.** This is the first Linux build of Tokalot. It is a port of the Windows app with the same pages, settings and dictation pipeline.
 
-## New in 0.30.0
-
-- New: anonymous problem reports. When Tokalot crashes or a dictation fails at a step (not just a lost connection), a short report goes to the developer: what broke and where in the app, the app version, the operating system, and the last few log lines before it. Never your words, audio, notes, dictionary or keys. It's on unless your privacy level is Most private; switch it off with Send problem reports under Settings › Privacy.
-- New: Settings › Privacy › Sent reports shows every report sent from this computer, line by line, and "Send the app log to the developer" sends Tokalot's log when something is hard to explain.
-
 ## New in 0.29.0
 
 - Voice notes: Skip silence now also shortens the longer pauses between words (half a second or more), measured from where each word's voice really starts and stops, since the word times from speech recognition run on into pauses. It trims firmly on clean recordings, gently on noisy ones, and only cuts parts with no sound. Short gaps are left, because each jump restarts the player here.
