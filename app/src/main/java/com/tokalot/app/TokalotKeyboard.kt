@@ -2269,10 +2269,10 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         }
         lastCorrection = null
         autoSpaced = false
-        glide?.start(x, y)
+        glide?.start(x, y, SystemClock.uptimeMillis())
     }
 
-    override fun onGlideMove(x: Float, y: Float) { glide?.add(x, y) }
+    override fun onGlideMove(x: Float, y: Float) { glide?.add(x, y, SystemClock.uptimeMillis()) }
 
     override fun onGlideEnd() {
         lastTouch = SystemClock.uptimeMillis()

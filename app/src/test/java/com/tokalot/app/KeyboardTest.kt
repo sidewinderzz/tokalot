@@ -162,6 +162,29 @@ class KeyboardTest {
         assertEquals("Marisolz", Autocorrect(w).suggest("marisolz", null).correction)
     }
 
+    @Test fun pausingOnALetterPutsItInTheWord() {
+        val g = Glide(words)
+        val kw = 100f; val kh = 135f
+        val centers = Qwerty.centers.mapValues { floatArrayOf(it.value[0] * kw, it.value[1] * kh) }
+        g.setLayout(centers, kw, kh)
+        // "pot", "pit" and "put" are the same straight line from p to t: only a pause says which.
+        fun swipe(pauseOn: Char): String {
+            val from = centers.getValue('p'); val to = centers.getValue('t'); val stop = centers.getValue(pauseOn)[0]
+            var time = 0L; var stopped = false
+            g.start(from[0], from[1], time)
+            for (i in 1..40) {
+                val x = from[0] + (to[0] - from[0]) * i / 40
+                time += 10
+                if (!stopped && x <= stop) { g.add(stop, from[1], time); time += 400; stopped = true }
+                else g.add(x, from[1], time)
+            }
+            return g.words(1, null).first()
+        }
+        assertEquals("pot", swipe('o'))
+        assertEquals("pit", swipe('i'))
+        assertEquals("put", swipe('u'))
+    }
+
     @Test fun swipeFindsTheWord() {
         val g = Glide(words)
         val kw = 100f; val kh = 135f
