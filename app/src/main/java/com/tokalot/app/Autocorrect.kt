@@ -158,6 +158,8 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         /** ...and this when the two words aren't known to follow each other. */
         private const val SPLIT_UNKNOWN = 7.75f
         private const val SPACE_ROW = "cvbnm"
+        /** The keys most of the space bar sits under: one of these for a space is as likely as a space missed outright. */
+        private const val SPACE_KEYS = "bnv"
         private const val VOWELS = "aeiou"
         private const val VOWEL = 0.65f
         /** How much of the language model's lift (see [SentenceModel.NextWords.lift]) goes into a word's score... */
@@ -688,7 +690,7 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         }
         for (i in 1 until typed.length) {
             consider(typed.substring(0, i), typed.substring(i), SPLIT)
-            if (i < typed.length - 1 && typed[i].lowercaseChar() in SPACE_ROW) consider(typed.substring(0, i), typed.substring(i + 1), SPLIT + 2.5f)
+            if (i < typed.length - 1 && typed[i].lowercaseChar() in SPACE_ROW) consider(typed.substring(0, i), typed.substring(i + 1), if (typed[i].lowercaseChar() in SPACE_KEYS) SPLIT else SPLIT + 2.5f)
         }
         return best?.let { (w, s, known) -> Triple(matchCase(w, typed), s, known) }
     }
