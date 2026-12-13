@@ -337,10 +337,10 @@ class EmojiPanel(context: Context, private val listener: Listener) : View(contex
         if (!s.tones[h.index]) return@Runnable
         val base = s.emoji[h.index]
         val items = listOf(base) + (1..5).map { EmojiData.withTone(base, it) }
-        val c = cell
         val cx = (h.index % cols) * cell + cell / 2
         val cy = gridTop - scroll + s.top + header + (h.index / cols) * cell
-        val left = (cx - c * items.size / 2).coerceIn(dp(2f), width - c * items.size - dp(2f))
+        // Six tones across a six-column grid fill the whole width: placed the plain way, that crashed.
+        val (left, c) = popupPlacement(cx - cell * items.size / 2, cell, items.size, width.toFloat(), dp(2f))
         val top = max(dp(2f), cy - c - dp(4f))
         toneMenu = ToneMenu(base, items, left, top, c).also { it.selected = tones[base] ?: 0 }
         listener.onPress(KeyCode.SHIFT)

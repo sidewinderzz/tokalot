@@ -973,10 +973,9 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         p.longDone = true
         p.fired = true
         val items = k.popup
-        val cell = max(k.w, dp(36f))
         val h = k.h * 1.1f
-        var left = pageX(k.cx) + ox(k) - cell / 2
-        left = left.coerceIn(dp(2f), width - cell * items.size - dp(2f))
+        val wanted = max(k.w, dp(36f))
+        val (left, cell) = popupPlacement(pageX(k.cx) + ox(k) - wanted / 2, wanted, items.size, width.toFloat(), dp(2f))
         val top = pageY(k.y) + oy(k) - h - dp(4f)
         menu = Menu(k, items, left, top, cell, h).also { m ->
             // Start on the item nearest the finger.
@@ -992,6 +991,20 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         handler.removeCallbacks(longPress); handler.removeCallbacks(repeat); handler.removeCallbacks(slideCheck)
         invalidate()
     }
+}
+
+/**
+ * Where a long-press popup of [count] cells goes: its left edge and the width of one cell. It starts at
+ * [wantedLeft] and is kept inside the view, [margin] from each side. A popup wider than the view (the
+ * period key's 14 symbols on a narrow phone) gets narrower cells so it fits; before, the "keep it inside"
+ * range came out empty (its right end left of its left end) and the keyboard crashed. A view that hasn't
+ * been measured yet ([viewWidth] 0) keeps its cells and is pinned to the left margin.
+ */
+internal fun popupPlacement(wantedLeft: Float, cell: Float, count: Int, viewWidth: Float, margin: Float): Pair<Float, Float> {
+    val room = viewWidth - 2 * margin
+    val c = if (count > 0 && room > 0f && cell * count > room) room / count else cell
+    val maxLeft = (viewWidth - c * count - margin).coerceAtLeast(margin)
+    return wantedLeft.coerceIn(margin, maxLeft) to c
 }
 
 /**
