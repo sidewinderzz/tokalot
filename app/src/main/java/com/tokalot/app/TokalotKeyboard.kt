@@ -724,6 +724,12 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         findScreenshot()
         updateShift()
         showStrip()
+        // Back after being hidden mid-dictation (or the keys were rebuilt): the bar shows it's still going.
+        when (micState) {
+            Mic.RECORDING -> { k.recording = true; k.message = "Recording"; k.cancelable = true }
+            Mic.WORKING -> { k.working = true; k.message = ""; k.cancelable = true }
+            Mic.IDLE -> {}
+        }
     }
 
     /** The light or dark look and the key style from Settings, on the keys, the pages and the nav bar. */
@@ -753,11 +759,19 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         shown = false
         OfflineFlowService.instance?.keyboardChanged()
         kv?.reset()
-        // The keyboard going away mid-dictation (scrolling, the back button) stops the recording. When the text
-        // box is still the one being typed in, the draft stays in it and the clean text replaces it there; only
-        // leaving the box takes the draft out, and then the clean text is copied when it's ready.
-        if (finishingInput) dropDraft()
-        if (micState == Mic.RECORDING) stopMic()
+        // Hiding the keyboard mid-dictation (Back, or swiping it down to see the chat) doesn't end it: the mic's
+        // foreground service keeps recording, the notification's Stop or the mic on the bar finishes it, and the
+        // words still go in the text box while it's open (copied if it closed). Only when Android wouldn't put
+        // that service in the foreground does hiding stop the mic, since Android then mutes it in the background.
+        val keepGoing = when (micState) {
+            Mic.RECORDING -> micForeground
+            Mic.WORKING -> true
+            Mic.IDLE -> false
+        }
+        if (!keepGoing) {
+            if (finishingInput) dropDraft()
+            if (micState == Mic.RECORDING) stopMic()
+        }
         commitWord(count = false) // or the app keeps the word underlined; half typed, it isn't a word used
         endSlides()
         saveHistory()
@@ -2970,6 +2984,8 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     private var micState = Mic.IDLE
     /** The text box the dictation was started in ([session]). */
     private var micSession = 0
+    /** Android confirmed the mic's foreground service, so recording can go on with the keyboard hidden. */
+    private var micForeground = false
     private var recorder: Recorder? = null
     private val dictation by lazy { Dictation(applicationContext) }
     private val levelTick = object : Runnable {
@@ -3008,9 +3024,12 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         r.onLost = { main.post { if (micState == Mic.RECORDING && recorder === r) stopMic() } }
         r.cueSamples = if (p.sounds) Sounds.CUE_SAMPLES else 0
         // The notification with a Stop button, as for the floating button. The keyboard is on screen, so the
-        // mic works even if Android won't start it.
-        runCatching { RecordingService.start(this) }
+        // mic works even if Android won't start it; it just can't go on once the keyboard is hidden.
+        micForeground = false
+        RecordingService.onReady = { ok -> main.post { if (recorder === r) micForeground = ok } }
+        runCatching { RecordingService.start(this) }.onFailure { RecordingService.onReady = null }
         if (!r.start()) {
+            RecordingService.onReady = null
             RecordingService.stop(this)
             Haptics.play(this, Haptics.Kind.ERROR)
             notice("Couldn't open the microphone", 3000)
@@ -3039,6 +3058,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         early?.lastVoice = voiceEnd
         val taken = r.stopMic()
         RecordingService.stop(this)
+        micForeground = false
         micState = Mic.WORKING
         kv?.let { it.recording = false; it.working = true; it.message = ""; it.cancelable = true }
         // A long recording is put together off the main thread so the keys stay responsive.
@@ -3056,6 +3076,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
                 recorder?.stop()
                 recorder = null
                 RecordingService.stop(this)
+                micForeground = false
                 micState = Mic.IDLE
                 Haptics.play(this, Haptics.Kind.CANCEL)
                 endBusy()
