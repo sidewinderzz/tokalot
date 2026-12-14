@@ -398,6 +398,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         KeyboardToolbar.FIX -> R.drawable.ic_kb_sparkle
         KeyboardToolbar.CLIPBOARD -> R.drawable.ic_kb_clipboard
         KeyboardToolbar.EMOJI -> R.drawable.ic_kb_emoji
+        KeyboardToolbar.GIF -> R.drawable.ic_kb_gif
         KeyboardToolbar.THEME -> R.drawable.ic_kb_theme
         KeyboardToolbar.NUMBERS -> R.drawable.ic_kb_numbers
         KeyboardToolbar.SETTINGS -> R.drawable.ic_kb_settings

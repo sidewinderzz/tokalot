@@ -10,12 +10,13 @@ object KeyboardToolbar {
     const val FIX = "fix"
     const val CLIPBOARD = "clipboard"
     const val EMOJI = "emoji"
+    const val GIF = "gif"
     const val THEME = "theme"
     const val NUMBERS = "numbers"
     const val SETTINGS = "settings"
 
     /** Every button there is, in the order the menu offers them. */
-    val ALL = listOf(FIX, CLIPBOARD, MIC, EMOJI, THEME, NUMBERS, SETTINGS)
+    val ALL = listOf(FIX, CLIPBOARD, MIC, EMOJI, GIF, THEME, NUMBERS, SETTINGS)
     /** Clipboard in the middle, AI fix on the left, the mic on the right. */
     val DEFAULT = listOf(FIX, CLIPBOARD, MIC)
 
@@ -24,6 +25,7 @@ object KeyboardToolbar {
         FIX -> "AI fix"
         CLIPBOARD -> "Clipboard"
         EMOJI -> "Emoji"
+        GIF -> "GIFs and stickers"
         THEME -> "Light / dark"
         NUMBERS -> "Number row"
         SETTINGS -> "Settings"

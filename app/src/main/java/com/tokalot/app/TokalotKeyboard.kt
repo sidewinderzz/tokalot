@@ -38,7 +38,7 @@ import java.util.zip.GZIPInputStream
  * ends it, so autocorrect can still replace it. Everything else goes straight into the text box.
  */
 class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.Listener, ClipboardPanel.Listener,
-    KeyboardMenuPanel.Listener {
+    KeyboardMenuPanel.Listener, GifPanel.Listener {
 
     companion object {
         @Volatile var instance: TokalotKeyboard? = null
@@ -149,6 +149,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     private var panel: EmojiPanel? = null
     private var clipPanel: ClipboardPanel? = null
     private var menuPanel: KeyboardMenuPanel? = null
+    private var gifPanel: GifPanel? = null
     private lateinit var prefs: Prefs
 
     private var ac: Autocorrect? = null
@@ -275,12 +276,14 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         val e = EmojiPanel(this, this).apply { visibility = View.GONE }
         val c = ClipboardPanel(this, this).apply { visibility = View.GONE }
         val m = KeyboardMenuPanel(this, this).apply { visibility = View.GONE }
-        kv = k; panel = e; clipPanel = c; menuPanel = m
+        val g = GifPanel(this, this, gifImages).apply { visibility = View.GONE }
+        kv = k; panel = e; clipPanel = c; menuPanel = m; gifPanel = g
         emoji?.let { e.data = it }
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(e, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             addView(c, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            addView(g, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             addView(m, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             addView(k, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         }
@@ -465,10 +468,11 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         k.showCalibration = prefs.kbCalibrationShow
         k.enterKind = enterKind(info)
 
-        if (!restarting || emojiMode != EmojiMode.OFF || clipOpen || menuOpen) {
+        if (!restarting || emojiMode != EmojiMode.OFF || clipOpen || menuOpen || gifOpen || gifSearching) {
             closeEmoji(show = false)
             closeClipboard(show = false)
             closeMenu(show = false)
+            closeGif(show = false)
             lettersPage = null // the number row or symbol hints may have been switched in Settings
             k.shift = KeyboardView.Shift.OFF
             showPage(when (cls) {
@@ -501,6 +505,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         panel?.theme = theme
         clipPanel?.theme = theme
         menuPanel?.theme = theme
+        gifPanel?.theme = theme
         window?.window?.let { w ->
             w.navigationBarColor = theme.background
             @Suppress("DEPRECATION")
@@ -526,6 +531,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     override fun onWindowHidden() {
         super.onWindowHidden()
         shown = false
+        closeGif() // stops the moving pictures while nothing shows them
         OfflineFlowService.instance?.keyboardChanged()
     }
 
@@ -578,7 +584,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     private fun letters(): KeyboardPage =
         lettersPage ?: Layouts.letters(prefs.kbNumberRow, prefs.kbSymbolHints).also { lettersPage = it }
 
-    private fun canGlide() = kv?.page?.kind == PageKind.LETTERS && swipe && prefs.kbSwipe && emojiMode == EmojiMode.OFF
+    private fun canGlide() = kv?.page?.kind == PageKind.LETTERS && swipe && prefs.kbSwipe && emojiMode == EmojiMode.OFF && !gifSearching
 
     private fun showPage(p: KeyboardPage) {
         val k = kv ?: return
@@ -631,6 +637,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
 
     override fun onKey(code: Int, x: Float, y: Float) {
         if (emojiMode == EmojiMode.SEARCH) { searchKey(code); return }
+        if (gifSearching) { gifSearchKey(code); return }
         if (code != KeyCode.SHIFT) { dropNotice(); if (code != KeyCode.DELETE) undone = null }
         lastTouch = SystemClock.uptimeMillis()
         when (code) {
@@ -648,6 +655,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
 
     override fun onText(text: String) {
         if (emojiMode == EmojiMode.SEARCH) { text.forEach { searchKey(it.code) }; return }
+        if (gifSearching) { text.forEach { gifSearchKey(it.code) }; return }
         dropNotice()
         undone = null
         lastTouch = SystemClock.uptimeMillis()
@@ -1155,7 +1163,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     /** A suggestion was held: offers to stop suggesting it. */
     override fun onStripLong(slot: Int) {
         val k = kv ?: return
-        if (k.chips || busy() || emojiMode == EmojiMode.SEARCH) return
+        if (k.chips || busy() || searching()) return
         if (k.offer && slot == 0) return
         val s = k.suggestions.getOrNull(slot) ?: return
         if (s.contains(' ') || !s.any { it.isLetter() }) return
@@ -1223,6 +1231,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
             KeyboardView.SLOT_MENU -> openMenu()
             KeyboardView.SLOT_CANCEL -> when {
                 emojiMode == EmojiMode.SEARCH -> searchDone()
+                gifSearching -> gifSearchDone(run = false)
                 micState != Mic.IDLE -> cancelMic()
                 fixCall != null -> { fixCall?.cancel(); fixCall = null; endBusy() }
             }
@@ -1340,7 +1349,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     private fun showStrip() {
         val k = kv ?: return
         stripGen++ // whatever search is still running is for a bar that's gone
-        if (busy() || notice != null || emojiMode == EmojiMode.SEARCH) return
+        if (busy() || notice != null || searching()) return
         k.message = null
         k.cancelable = false
         k.chips = false
@@ -1382,7 +1391,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
                 main.post {
                     if (gen != stripGen || instance !== this) return@post
                     found = Found(gen, auto, r)
-                    if (busy() || notice != null || emojiMode == EmojiMode.SEARCH) return@post
+                    if (busy() || notice != null || searching()) return@post
                     showFound(r)
                 }
             }
@@ -1444,7 +1453,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         main.removeCallbacks(noticeEnd)
         notice = null
         noticeAction = null
-        if (!busy() && emojiMode != EmojiMode.SEARCH) { kv?.message = null; showStrip() }
+        if (!busy() && !searching()) { kv?.message = null; showStrip() }
     }
 
     private fun busy() = micState != Mic.IDLE || fixCall != null
@@ -1664,12 +1673,13 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     // ------------------------------------------------------------------ the top bar's buttons and the menu
 
     override fun onTool(item: String) {
-        if (emojiMode == EmojiMode.SEARCH) return
+        if (emojiMode == EmojiMode.SEARCH || gifSearching) return
         when (item) {
             KeyboardToolbar.MIC -> mic()
             KeyboardToolbar.FIX -> fix()
             KeyboardToolbar.CLIPBOARD -> openClipboard()
             KeyboardToolbar.EMOJI -> openEmoji()
+            KeyboardToolbar.GIF -> openGif(gifKind)
             KeyboardToolbar.SETTINGS -> openApp(settings = true)
             KeyboardToolbar.THEME -> {
                 // Flips what's showing now; "Match phone" comes back from the menu or Settings.
@@ -1697,6 +1707,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         commitWord()
         closeEmoji(show = false)
         closeClipboard(show = false)
+        closeGif(show = false)
         m.panelHeight = k.height
         m.theme = k.theme
         m.show()
@@ -1764,7 +1775,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
 
     /** A code came in a text (from [CodeListener], on its own thread). */
     fun codeArrived() {
-        main.post { if (shown && word.isEmpty() && !busy() && notice == null && emojiMode == EmojiMode.OFF) showStrip() }
+        main.post { if (shown && word.isEmpty() && !busy() && notice == null && emojiMode == EmojiMode.OFF && !gifSearching) showStrip() }
     }
 
     private val imagesChanged = object : android.database.ContentObserver(main) {
@@ -1798,7 +1809,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
                 // The same screenshot again: only taken if this time its little picture could be read.
                 if (had?.uri == found.uri && (had.thumb != null || found.thumb == null)) return@post
                 image = found
-                if (shown && word.isEmpty() && !busy() && notice == null && emojiMode == EmojiMode.OFF) showStrip()
+                if (shown && word.isEmpty() && !busy() && notice == null && emojiMode == EmojiMode.OFF && !gifSearching) showStrip()
             }
         }.start()
     }
@@ -1836,7 +1847,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
             val thumb = thumbnail(app, uri)
             main.post {
                 image = Picture(uri, time, mime, thumb, screenshot = false)
-                if (shown && word.isEmpty() && !busy() && notice == null && emojiMode == EmojiMode.OFF) showStrip()
+                if (shown && word.isEmpty() && !busy() && notice == null && emojiMode == EmojiMode.OFF && !gifSearching) showStrip()
             }
         }.start()
     }
@@ -1861,30 +1872,40 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
      * Puts the picture into the text box the way Gboard does, for apps that take pictures from the keyboard
      * (most messaging apps). It's copied into Tokalot's own cache first so the app can be let read just that.
      */
-    private fun pastePicture(pic: Picture) {
-        val ic = currentInputConnection ?: return
+    private fun pastePicture(pic: Picture) = pasteImage(pic.uri, pic.mime, "Picture", "picture", "pictures")
+
+    /**
+     * Sends the picture at [uri] into the text box (see [pastePicture]); [what] names it on the clipboard and in
+     * the notes ("Picture", "GIF", "Sticker"). [done] hears whether the app took it.
+     */
+    private fun pasteImage(uri: Uri, mime: String, what: String, one: String, many: String, done: (Boolean) -> Unit = {}) {
+        currentInputConnection ?: return
         val ei = currentInputEditorInfo
-        val takes = ei?.contentMimeTypes?.any { ClipDescription.compareMimeTypes(pic.mime, it) } == true
+        val takes = takesImage(ei, mime)
         val app = applicationContext
         Thread {
-            val shared = runCatching { KeyboardImages.share(app, pic.uri, pic.mime) }.getOrNull()
+            val shared = runCatching { KeyboardImages.share(app, uri, mime) }.getOrNull()
             main.post {
-                if (shared == null) { notice("Couldn't read that picture", 3000); return@post }
+                if (shared == null) { notice("Couldn't read that $one", 3000); done(false); return@post }
                 val ok = takes && run {
-                    val info = android.view.inputmethod.InputContentInfo(shared, ClipDescription("Picture", arrayOf(pic.mime)))
+                    val info = android.view.inputmethod.InputContentInfo(shared, ClipDescription(what, arrayOf(mime)))
                     currentInputConnection?.commitContent(info, InputConnection.INPUT_CONTENT_GRANT_READ_URI_PERMISSION, null) == true
                 }
                 // The app doesn't take pictures from keyboards: it's put on the clipboard instead, so the app's
                 // own Paste (press and hold in the box) can still use it.
-                if (!ok) notice(if (copyPicture(shared)) "Picture copied. Press and hold the box, then Paste" else "This app doesn't take pictures from the keyboard", 4000)
+                if (!ok) notice(if (copyPicture(shared, what)) "$what copied. Press and hold the box, then Paste" else "This app doesn't take $many from the keyboard", 4000)
+                done(ok)
             }
         }.start()
     }
 
+    /** Whether the text box takes pictures of type [mime] straight from the keyboard. */
+    private fun takesImage(ei: EditorInfo?, mime: String) = ei?.contentMimeTypes?.any { ClipDescription.compareMimeTypes(mime, it) } == true
+
     /** Puts a picture the keyboard shares on the clipboard (not offered back on the bar: it's already there). */
-    private fun copyPicture(shared: Uri): Boolean = runCatching {
+    private fun copyPicture(shared: Uri, what: String = "Picture"): Boolean = runCatching {
         val cm = getSystemService(ClipboardManager::class.java) ?: return false
-        val clip = android.content.ClipData.newUri(contentResolver, "Picture", shared)
+        val clip = android.content.ClipData.newUri(contentResolver, what, shared)
         // Android lets the app that pastes it open this one picture (the provider grants per picture).
         ignoreNextPicture = shared
         cm.setPrimaryClip(clip)
@@ -1943,6 +1964,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         commitWord()
         closeEmoji(show = false)
         closeMenu(show = false)
+        closeGif(show = false)
         clips.prune(System.currentTimeMillis())
         if (clips.changed) saveClips()
         c.panelHeight = k.height
@@ -2052,6 +2074,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         commitWord()
         closeClipboard(show = false)
         closeMenu(show = false)
+        closeGif(show = false)
         if (e.data == null) emoji?.let { e.data = it }
         val sp = emojiPrefs()
         e.recents = sp.getString("emoji_recent", "")!!.split('\n').filter { it.isNotEmpty() }
@@ -2149,6 +2172,227 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         query.setLength(0)
         openEmoji()
     }
+
+    // ------------------------------------------------------------------ GIFs and stickers (from KLIPY; see Klipy)
+
+    private val gifImages by lazy { GifImages(applicationContext) }
+    private var gifOpen = false
+    /** The tab last used (GIFs or Stickers), so the page opens on it again. */
+    private var gifKind = GifKind.GIFS
+    /** The search showing ("" for trending). */
+    private var gifQuery = ""
+    /** Typing a search on the letter keys, as for emoji. */
+    private var gifSearching = false
+    private val gifTyped = StringBuilder()
+    private var gifItems: List<GifItem> = emptyList()
+    private var gifRecent: List<GifItem> = emptyList()
+    private var gifNextPage = 1
+    private var gifHasNext = false
+    private var gifLoading = false
+    /** Raised for each new list, so an answer for one that's gone is dropped. */
+    private var gifRequest = 0
+
+    /** An emoji or GIF search is being typed on the letter keys: the keys go to the search, not the text box. */
+    private fun searching() = emojiMode == EmojiMode.SEARCH || gifSearching
+
+    /** Opens the GIF page on [kind] ([reload] false: shows what was already loaded, if anything). */
+    private fun openGif(kind: GifKind, reload: Boolean = true) {
+        val k = kv ?: return
+        val g = gifPanel ?: return
+        commitWord()
+        closeEmoji(show = false)
+        closeClipboard(show = false)
+        closeMenu(show = false)
+        if (kind != gifKind) gifItems = emptyList()
+        gifKind = kind
+        g.panelHeight = k.height
+        gifOpen = true
+        g.visibility = View.VISIBLE
+        k.visibility = View.GONE
+        if (reload || gifItems.isEmpty()) loadGifs(reset = true)
+        else g.show(gifKind, gifQuery, GifPanel.State.Items(gifRecent, gifItems, gifHasNext))
+    }
+
+    /** Back to the letters ([show]: and show them; false when a new text box is about to set the page). */
+    private fun closeGif(show: Boolean = true) {
+        if (!gifOpen && !gifSearching) return
+        val wasSearching = gifSearching
+        gifOpen = false
+        gifSearching = false
+        gifTyped.setLength(0)
+        gifQuery = ""
+        gifItems = emptyList()
+        gifRequest++
+        gifLoading = false
+        gifPanel?.clear()
+        gifPanel?.visibility = View.GONE
+        kv?.visibility = View.VISIBLE
+        if (wasSearching) { kv?.message = null; kv?.cancelable = false }
+        if (show) { showPage(letters()); updateShift(); showStrip() }
+    }
+
+    /** The first page ([reset]) or the next one, for the tab and search showing. */
+    private fun loadGifs(reset: Boolean) {
+        val g = gifPanel ?: return
+        val key = Klipy.key(prefs)
+        if (reset) {
+            gifRequest++
+            gifItems = emptyList()
+            gifNextPage = 1
+            gifHasNext = false
+            gifLoading = false
+            gifRecent = if (gifQuery.isEmpty()) Klipy.recents(this, gifKind) else emptyList()
+        }
+        if (key.isEmpty()) { g.show(gifKind, gifQuery, GifPanel.State.NeedsKey); return }
+        if (gifLoading || (!reset && !gifHasNext)) return
+        if (reset) g.show(gifKind, gifQuery, if (gifRecent.isEmpty()) GifPanel.State.Loading else GifPanel.State.Items(gifRecent, emptyList(), true))
+        gifLoading = true
+        val req = gifRequest
+        val kind = gifKind
+        val q = gifQuery
+        val page = gifNextPage
+        val recent = gifRecent
+        val app = applicationContext
+        Thread {
+            val result = runCatching { Klipy.fetch(app, key, kind, q, page) }
+            main.post {
+                if (req != gifRequest || !gifOpen) return@post
+                gifLoading = false
+                result.onSuccess { p ->
+                    val seen = gifItems.mapTo(HashSet()) { it.id }
+                    gifItems = gifItems + p.items.filter { seen.add(it.id) }
+                    gifHasNext = p.hasNext && p.items.isNotEmpty()
+                    gifNextPage = page + 1
+                    g.show(kind, q, GifPanel.State.Items(recent, gifItems, gifHasNext))
+                }.onFailure { e ->
+                    val (message, retry) = gifError(e, kind)
+                    if (gifItems.isEmpty()) {
+                        g.show(kind, q, GifPanel.State.Failed(message, retry))
+                    } else {
+                        // What's already showing stays; scrolling to the end tries the next page again.
+                        g.show(kind, q, GifPanel.State.Items(recent, gifItems, false))
+                        gifHasNext = retry
+                    }
+                }
+            }
+        }.start()
+    }
+
+    /** What to tell the user when KLIPY couldn't be asked, and whether trying again could help. */
+    private fun gifError(e: Throwable, kind: GifKind): Pair<String, Boolean> {
+        val code = (e as? HttpException)?.code
+        return when {
+            code == 401 || code == 403 -> "KLIPY didn't accept the key. Check it in Tokalot › Settings › Keyboard." to false
+            code == 429 -> "This KLIPY key has reached its limit for now (a test key allows 100 searches an hour). Try again later." to true
+            code != null -> "KLIPY isn't answering right now (error $code)." to true
+            e is KlipyException -> "KLIPY couldn't answer: ${e.message}" to true
+            e is java.io.IOException -> "Couldn't reach KLIPY. Check your connection." to true
+            else -> "Something went wrong loading ${kind.label.lowercase()}." to true
+        }
+    }
+
+    override fun onGifPick(item: GifItem) {
+        val ei = currentInputEditorInfo
+        val file = Klipy.send(item) { takesImage(ei, it) } ?: return
+        val key = Klipy.key(prefs)
+        val what = if (item.kind == GifKind.STICKERS) "Sticker" else "GIF"
+        val one = if (item.kind == GifKind.STICKERS) "sticker" else "GIF"
+        // Back to the letters, where a note can show if the app doesn't take it (as for a pasted screenshot).
+        closeGif()
+        notice("Getting the $one…", 15000)
+        val app = applicationContext
+        val box = session
+        Thread {
+            val f = runCatching { gifImages.file(file.url) }.getOrNull()
+            main.post {
+                if (box != session) return@post // the user moved to another text box meanwhile
+                if (f == null) { notice("Couldn't download that $one. Check your connection.", 4000); return@post }
+                dropNotice()
+                pasteImage(Uri.fromFile(f), file.mime, what, one, "${one}s")
+                Klipy.addRecent(app, item)
+                if (key.isNotEmpty()) Klipy.shared(app, key, item)
+            }
+        }.start()
+    }
+
+    override fun onGifTab(kind: GifKind) = openGif(kind)
+
+    override fun onGifEmoji() {
+        closeGif(show = false)
+        openEmoji()
+    }
+
+    override fun onEmojiGif() = openGif(gifKind)
+
+    override fun onGifSearch() {
+        val k = kv ?: return
+        val g = gifPanel ?: return
+        if (Klipy.key(prefs).isEmpty()) return
+        gifRequest++
+        gifLoading = false
+        gifOpen = false
+        gifSearching = true
+        g.clear()
+        g.visibility = View.GONE
+        gifTyped.setLength(0)
+        gifTyped.append(gifQuery)
+        k.visibility = View.VISIBLE
+        k.shift = KeyboardView.Shift.OFF
+        showPage(letters())
+        gifSearchBar()
+    }
+
+    private fun gifSearchBar() {
+        val k = kv ?: return
+        k.message = if (gifTyped.isEmpty()) "Search KLIPY ${gifKind.label.lowercase()}, then press enter" else "🔍 $gifTyped"
+        k.cancelable = true
+    }
+
+    private fun gifSearchKey(code: Int) {
+        when (code) {
+            KeyCode.DELETE -> if (gifTyped.isNotEmpty()) gifTyped.setLength(gifTyped.length - 1)
+            KeyCode.ENTER -> { gifSearchDone(run = true); return }
+            KeyCode.EMOJI -> { gifSearchDone(run = false); return }
+            KeyCode.SYMBOLS -> { showPage(symbolsPage); return }
+            KeyCode.MORE_SYMBOLS -> { showPage(morePage); return }
+            KeyCode.LETTERS -> { showPage(letters()); return }
+            KeyCode.SHIFT -> return
+            KeyCode.SPACE -> if (gifTyped.isNotEmpty() && gifTyped.last() != ' ') gifTyped.append(' ')
+            else -> if (code > 0 && gifTyped.length < 80) gifTyped.append(code.toChar())
+        }
+        gifSearchBar()
+    }
+
+    /** Leaves the search for the GIF page: [run] searches what was typed (blank: trending), else nothing changes. */
+    private fun gifSearchDone(run: Boolean) {
+        val k = kv ?: return
+        if (!gifSearching) return
+        gifSearching = false
+        k.message = null
+        k.cancelable = false
+        val typed = gifTyped.toString().trim()
+        gifTyped.setLength(0)
+        val changed = run && typed != gifQuery
+        if (run) gifQuery = typed
+        openGif(gifKind, reload = changed)
+    }
+
+    override fun onGifClearSearch() {
+        gifQuery = ""
+        loadGifs(reset = true)
+    }
+
+    override fun onGifMore() = loadGifs(reset = false)
+
+    override fun onGifRetry() = loadGifs(reset = true)
+
+    override fun onGifSetup() {
+        closeGif()
+        openApp(settings = true)
+    }
+
+    override fun onGifClose() = closeGif()
+
 
     // ------------------------------------------------------------------ the mic
 

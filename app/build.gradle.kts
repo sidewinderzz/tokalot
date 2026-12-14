@@ -21,6 +21,14 @@ android {
         val abis = (project.findProperty("abis") as String?)?.split(",") ?: listOf("arm64-v8a")
         ndk { abiFilters += abis }
 
+        // An optional KLIPY key built into the app, so GIFs and stickers work without each user
+        // getting their own. Like the signing key it never lives in the repo: CI passes it from a
+        // GitHub secret (KLIPY_KEY), local builds from the environment or -PklipyKey. Without one
+        // the GIF page asks the user for their own free key.
+        val klipyKey = (System.getenv("KLIPY_KEY") ?: project.findProperty("klipyKey") as String? ?: "").trim()
+        require(klipyKey.matches(Regex("[A-Za-z0-9_-]*"))) { "KLIPY_KEY has characters a KLIPY key never has" }
+        buildConfigField("String", "KLIPY_KEY", "\"$klipyKey\"")
+
         externalNativeBuild {
             cmake {
                 // Force optimized native code even in the debug APK. An unoptimized
@@ -29,6 +37,8 @@ android {
             }
         }
     }
+
+    buildFeatures { buildConfig = true }
 
     // One permanent key signs every build, so updates always install over the old app.
     // The key never lives in the repo: CI gets it from GitHub secrets, local builds from
