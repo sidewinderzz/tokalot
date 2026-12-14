@@ -404,6 +404,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     }
 
     override fun onFinishInput() {
+        inputOpen = false
         // Moving to another text box mid-dictation: the draft comes out of this one (it's still the current box here).
         if (draftInBox) {
             draftInBox = false
@@ -415,6 +416,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
         session++
+        inputOpen = true
         fixes.clear()
         endSlides()
         resetWord()
@@ -486,6 +488,12 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         findScreenshot()
         updateShift()
         showStrip()
+        // Back after being hidden mid-dictation (or the keys were rebuilt): the bar shows it's still going.
+        when (micState) {
+            Mic.RECORDING -> { k.recording = true; k.message = "Recording"; k.cancelable = true }
+            Mic.WORKING -> { k.working = true; k.message = ""; k.cancelable = true }
+            Mic.IDLE -> {}
+        }
     }
 
     /** The light or dark look and the key style from Settings, on the keys, the pages and the nav bar. */
@@ -515,9 +523,19 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         shown = false
         OfflineFlowService.instance?.keyboardChanged()
         kv?.reset()
-        // Leaving the text box mid-dictation: the draft comes out of it, and the clean text is copied when it's ready.
-        dropDraft()
-        if (micState == Mic.RECORDING) stopMic()
+        // Hiding the keyboard mid-dictation (Back, or swiping it down to see the chat) doesn't end it: the mic's
+        // foreground service keeps recording, the notification's Stop or the mic on the bar finishes it, and the
+        // words still go in the text box while it's open (copied if it closed). Only when Android wouldn't put
+        // that service in the foreground does hiding stop the mic, since Android then mutes it in the background.
+        val keepGoing = when (micState) {
+            Mic.RECORDING -> micForeground
+            Mic.WORKING -> true
+            Mic.IDLE -> false
+        }
+        if (!keepGoing) {
+            dropDraft()
+            if (micState == Mic.RECORDING) stopMic()
+        }
         commitWord(count = false) // or the app keeps the word underlined; half typed, it isn't a word used
         endSlides()
         saveHistory()
@@ -2156,6 +2174,10 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     private var micState = Mic.IDLE
     /** The text box the dictation was started in ([session]). */
     private var micSession = 0
+    /** Android confirmed the mic's foreground service, so recording can go on with the keyboard hidden. */
+    private var micForeground = false
+    /** A text box is connected (from onStartInput to onFinishInput), whether or not the keys are on screen. */
+    private var inputOpen = false
     private var recorder: Recorder? = null
     private val dictation by lazy { Dictation(applicationContext) }
     private val levelTick = object : Runnable {
@@ -2194,9 +2216,12 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         r.onLost = { main.post { if (micState == Mic.RECORDING && recorder === r) stopMic() } }
         r.cueSamples = if (p.sounds) Sounds.CUE_SAMPLES else 0
         // The notification with a Stop button, as for the floating button. The keyboard is on screen, so the
-        // mic works even if Android won't start it.
-        runCatching { RecordingService.start(this) }
+        // mic works even if Android won't start it; it just can't go on once the keyboard is hidden.
+        micForeground = false
+        RecordingService.onReady = { ok -> main.post { if (recorder === r) micForeground = ok } }
+        runCatching { RecordingService.start(this) }.onFailure { RecordingService.onReady = null }
         if (!r.start()) {
+            RecordingService.onReady = null
             RecordingService.stop(this)
             Haptics.play(this, Haptics.Kind.ERROR)
             notice("Couldn't open the microphone", 3000)
@@ -2225,6 +2250,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         early?.lastVoice = voiceEnd
         val taken = r.stopMic()
         RecordingService.stop(this)
+        micForeground = false
         micState = Mic.WORKING
         kv?.let { it.recording = false; it.working = true; it.message = ""; it.cancelable = true }
         // A long recording is put together off the main thread so the keys stay responsive.
@@ -2242,6 +2268,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
                 recorder?.stop()
                 recorder = null
                 RecordingService.stop(this)
+                micForeground = false
                 micState = Mic.IDLE
                 Haptics.play(this, Haptics.Kind.CANCEL)
                 endBusy()
@@ -2315,7 +2342,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
 
     /** Puts the draft in the text box as underlined text, replacing the last one. */
     private fun showDraft(text: String) {
-        if (micState == Mic.IDLE || !shown || session != micSession || text.isBlank()) return
+        if (micState == Mic.IDLE || !inputOpen || session != micSession || text.isBlank()) return
         val ic = currentInputConnection ?: return
         val t = TextTools.pad(text, draftBefore?.lastOrNull(), draftAfter?.firstOrNull())
         if (ic.setComposingText(t, 1)) draftInBox = true
@@ -2333,7 +2360,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
 
     /** Leaves the draft in the text box as ordinary text. True when there was one to leave. */
     private fun keepDraft(): Boolean {
-        val had = draftInBox && shown && session == micSession
+        val had = draftInBox && inputOpen && session == micSession
         if (draftInBox) currentInputConnection?.finishComposingText()
         draftInBox = false
         draft?.close()
@@ -2346,8 +2373,9 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         lastTouch = SystemClock.uptimeMillis()
         spaceTyped = false
         val ic = currentInputConnection
-        // The keyboard closed, or moved to another text box, while the words were being worked on.
-        if (ic == null || !shown || session != micSession) {
+        // The text box closed, or the keyboard moved to another one, while the words were being worked on. A
+        // keyboard that's only hidden still types into the box it was dictating in.
+        if (ic == null || !inputOpen || session != micSession) {
             getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Tokalot", text))
             Toast.makeText(this, "Copied: $text", Toast.LENGTH_SHORT).show()
             return
