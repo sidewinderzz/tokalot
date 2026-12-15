@@ -754,6 +754,13 @@ class Prefs(ctx: Context) {
     var kbNumberRow: Boolean
         get() = sp.safeBoolean("kb_number_row", false)
         set(v) = sp.edit().putBoolean("kb_number_row", v).apply()
+    /** One-handed mode (see [Hand]): this phone only, not synced, since it goes with the phone's size. */
+    var kbHand: Hand
+        get() = Hand.of(sp.getString("kb_hand", null))
+        set(v) { sp.edit().putString("kb_hand", v.id).apply { if (v != Hand.OFF) putString("kb_hand_side", v.id) }.apply() }
+    /** The side one-handed mode was last on, for turning it back on. */
+    val kbHandSide: Hand
+        get() = Hand.of(sp.getString("kb_hand_side", null)).let { if (it == Hand.OFF) Hand.RIGHT else it }
     /** The typing diary for donating (see TypingDiary): off until switched on; this phone only, not synced. */
     /** The keyboard's GIF page (KLIPY): off until turned on, since searches go to an outside service. */
     var kbGifs: Boolean

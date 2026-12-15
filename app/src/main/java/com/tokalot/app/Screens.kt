@@ -1096,6 +1096,7 @@ class SettingsScreen(private val a: MainActivity) {
             kb.addView(switchRow(title, note, on, onChange = set))
         }
         kbSwitch("Number row", "A row of digits above the letters, always showing.", prefs.kbNumberRow) { prefs.kbNumberRow = it }
+        kbSwitch("One-handed mode", "Narrower keys against one side, in reach of one thumb. The arrow beside them swaps sides, and the button above it goes back to full width. Upright only.", prefs.kbHand != Hand.OFF) { prefs.kbHand = if (it) prefs.kbHandSide else Hand.OFF }
         kbSwitch("Autocorrect", "Fixes a mistyped word when you type a space or punctuation. Backspace straight after puts back what you typed.", prefs.kbAutocorrect) { prefs.kbAutocorrect = it }
         kbSwitch("Swipe typing", "Slide your finger from letter to letter instead of tapping.", prefs.kbSwipe) { prefs.kbSwipe = it }
         kbSwitch("Capitalize sentences", "A capital letter at the start of each sentence, where the app asks for one.", prefs.kbAutoCaps) { prefs.kbAutoCaps = it }

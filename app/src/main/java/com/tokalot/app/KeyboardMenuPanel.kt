@@ -152,6 +152,12 @@ class KeyboardMenuPanel(context: Context, private val listener: Listener) : Line
             setOnClickListener { setHeight(100) }
         })
 
+        // --- One-handed: the keys against one side
+        heading("One-handed", "Narrower keys on one side, for one thumb. Upright only.")
+        list.addView(pills(listOf("Off" to Hand.OFF.id, "Left" to Hand.LEFT.id, "Right" to Hand.RIGHT.id), p.kbHand.id) {
+            prefs().kbHand = Hand.of(it); listener.onMenuSetting()
+        })
+
         // --- Quick switches
         heading("Typing", null)
         switch("Number row", p.kbNumberRow) { prefs().kbNumberRow = it }
@@ -195,6 +201,7 @@ class KeyboardMenuPanel(context: Context, private val listener: Listener) : Line
         KeyboardToolbar.GIF -> R.drawable.ic_kb_gif
         KeyboardToolbar.THEME -> R.drawable.ic_kb_theme
         KeyboardToolbar.NUMBERS -> R.drawable.ic_kb_numbers
+        KeyboardToolbar.ONE_HAND -> R.drawable.ic_kb_one_hand
         else -> R.drawable.ic_kb_settings
     }
 

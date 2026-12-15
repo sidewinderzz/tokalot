@@ -757,6 +757,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         }
         k.toolbar = KeyboardToolbar.parse(prefs.kbToolbar)
         k.heightScale = prefs.kbHeight / 100f
+        k.hand = prefs.kbHand
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
@@ -1335,7 +1336,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         calTaps = null
         // The grip changed: the other calibration takes over between words.
         if (hands.oneHanded != oneHanded) useCalibration()
-        if (!aim || glided || untouched || final.length != typed.length || final.length < 2) return
+        if (!aim || kv?.handNow != Hand.OFF || glided || untouched || final.length != typed.length || final.length < 2) return
         val list = words ?: return
         if (list.probOf(final) < 0 && list.probOf(final.lowercase()) < 0) return
         val p = kv?.page ?: return
@@ -1357,6 +1358,8 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
      * in Settings applies both), otherwise the usual one.
      */
     private fun appliedCalibration(): Map<Char, FloatArray> {
+        // Where taps land on full-width keys says nothing about keys a fifth narrower and to one side.
+        if (kv?.handNow != Hand.OFF) return emptyMap()
         if (oneHanded) calibration(this, true).applied.takeIf { it.isNotEmpty() }?.let { return it }
         return calibration(this).applied
     }
@@ -2512,11 +2515,22 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
                 prefs.kbTheme = if (kv?.theme?.dark == true) "light" else "dark"
                 applyLook()
             }
+            KeyboardToolbar.ONE_HAND -> {
+                if (kv?.handNow == Hand.OFF && prefs.kbHand != Hand.OFF) notice("One-handed mode works with the phone upright.", 3000)
+                else onHand(if (prefs.kbHand == Hand.OFF) prefs.kbHandSide else Hand.OFF)
+            }
             KeyboardToolbar.NUMBERS -> {
                 prefs.kbNumberRow = !prefs.kbNumberRow
                 resetLetters()
             }
         }
+    }
+
+    /** One-handed mode on, off or over to the other side. */
+    override fun onHand(hand: Hand) {
+        prefs.kbHand = hand
+        kv?.hand = hand
+        resetLetters()
     }
 
     /** The letters page again, for a changed number row or symbol hints. */
