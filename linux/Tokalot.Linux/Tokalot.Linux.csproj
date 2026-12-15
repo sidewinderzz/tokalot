@@ -52,6 +52,7 @@
     <Compile Include="..\..\windows\Tokalot.Desktop\Core\NotesMcp.cs" Link="Core\NotesMcp.cs" />
     <Compile Include="..\..\windows\Tokalot.Desktop\Core\Privacy.cs" Link="Core\Privacy.cs" />
     <Compile Include="..\..\windows\Tokalot.Desktop\Core\Reports.cs" Link="Core\Reports.cs" />
+    <Compile Include="..\..\windows\Tokalot.Desktop\Core\AutoModels.cs" Link="Core\AutoModels.cs" />
     <Compile Include="..\..\windows\Tokalot.Desktop\Core\Sync.cs" Link="Core\Sync.cs" />
     <Compile Include="..\..\windows\Tokalot.Desktop\Core\TextTools.cs" Link="Core\TextTools.cs" />
     <Compile Include="..\..\windows\Tokalot.Desktop\Core\Tones.cs" Link="Core\Tones.cs" />
