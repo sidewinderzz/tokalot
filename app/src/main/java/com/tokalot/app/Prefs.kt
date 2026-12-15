@@ -761,11 +761,15 @@ class Prefs(ctx: Context) {
     /** The side one-handed mode was last on, for turning it back on. */
     val kbHandSide: Hand
         get() = Hand.of(sp.getString("kb_hand_side", null)).let { if (it == Hand.OFF) Hand.RIGHT else it }
-    /** The typing diary for donating (see TypingDiary): off until switched on; this phone only, not synced. */
+    /** The bar offers an emoji for a word that has one (see [EmojiWords]); this phone only, not synced. */
+    var kbEmojiWords: Boolean
+        get() = sp.safeBoolean("kb_emoji_words", true)
+        set(v) = sp.edit().putBoolean("kb_emoji_words", v).apply()
     /** The keyboard's GIF page (KLIPY): off until turned on, since searches go to an outside service. */
     var kbGifs: Boolean
         get() = sp.safeBoolean("kb_gifs", false)
         set(v) = sp.edit().putBoolean("kb_gifs", v).apply()
+    /** The typing diary for donating (see TypingDiary): off until switched on; this phone only, not synced. */
     var kbDonate: Boolean
         get() = sp.safeBoolean("kb_donate", false)
         set(v) = sp.edit().putBoolean("kb_donate", v).apply()
