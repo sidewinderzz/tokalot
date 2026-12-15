@@ -135,12 +135,15 @@ class Glide(private val words: KeyboardWords) {
 
     /** Call when the keyboard's size or the letters' positions change. */
     fun setLayout(centers: Map<Char, FloatArray>, keyWidth: Float, keyHeight: Float) {
-        if (centers == this.centers && keyWidth == keyW && keyHeight == keyH) return
+        // By value: the positions come in new arrays each time, and those never equal the old ones by themselves.
+        if (keyWidth == keyW && keyHeight == keyH && centers.size == this.centers.size &&
+            centers.all { (c, p) -> this.centers[c]?.contentEquals(p) == true }) return
+        // The word groups only depend on which keys there are; the words' paths and lengths on where the keys are.
+        if (centers.keys != this.centers.keys) vocabSize = -1
         this.centers = centers
         keyW = keyWidth; keyH = keyHeight
-        lengths = FloatArray(0) // ideal lengths depend on the key positions
+        java.util.Arrays.fill(lengths, -1f)
         ideals.clear()
-        vocabSize = -1
     }
 
     /** Rebuilds the word groups (after user words were added). */

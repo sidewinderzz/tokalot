@@ -186,6 +186,32 @@ class KeyboardTest {
         assertEquals("put", swipe('u'))
     }
 
+    @Test fun swipeFollowsTheKeysWhenTheyMove() {
+        fun at(kw: Float, kh: Float) = Qwerty.centers.mapValues { floatArrayOf(it.value[0] * kw, it.value[1] * kh) }
+        fun swipe(g: Glide, word: String, keys: Map<Char, FloatArray>): List<Pair<String, Float>> {
+            val p = word.map { keys.getValue(it) }
+            g.start(p[0][0], p[0][1])
+            for (i in 1 until p.size) for (s in 1..10) g.add(p[i - 1][0] + (p[i][0] - p[i - 1][0]) * s / 10, p[i - 1][1] + (p[i][1] - p[i - 1][1]) * s / 10)
+            return g.candidates(5, null).map { it.form to it.score }
+        }
+        // One that has been through other sizes and the same size again reads a swipe exactly as a new one does.
+        val used = Glide(words)
+        for ((kw, kh) in listOf(100f to 135f, 100f to 135f, 82f to 135f, 100f to 120f, 100f to 135f)) {
+            used.setLayout(at(kw, kh), kw, kh)
+            val fresh = Glide(words).also { it.setLayout(at(kw, kh), kw, kh) }
+            for (w in listOf("window", "because", "morning")) assertEquals(swipe(fresh, w, at(kw, kh)), swipe(used, w, at(kw, kh)))
+        }
+        // A word added later is found once the words are refreshed, with the keys where they were.
+        val own = GZIPInputStream(File("src/main/assets/keyboard/en_US.txt.gz").inputStream()).bufferedReader().use { KeyboardWords.load(it, File("src/main/assets/keyboard/en_US_extra.txt").bufferedReader()) }
+        val g = Glide(own).also { it.setLayout(at(100f, 135f), 100f, 135f) }
+        swipe(g, "window", at(100f, 135f))
+        own.addUserWords(listOf("Marisolz")); g.refreshWords()
+        g.setLayout(at(100f, 135f), 100f, 135f)
+        assertEquals("Marisolz", swipe(g, "marisolz", at(100f, 135f)).first().first)
+        own.remove("Marisolz"); g.refreshWords()
+        assertTrue(swipe(g, "marisolz", at(100f, 135f)).none { it.first == "Marisolz" })
+    }
+
     @Test fun swipeFindsTheWord() {
         val g = Glide(words)
         val kw = 100f; val kh = 135f
