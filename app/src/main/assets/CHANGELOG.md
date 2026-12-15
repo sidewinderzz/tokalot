@@ -6,6 +6,12 @@ the text of each GitHub release. Add a "## <versionName>" section, newest first,
 versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per change.
 -->
 
+## 1.85 · 2026-12-15
+- Keyboard: GIFs and stickers. Turn them on in Settings › Keyboard › GIFs and stickers, and a GIF button on the emoji page (or on the top bar, if you add it) opens trending GIFs and stickers, with search on the letter keys and your recently sent ones. Picking one sends it straight into apps that take pictures, or copies it when an app doesn't. They come from KLIPY, an outside service: your searches go there with a random ID for this phone, never your name or what you type elsewhere. Off unless you turn it on.
+- Keyboard: hiding the keyboard while you dictate (Back, or swiping it down to read the chat) no longer stops the recording. It keeps going, the words still go into the same text box, and the mic on the bar or Stop on the notification finishes it.
+- Keyboard: holding down a key with lots of extra characters (the period) no longer crashes the keyboard on narrower phones. The popup now shrinks to fit.
+- Thanks to tester flyboy-byte for the GIF page and the hidden-keyboard dictation.
+
 ## 1.84 · 2026-12-11
 - Keyboard: a long word with two slips in it ("dofferemt") is now fixed when only one word comes anywhere near it, even when that word isn't a common one. On our test sentences, 77 typos in 100 get fixed (72 before), and no more good words get changed by mistake.
 - Keyboard: b, n or v typed instead of the space ("needbmore") is now split into two words ("need more") as readily as a space you missed. Those keys sit right above the space bar.

@@ -65,6 +65,8 @@ object Privacy {
             { it.kbCalWatch }) { p, on -> p.kbCalWatch = on },
         Switch("Keyboard: keep a typing diary to donate", "Keeps where your taps land and what came of each word, with names, numbers, emails and links masked, so you can export it as a file and hand it to the developer to improve autocorrect. On this phone only; nothing is ever sent by the app. Off at every level.", emptySet(),
             { it.kbDonate }) { p, on -> p.kbDonate = on },
+        Switch("Keyboard: GIFs and stickers", "The keyboard's GIF page searches KLIPY, an outside service, for GIFs and stickers. What you search and send goes to KLIPY with a random ID for this phone, never your name or what you type elsewhere. Off at every level.", emptySet(),
+            { it.kbGifs }) { p, on -> p.kbGifs = on },
         Switch("Keyboard: clipboard", "Keeps what you copy for an hour, on this phone only.", CLOUD,
             { it.kbClipboard }) { p, on -> p.kbClipboard = on },
         Switch("Keyboard: suggest what I copied", "Something you just copied shows on the keyboard's bar, ready to paste.", setOf(Level.FULL),

@@ -16,6 +16,15 @@ import android.widget.Toast
  */
 internal fun MainActivity.gifSettingsCard(col: LinearLayout) {
     col.addView(text("GIFs and stickers", 14f, C.SUB), lp().margins(this, t = 16, b = 8, l = 4))
+    col.addView(card().apply {
+        addView(switchRow(
+            "GIFs and stickers",
+            "Off by default. Turns on the GIF page in the keyboard's emoji page (and the top bar's GIF button).",
+            prefs.kbGifs,
+            more = "Searches and the GIFs you send go to KLIPY, an outside service, with a random ID made for this phone, never your name or what you type elsewhere.",
+        ) { on -> prefs.kbGifs = on; render() })
+    })
+    if (!prefs.kbGifs) return
     val card = card(18)
     card.addView(text("KLIPY key", 16f, bold = true))
     val page = Klipy.KEY_PAGE
@@ -37,7 +46,7 @@ internal fun MainActivity.gifSettingsCard(col: LinearLayout) {
         else { f.setText(pasted); Toast.makeText(this, "KLIPY key saved", Toast.LENGTH_SHORT).show() }
     }
     card.addView(row(f, spacer(wDp = 8), paste), lp().margins(this, t = 6))
-    col.addView(card)
+    col.addView(card, lp().margins(this, t = 8))
     col.addView(text(
         (if (Klipy.builtIn) "GIFs and stickers work without a key of your own. Add one if the built-in key reaches its limit. "
         else "Add a key to turn on the GIF button on the keyboard (in the emoji page, or add it to the top bar). A new KLIPY key allows 100 searches an hour until KLIPY approves it for full use. ") +

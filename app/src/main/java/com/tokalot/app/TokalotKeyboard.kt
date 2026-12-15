@@ -3026,6 +3026,8 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     /** Opens the GIF page on [kind] ([reload] false: shows what was already loaded, if anything). */
     private fun openGif(kind: GifKind, reload: Boolean = true) {
         val k = kv ?: return
+        // Off until turned on (Settings › Keyboard › GIFs and stickers, or Privacy), since searches go to KLIPY.
+        if (!prefs.kbGifs) { notice("GIFs are off. Turn them on in Tokalot's Settings › Keyboard.", 3500); return }
         val g = gifPanel ?: return
         commitWord()
         closeEmoji(show = false)
