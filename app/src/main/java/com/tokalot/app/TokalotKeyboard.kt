@@ -441,6 +441,9 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     override fun onCreateInputView(): View {
         val k = KeyboardView(this, this)
         k.wordInProgress = { word.isNotEmpty() }
+        // Right after a space, a low tap on c, v, b or n is the next word's first letter: a second space there would
+        // only make a full stop of it ("you. ould").
+        k.afterSpace = { spaceTyped || autoSpaced }
         k.letterMeant = { c ->
             // A low tap on c, v, b or n while a word is being typed: the letter or the space bar? The sentence helps decide.
             val m = if (smart) model else null
@@ -1573,7 +1576,8 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
                     return@execute
                 }
             }
-            val fix = read(c, sentence, maxOf(0, spans.size - 1 - SentenceCheck.AFTER) until spans.size - 1, gen)
+            // Once the sentence is finished its last word is read too, with the end of the sentence after it.
+            val fix = read(c, sentence, maxOf(0, spans.size - 1 - SentenceCheck.AFTER) until (if (ended) spans.size else spans.size - 1), gen, ended)
                 ?.filter { it.sure }?.maxByOrNull { it.gain } ?: return@execute
             main.post {
                 if (gen != backGen || box != session || instance !== this || busy()) return@post
@@ -1584,11 +1588,11 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     }
 
     /** The words at [range] of [sentence] that read better as another, or null once the text has moved on ([gen]). */
-    private fun read(c: SentenceCheck, sentence: List<SentenceCheck.Typed>, range: IntRange, gen: Int): List<SentenceCheck.Fix>? {
+    private fun read(c: SentenceCheck, sentence: List<SentenceCheck.Typed>, range: IntRange, gen: Int, ended: Boolean = false): List<SentenceCheck.Fix>? {
         val out = ArrayList<SentenceCheck.Fix>()
         for (i in range) {
             if (gen != backGen) return null
-            runCatching { c.checkAt(sentence, i) }
+            runCatching { c.checkAt(sentence, i, ended) }
                 .onFailure { android.util.Log.w("TokalotKeyboard", "reading the sentence again failed", it) }.getOrNull()?.let { out += it }
         }
         return out
@@ -1683,20 +1687,21 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         val all = ic.getTextBeforeCursor(SENTENCE_CHARS, 0)?.toString() ?: return
         // A sentence just ended is still the one to read.
         val before = all.trimEnd(' ', '.', '!', '?')
+        val ended = before.length < all.trimEnd(' ').length
         val spans = SentenceModel.spans(before)
         if (spans.size < 3) return
         val sentence = typedSentence(spans)
         val gen = ++backGen
         val box = session
         reader.execute {
-            val fixes = read(c, sentence, spans.indices, gen) ?: return@execute
+            val fixes = read(c, sentence, spans.indices, gen, ended) ?: return@execute
             if (fixes.isEmpty()) return@execute
             main.post {
                 if (gen != backGen || box != session || instance !== this || busy() || word.isNotEmpty()) return@post
                 val conn = currentInputConnection ?: return@post
                 if (conn.getTextBeforeCursor(SENTENCE_CHARS, 0)?.toString() != all) return@post
                 // One clear mistake away from the end is fixed, as it would have been while typing on.
-                val sure = fixes.filter { it.sure && it.index < spans.size - 1 && fixBack }.maxByOrNull { it.gain }
+                val sure = fixes.filter { it.sure && (it.index < spans.size - 1 || ended) && fixBack }.maxByOrNull { it.gain }
                 if (sure != null) {
                     val span = spans[sure.index]
                     fixEarlier(all.substring(span.start), sure.from, sure.to, sure.why)

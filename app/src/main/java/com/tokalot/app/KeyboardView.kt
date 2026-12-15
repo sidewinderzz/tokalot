@@ -369,7 +369,9 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     /** The keys' height against the usual (Settings' keyboard height, 0.8-1.3). */
     /** True while a word is being typed (space is then the likely next key, see [KeyboardPage.keyAt]). */
     var wordInProgress: () -> Boolean = { false }
-    private fun spaceReach() = if (wordInProgress()) Layouts.SPACE_REACH else Layouts.SPACE_REACH_IDLE
+    /** True right after a space typed on the space bar (or put in by the keyboard): a letter comes next, never a space. */
+    var afterSpace: () -> Boolean = { false }
+    private fun spaceReach() = if (wordInProgress()) Layouts.SPACE_REACH else if (afterSpace()) 0f else Layouts.SPACE_REACH_IDLE
     /**
      * Whether this letter, touched low enough to be in the space bar's reach, is what was meant after all: it
      * carries the word being typed on into a common word, and the word so far isn't one ("sou" + n is "sounds").

@@ -15,11 +15,11 @@ object B {
         KeyboardWords.load(it, File("$A/en_US_extra.txt").bufferedReader(), File("$A/en_US_chat.txt").bufferedReader()) }
         .also { w -> if (System.getProperty("nopairs") == null) GZIPInputStream(File("$A/en_US_pairs.txt.gz").inputStream()).bufferedReader().use { w.addPairs(it) } }
     var model: SentenceModel? = null
-    val ac = Autocorrect(words)
+    val ac = Autocorrect(words).also { a -> if (System.getProperty("actrace") != null) a.trace = { println("        " + it) } }
     var retro = false
     val decoder by lazy { TapDecoder(words, model!!, ac).also { d -> if (System.getProperty("trace") != null) d.trace = { println("        " + it) }; System.getProperty("dsure")?.let { d.sure = it.toFloat() } } }
     val useDecoder get() = System.getProperty("decoder") != null
-    val check by lazy { SentenceCheck(words, model!!, ac).also { c -> System.getProperty("sure")?.let { c.sure = it.toFloat() }; System.getProperty("hint")?.let { c.hint = it.toFloat() } } }
+    val check by lazy { SentenceCheck(words, model!!, ac).also { c -> if (System.getProperty("ctrace") != null) c.trace = { println("        " + it) }; System.getProperty("sure")?.let { c.sure = it.toFloat() }; System.getProperty("hint")?.let { c.hint = it.toFloat() } } }
     fun gauss(rnd: Random): Float { var u = 0.0; var v = 0.0; while (u == 0.0) u = rnd.nextDouble(); while (v == 0.0) v = rnd.nextDouble(); return (Math.sqrt(-2.0 * Math.log(u)) * Math.cos(2 * Math.PI * v)).toFloat() }
     fun sloppy(word: String, sigma: Float, rnd: Random): Triple<String, FloatArray, FloatArray> {
         val centers = Qwerty.centers
@@ -64,14 +64,17 @@ fun main(args: Array<String>) {
                 var e = 0f; var c = left; for (x in exp) { e += m.after(c).logProb(x) ?: 0f; c = c + x }
                 println(String.format("%-40s own %.1f exp %.1f | rest after merged %.1f, after expanded %.1f  d=%.1f", args[i + 1], own, e, fol(left + ws[at]), fol(left + exp), fol(left + exp) - fol(left + ws[at]))); i += 4 }
             "realswipe" -> { realSwipe(args[i + 1]); i += 2 }
+            "real" -> { Real.run(args[i + 1], args[i + 2], args[i + 3].toInt(), args[i + 4].toInt()); i += 5 }
             "swipe" -> { swipe(args[i + 1], args[i + 2].toFloat(), args[i + 3].toFloat(), args[i + 4].toInt(), args[i + 5].toInt()); i += 6 }
             "lp" -> { val c = args[i + 1].split(' ').filter { it.isNotEmpty() }; val n = B.model!!.after(c)
                 println(args[i + 1] + " | " + args[i + 2].split(',').joinToString { "$it ${n.logProb(it)}" } + " | top " + n.top(8)); i += 3 }
+            "eos" -> { for (c in args[i + 1].split('|')) { val n = B.model!!.after(c.trim().split(' ').filter { it.isNotEmpty() }); println("${c.trim()} . ${n.endLogProb()}") }; i += 2 }
             "twins" -> { twins(args[i + 1]); i += 2 }
             "live" -> { live(args[i + 1], args[i + 2].toFloat(), args[i + 3].toInt()); i += 4 }
             "dec" -> { dec(args[i + 1]); i += 2 }
             "c" -> { val ws = args[i + 1].split(' ').map { SentenceCheck.Typed(it) }; println(args[i + 1] + " => " + B.check.check(ws, 0, true).joinToString { "${it.from}->${it.to} (${"%.1f".format(it.gain)}${if (it.sure) " sure" else ""})" }); i += 2 }
-            "t" -> { val p = args[i + 1].split(' '); val r = B.suggest(p.last(), p.dropLast(1), null, null, false); println("${args[i + 1]} -> ${r.correction ?: "."} bar=${r.shown}"); i += 2 }
+            "p" -> { for (w in args[i + 1].split(',')) println("$w: " + B.words.formsOf(KeyboardWords.key(w)).joinToString { B.words.form(it) + " " + B.words.prob(it) }); i += 2 }
+            "t" -> { val p = args[i + 1].split(' '); val r = B.suggest(p.last(), p.dropLast(1), null, null, p.size == 1 && p[0][0].isUpperCase()); println("${args[i + 1]} -> ${r.correction ?: "."} bar=${r.shown}"); i += 2 }
             else -> { println("?? ${args[i]}"); i++ }
         }
     }
@@ -361,6 +364,7 @@ fun live(file: String, sigma: Float, seed: Int) {
                     if (onBar && k < bar) bar = k
                     if (picked && k < pick) pick = k
                     if (r.correction != null && !picked && !target.startsWith(r.correction!!, true)) { pickWrong++; val key = "${typed.take(k)}>${r.correction} ($target)"; wrongEx[key] = (wrongEx[key] ?: 0) + 1 }
+                    if (System.getProperty("show2") != null && k == 2 && !onBar) println("   2: ${ctx.takeLast(3).joinToString(" ")} [${typed.take(k)}] want $target bar=${r.shown}")
                     if (shown < show && k == 3 && !onBar) { shown++; println("   ${ctx.takeLast(4).joinToString(" ")} [${typed.take(k)}] want $target bar=${r.shown}") }
                 }
                 toBar += bar; toPick += pick
@@ -424,7 +428,9 @@ fun expand(wordFile: String, ctxFile: String, per: Int) {
 
 // its/it's, were/we're, well/we'll, lets/let's: each written right must stay, each swapped must be put back
 fun twins(file: String) {
-    val pairs = mapOf("its" to "it's", "it's" to "its", "were" to "we're", "we're" to "were", "well" to "we'll", "we'll" to "well")
+    val pairs = listOf("its" to "it's", "were" to "we're", "well" to "we'll", "ill" to "i'll", "id" to "i'd", "lets" to "let's",
+        "shed" to "she'd", "hell" to "he'll", "shell" to "she'll", "wed" to "we'd", "cant" to "can't", "wont" to "won't")
+        .flatMap { (a, b) -> listOf(a to b, b to a) }.toMap()
     var n = 0; var kept = 0; var brokeSure = 0; var brokeHint = 0; var fixed = 0; var offered = 0; var missed = 0
     val bad = ArrayList<String>(); val miss = ArrayList<String>()
     for (line in File(file).readLines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }) {

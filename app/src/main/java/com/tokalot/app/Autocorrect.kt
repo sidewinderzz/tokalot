@@ -67,6 +67,10 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
      * style, and they haven't shown they write that way in it (see [AppStyle]).
      */
     var formal = false
+    /** The word being worked out starts a sentence (its capital was put there by the keyboard). */
+    private var atStart = false
+    /** For the test bench: what [choose] weighed. */
+    var trace: ((String) -> Unit)? = null
     /** Why [choose] picked what it did, for the last search (see [Result.why]). */
     private var reason: String? = null
 
@@ -199,14 +203,47 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         const val FAR_AHEAD = 3.5f
         const val COMPLETE_SLACK = 2.5f
 
+        /** The most a slip costs for two typed letters, except a letter left out ([budget] reaches that too). */
+        const val TWO_LETTERS = 0.6f
+        /** How common a word must be for its spelling without the final g to be read as it ("goin" for "going"). */
+        private const val DROPPED_G = 100
+
         fun budget(n: Int) = when {
             n <= 1 -> 0f
-            n == 2 -> 0.6f
+            // Two letters also reach a word with one left out ("ar" is "are", "cn" is "can"), but only that: see [reaches].
+            n == 2 -> 0.95f
             n == 3 -> 1.0f
             n == 4 -> 1.45f
             n <= 6 -> 1.9f
             else -> 2.4f
         }
+
+        /** A name or an abbreviation ("Jack", "NASA"): capitalised, and not "I" or one of its short forms ("I'm", "I'll"). */
+        fun named(form: String) = form.isNotEmpty() && form[0].isUpperCase() && form != "I" && !form.startsWith("I'")
+
+        /** What comes after the apostrophe of a short form ("don't", "I'm", "she'll", "John's"). */
+        val TAILS = setOf("s", "m", "d", "ll", "re", "ve", "t")
+        /** A word without the apostrophe that was typed ("on" for "O'm"): the apostrophe was meant, so this costs as much as a slip and a half. */
+        const val APOS_LOST = 1.5f
+        /** One with a different ending after it ("she'd" for "she's"). */
+        const val APOS_OTHER = 0.6f
+        /** A short form with the ending that was typed needs this much less of a score to go in ("sge'd" is "she'd"). */
+        const val APOS_EASE = 2f
+        /** A word rarer than this, typed, can still be a slip for a word with one letter more ("py" is "pay"). */
+        const val RARE_WORD = 70
+        /**
+         * An abbreviation or a short name typed in lower case ("fp", "bea") is only put in as one ("FP", "Bea") when
+         * the sentence makes it at least this likely (natural log): otherwise it is more likely a slip.
+         */
+        const val NAME_LP = -13f
+        /**
+         * "lets" is "let's" where the sentence expects someone to do something next ("so lets go", "ok lets eat"), the
+         * way it expects "I", "we" or "you" there, at least this much (natural log). After someone ("my boss lets me
+         * leave", "this app lets you") it doesn't, and "lets" stays.
+         */
+        const val SUBJECT_LP = -4f
+        /** At the start of a sentence these are always the short form ("Ill be there" is "I'll be there"). */
+        val START_SHORT = mapOf("ill" to "I'll", "id" to "I'd", "lets" to "let's")
 
         /** Typing that autocorrect leaves alone whatever it looks like. */
         fun leaveAlone(typed: String): Boolean =
@@ -248,7 +285,8 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         // A capital the keyboard added says nothing about the word: "Mich" at the start of a sentence is "much"
         // mistyped, not the name, and is worked out in lower case.
         if (autoCap && typed[0].isUpperCase() && typed.drop(1).none { it.isUpperCase() }) {
-            val r = suggest(typed.lowercase(), prev, xs, ys, auto, prev2 = prev2, next = next)
+            atStart = true
+            val r = try { suggest(typed.lowercase(), prev, xs, ys, auto, prev2 = prev2, next = next) } finally { atStart = false }
             fun cap(w: String) = if (w.drop(1).any { it.isUpperCase() }) w else w.replaceFirstChar { it.uppercaseChar() }
             val shown = r.shown.map { cap(it) }
             // "i" to "I" is no change once the capital is back: the word is simply right.
@@ -306,6 +344,21 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         } else if (k.isNotEmpty()) {
             for (id in exact) keep(cands, id, 0f, true)
         }
+        // An apostrophe that was typed was meant: "O'm" is "I'm" with a slip, not "on"; "she'a" is "she's", not "she".
+        val cut = typed.lastIndexOf('\'')
+        if (cut > 0) {
+            val tail = typed.substring(cut + 1).lowercase()
+            for (c in cands.values) {
+                val f = words.form(c.id)
+                val at = f.lastIndexOf('\'')
+                val extra = when {
+                    at < 0 -> APOS_LOST
+                    tail in TAILS && !f.substring(at + 1).equals(tail, ignoreCase = true) -> APOS_OTHER
+                    else -> 0f
+                }
+                if (extra > 0f) { c.cost += extra; c.whole = c.whole?.plus(extra) }
+            }
+        }
         for (c in cands.values) {
             c.score = score(c.id, c.cost, prev, typed, prev2)
             c.wholeScore = c.whole?.let { score(c.id, it, prev, typed, prev2) } ?: Float.NEGATIVE_INFINITY
@@ -323,7 +376,7 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         // what reading the letters that way costs). From three letters on the letters themselves say more, and
         // the usual order, which also knows the words the model doesn't, does better.
         val expected = next?.takeIf { typed.length <= LIVE_LEAD }?.let { n ->
-            offer.mapNotNull { c -> n.logProb(words.form(c.id))?.let { c to it - LIVE_EDIT * (c.whole ?: c.start) } }
+            offer.mapNotNull { c -> n.logProb(words.form(c.id))?.let { c to it - LIVE_EDIT * reading(c, lowerTyped) } }
                 .filter { !words.form(it.first.id).equals(typed, ignoreCase = true) && (pickForm == null || KeyboardWords.key(words.form(it.first.id)) != KeyboardWords.key(pickForm)) }
                 // The model spells without apostrophes: of "questions" and "question's" it means the commoner one.
                 .groupBy { KeyboardWords.key(words.form(it.first.id)) }.values.map { same -> same.maxByOrNull { words.prob(it.first.id) }!! }
@@ -456,6 +509,18 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         return words.formsOf(KeyboardWords.key(word)).none { words.offensive(it) && words.form(it).lowercase() == lower }
     }
 
+    /** Whether [c] is near enough to [typed] to put in: two letters reach further only for a word with a letter more ("ar" for "are", not "ag" for "at"). */
+    private fun reaches(c: Cand, typed: String): Boolean =
+        typed.length != 2 || c.whole!! <= TWO_LETTERS || words.form(c.id).length > typed.length
+
+    /**
+     * What reading the letters typed so far as the start of [c] costs: nothing for a word that starts with them,
+     * even when it is also within reach as a whole word with a letter left out ("ar" is the start of "around" and
+     * "are" short of a letter); otherwise what it costs as the whole word, or as the start of one.
+     */
+    private fun reading(c: Cand, lowerTyped: String): Float =
+        if (words.form(c.id).lowercase().startsWith(lowerTyped)) c.start else c.whole ?: c.start
+
     private fun keep(m: LinkedHashMap<Int, Cand>, id: Int, cost: Float, complete: Boolean) {
         val c = m.getOrPut(id) { Cand(id, cost, null) }
         if (cost < c.cost) c.cost = cost
@@ -467,7 +532,7 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         var s = words.prob(id) / 16f - EDIT * cost
         // A name offered for something typed in lower case ("Jack" for "hack") needs to be clearly better,
         // an abbreviation ("UE" for "ur") more so.
-        if (typed.isNotEmpty() && typed[0].isLowerCase() && form[0].isUpperCase() && !form.equals(typed, ignoreCase = true)) {
+        if (typed.isNotEmpty() && typed[0].isLowerCase() && named(form) && !form.equals(typed, ignoreCase = true)) {
             s -= if (form.length > 1 && form.all { !it.isLetter() || it.isUpperCase() }) 3.5f else 1.5f
         }
         val h = history
@@ -545,11 +610,20 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
             val typedProb = words.prob(typedForm)
             // An apostrophe that was typed was meant ("time's" isn't "times").
             if (typed.contains('\'')) return null
+            // "Ill", "Id" and "Lets" don't start a message: "I'll", "I'd" and "Let's" do.
+            if (atStart && prev == null) START_SHORT[lowerTyped]?.let { reason = Why.SPELLING; return it }
+            if (lowerTyped == "lets") next?.let { n ->
+                val subject = listOf("i", "we", "you", "they").maxOf { n.logProb(it) ?: -20f }
+                if (subject >= SUBJECT_LP) { reason = Why.SENTENCE; return "let's" }
+            }
             // A real word the user says in dictations is theirs, however rare the list has it.
             if ((spoken?.count(typed) ?: 0) >= 2) return null
-            val best = whole.filter { it.id != typedForm && it.whole!! <= 0.65f }.maxByOrNull { it.wholeScore } ?: return null
+            // A word the list barely has may be a common one with a letter left out ("py" for "pay").
+            val reach = if (typedProb < RARE_WORD) 1.0f else if (typed.length == 2) TWO_LETTERS else 0.65f
+            val best = whole.filter { it.id != typedForm && it.whole!! <= reach }.maxByOrNull { it.wholeScore } ?: return null
             // Saying the other word a lot is no reason to swap a real word for it; only what came before is.
             val lead = best.wholeScore - (typedScore ?: 0f) - max(0f, said(best.id) - said(typedForm))
+            trace?.invoke("real word $typed ($typedProb, ${"%.2f".format(typedScore)}): best ${words.form(best.id)} cost=${"%.2f".format(best.whole)} score=${"%.2f".format(best.wholeScore)} lead=${"%.2f".format(lead)}")
             val supported = prev != null && context(prev, words.form(best.id), prev2) > context(prev, words.form(typedForm), prev2)
             reason = if (supported) Why.SENTENCE else Why.SLIP
             return if (lead >= swapLead && (typedProb < 90 || supported && typedProb < 140)) words.form(best.id) else null
@@ -561,7 +635,7 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         }
         // An apostrophe that was typed stays, when the word before it is one ("time's", "minute's").
         val cut = typed.lastIndexOf('\'')
-        if (cut > 0 && typed.length - cut <= 3 && words.probOf(typed.substring(0, cut)) > 0 &&
+        if (cut > 0 && typed.length - cut <= 3 && typed.substring(0, cut).let { stem -> words.formsOf(KeyboardWords.key(stem)).any { words.form(it) == stem && words.prob(it) > 0 } } &&
             words.formsOf(KeyboardWords.key(typed)).none { words.form(it).equals(typed, ignoreCase = true) } &&
             typed.substring(cut + 1).lowercase() in POSSESSIVE) return null
         // Not a word as typed. The same letters with an apostrophe or accent (don't, I'm, café) win outright.
@@ -576,11 +650,13 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
             return words.form((lower ?: plain.maxByOrNull { it.wholeScore }!!).id)
         }
         val others = whole.filter { it !in same }
-        val bestOther = others.maxByOrNull { it.wholeScore }?.takeIf { it.whole!! <= budget(typed.length) }
+        val bestOther = others.filter { reaches(it, typed) }.maxByOrNull { it.wholeScore }?.takeIf { it.whole!! <= budget(typed.length) }
+        trace?.invoke("choose $typed: " + whole.sortedByDescending { it.wholeScore }.take(6).joinToString { "${words.form(it.id)} cost=${"%.2f".format(it.whole)} score=${"%.2f".format(it.wholeScore)}" } +
+            " | same=${same.map { words.form(it.id) }} best=${bestOther?.let { words.form(it.id) }}")
         // Only a name or abbreviation has these letters ("Toyota", "Mich", "NAD"): it wins unless an ordinary
         // word close by is far likelier ("much", "and").
         val name = same.maxByOrNull { it.wholeScore }
-        if (name != null && (bestOther == null || name.wholeScore + NAME_EDGE >= bestOther.wholeScore)) { reason = Why.NAME; return words.form(name.id) }
+        if (name != null && (bestOther == null || name.wholeScore + NAME_EDGE >= bestOther.wholeScore) && likely(words.form(name.id), typed, prev)) { reason = Why.NAME; return words.form(name.id) }
         // Two words run together.
         val split = split(typed, prev)
         // When a slip onto the next key explains the typing ("doon" is "soon", "areive" is "arrive"), only a pair
@@ -602,7 +678,8 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
             if (completeMin >= 0f || typed.length < 2 || !typed.all { it.isLetter() } || typed.drop(1).any { it.isUpperCase() }) return null
             val ends = cands.filter { c ->
                 val f = words.form(c.id)
-                c.whole == null && f.length > typed.length && f[0].isLowerCase() && (f.startsWith(lowerTyped) || c.start > 0f) && words.prob(c.id) >= COMPLETE_PROB && !words.offensive(c.id)
+                // Two letters with a slip in them are too little to finish a word from ("i sent the fp" isn't "following").
+                c.whole == null && f.length > typed.length && f[0].isLowerCase() && (f.startsWith(lowerTyped) || c.start > 0f && typed.length >= 3) && words.prob(c.id) >= COMPLETE_PROB && !words.offensive(c.id)
             }.mapNotNull { c -> n.logProb(words.form(c.id))?.let { words.form(c.id) to it - LIVE_EDIT * c.start } }.sortedByDescending { it.second }
             val top = ends.firstOrNull() ?: return null
             val lead = top.second - (ends.getOrNull(1)?.second ?: -20f)
@@ -628,7 +705,10 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
             }
         }
         // A likely slip onto a common word, and never a lower-case word into a name or an abbreviation ("jk" isn't "HK").
-        val near = best.whole!! <= closeEnough && best.wholeScore >= CLOSE_SCORE && !(typed[0].isLowerCase() && form[0].isUpperCase())
+        // A short form with the ending that was typed ("sge'd" and "she'd") is the word unless something is far likelier.
+        val tail = typed.lastIndexOf('\'').let { if (it > 0) typed.substring(it + 1).lowercase() else null }
+        val keepsTail = tail != null && tail in TAILS && form.lowercase().endsWith("'$tail")
+        val near = best.whole!! <= closeEnough && best.wholeScore >= CLOSE_SCORE - (if (keepsTail) APOS_EASE else 0f) && !(typed[0].isLowerCase() && named(form))
         // Said to be the sentence's doing when the model's lift is what carried it over the line.
         val lifted = prev != null && (next?.lift(form) ?: 0f) * LIFT >= 1.5f
         reason = if (lifted && !near) Why.SENTENCE else if (best.whole!! <= 1.05f) Why.SLIP else null
@@ -636,7 +716,7 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         // low on frequency alone (two slips, a middling word) is still the reading. Lower case only, never into a name.
         // Other forms of the same word ("separated", "separates") are not rivals.
         val bestKey = KeyboardWords.key(form)
-        val clear = typed.length >= CLEAR_LENGTH && typed.all { it.isLowerCase() } && form[0].isLowerCase() &&
+        val clear = typed.length >= CLEAR_LENGTH && typed.all { it.isLowerCase() || it == '\'' } && !named(form) &&
             best.wholeScore >= CLEAR_SCORE &&
             others.all { it === best || KeyboardWords.key(words.form(it.id)).startsWith(bestKey) || best.wholeScore - it.wholeScore >= CLEAR_LEAD }
         return if (near || clear || best.wholeScore >= sureEnough) form else finished() ?: led(typed, typedForm)
@@ -656,6 +736,18 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
             if (w[0] == typed[0] && oneOff(typed, w)) { reason = Why.SENTENCE; return usualForm(w) ?: continue }
         }
         return null
+    }
+
+    /**
+     * Whether [form], an abbreviation or a short name with the letters of [typed] (typed in lower case), is likely
+     * enough here to be meant: "the ceo" is the CEO, but "we'll need fp" is a slip, not FP.
+     */
+    private fun likely(form: String, typed: String, prev: String?): Boolean {
+        val n = next ?: return true
+        if (prev == null || typed.any { it.isUpperCase() }) return true
+        val abbreviation = form.length > 1 && form.all { !it.isLetter() || it.isUpperCase() }
+        if (!abbreviation && form.length > 3) return true
+        return (n.logProb(form.lowercase()) ?: return false) >= NAME_LP
     }
 
     /** One letter changed, added or left out. */
@@ -688,7 +780,10 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
             if (prev != null) s += 0.5f * max(0f, context(prev, l))
             if (best == null || s > best!!.second) best = Triple("$l $r", s, together > 0f)
         }
+        // "goin", "doin": the g of -ing left off, not a word and "in".
+        val dropped = typed.endsWith("in", ignoreCase = true) && words.probOf(typed.lowercase() + "g") >= DROPPED_G
         for (i in 1 until typed.length) {
+            if (dropped && i == typed.length - 2) continue
             consider(typed.substring(0, i), typed.substring(i), SPLIT)
             if (i < typed.length - 1 && typed[i].lowercaseChar() in SPACE_ROW) consider(typed.substring(0, i), typed.substring(i + 1), if (typed[i].lowercaseChar() in SPACE_KEYS) SPLIT else SPLIT + 2.5f)
         }
@@ -702,7 +797,8 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         // As typed, or what it stands for without its apostrophe or capital ("dont" is "don't", "i" is "I").
         val id = words.formsOf(KeyboardWords.key(part)).filter { (words.form(it).lowercase() == lower || words.form(it).contains('\'') && part.length > 2 || words.form(it) == "I") && !words.offensive(it) }
             .maxByOrNull { words.prob(it) } ?: return null
-        val need = if (part.length <= 2) 170 else 120
+        // Two letters: "if", "so", "go", "up", "ok" too ("ifthe"); "goin" is kept from "go in" in [split].
+        val need = if (part.length <= 2) 145 else 120
         return if (words.prob(id) >= need) words.form(id) else null
     }
 
@@ -728,11 +824,11 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
                 val row = rows[depth + 1]
                 path[depth] = c
                 val before = if (depth > 0) path[depth - 1] else '\u0000'
-                row[0] = prev[0] + costs.delete(c, before)
+                row[0] = prev[0] + costs.delete(c, before, 0)
                 var best = row[0]
                 for (j in 1..n) {
                     var v = prev[j - 1] + costs.substitute(j - 1, c)
-                    v = min(v, prev[j] + costs.delete(c, before))
+                    v = min(v, prev[j] + costs.delete(c, before, j))
                     v = min(v, row[j - 1] + costs.insert(j - 1))
                     if (j > 1 && depth > 0 && c == k[j - 2] && before == k[j - 1] && c != before) {
                         v = min(v, rows[depth - 1][j - 2] + TRANSPOSE)
@@ -774,11 +870,20 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
             return if (i == k.length - 1) INS + 0.1f else INS
         }
 
-        /** The word has [c] (after [before]) but it wasn't typed: cheap for a doubled letter or a hyphen. */
-        fun delete(c: Char, before: Char): Float = when {
+        /**
+         * The word has [c] (after [before]) but it wasn't typed, with [typed] letters typed so far: cheap for a doubled
+         * letter or a hyphen, and for the g of "-ing" typed as "-in" ("goin", "comin") or of "ngth" ("lenth").
+         */
+        fun delete(c: Char, before: Char, typed: Int): Float = when {
             c == '-' || c == '.' -> 0.3f
             c == before -> 0.35f
+            c == 'g' && before == 'n' && droppedG(typed) -> 0.4f
             else -> DEL
+        }
+
+        private fun droppedG(typed: Int): Boolean {
+            if (typed < 2 || k[typed - 1] != 'n') return false
+            return if (typed == k.length) k[typed - 2] == 'i' else k[typed] == 't'
         }
 
         private fun touch(i: Int): Pair<Float, Float>? {

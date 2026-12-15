@@ -129,16 +129,48 @@ class NextWordModel private constructor(
 
     /** How likely each word is to come next, as natural-log probabilities indexed by token. */
     fun logProbs(s: State, out: FloatArray = FloatArray(vocab)): FloatArray {
+        val logZ = scores(s, out)
+        for (t in 0 until vocab) out[t] -= logZ
+        return out
+    }
+
+    /**
+     * Every word's score after [s], in [out], before they are made probabilities; returns what is taken off a
+     * score to make it one (the log of all of them, exponentiated and summed). The costly part of the model: a pass
+     * over the whole vocabulary.
+     */
+    fun scores(s: State, out: FloatArray): Float {
         val hs = quantize(s.h, dim)
         dot(emb, embScale, xq, hs, out, vocab, dim, false)
         var best = Float.NEGATIVE_INFINITY
         for (t in 0 until vocab) { out[t] += outBias[t]; if (out[t] > best) best = out[t] }
         var sum = 0.0
         for (t in 0 until vocab) sum += exp((out[t] - best).toDouble())
-        val logZ = best + ln(sum).toFloat()
-        for (t in 0 until vocab) out[t] -= logZ
-        return out
+        return best + ln(sum).toFloat()
     }
+
+    /** What [s] says, rounded the way the model reads it, kept apart so one word's [score] can be had later. */
+    class Out internal constructor(val q: IntArray, val scale: Float)
+    fun out(s: State): Out { val hs = quantize(s.h, dim); return Out(xq.copyOf(dim), hs) }
+
+    /** The score of token [t] after the state [o] came from, worked out exactly as [scores] does: one row, not the whole vocabulary. Safe from any thread. */
+    fun score(t: Int, o: Out): Float {
+        val x = o.q
+        var acc = 0
+        var at = t * dim
+        var c = 0
+        val end = at + dim
+        while (at + 3 < end) {
+            acc += emb[at] * x[c] + emb[at + 1] * x[c + 1] + emb[at + 2] * x[c + 2] + emb[at + 3] * x[c + 3]
+            at += 4; c += 4
+        }
+        while (at < end) { acc += emb[at] * x[c]; at++; c++ }
+        val v = acc * (embScale[t] * o.scale)
+        return v + outBias[t]
+    }
+
+    /** How many tokens there are, the three marks included. */
+    val tokens get() = vocab
 
     /** The [n] likeliest next words (never the unknown or end marks). */
     fun top(lp: FloatArray, n: Int): List<String> {

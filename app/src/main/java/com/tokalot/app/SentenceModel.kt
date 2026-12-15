@@ -19,10 +19,21 @@ class SentenceModel(val net: NextWordModel, usualBytes: ByteArray?) {
     /** Per token: the natural log of how likely the model finds the word with no context at all. */
     private val usual: FloatArray? = usualBytes?.takeIf { it.size == net.size + 3 }?.let { b -> FloatArray(b.size) { -(b[it].toInt() and 0xff) / USUAL_STEP } }
 
-    private class Kept(val state: NextWordModel.State, var lp: FloatArray?)
+    /**
+     * Where the model stands after a context. Most keep only that and [logZ], from which any one word's
+     * probability is quick to work out again ([NextWordModel.score]); the full list ([lp], about 95 kB) is kept
+     * for the few contexts the bar asks for its likeliest words.
+     */
+    internal class Kept(val state: NextWordModel.State) {
+        var logZ = Float.NaN
+        var out: NextWordModel.Out? = null
+        @Volatile var lp: FloatArray? = null
+    }
     private val cache = object : LinkedHashMap<String, Kept>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Kept>?) = size > KEEP
     }
+    /** The contexts that have their full list, oldest first. */
+    private val withList = ArrayDeque<Kept>()
 
     companion object {
         /** [usual] is stored one byte a word: minus the log, times this. */
@@ -31,9 +42,13 @@ class SentenceModel(val net: NextWordModel, usualBytes: ByteArray?) {
         const val MAX_WORDS = 24
         /** A context at least this long may go on from where the model already stands in the same words (see [entry]). */
         const val CARRY = 12
-        private const val KEEP = 160
+        /**
+         * How many contexts are kept (about 5 kB each). The second look at a sentence goes over the same few
+         * words again as each new one is typed, in many readings: kept, a reading costs nothing the second time.
+         */
+        private const val KEEP = 1024
         /** How many of the kept contexts keep their full list of next-word scores (about 95 kB each). */
-        private const val KEEP_SCORES = 64
+        private const val KEEP_SCORES = 16
 
         /**
          * The words of the sentence that ends [before] (the text before the word being typed), oldest first:
@@ -81,13 +96,30 @@ class SentenceModel(val net: NextWordModel, usualBytes: ByteArray?) {
     }
 
     /** What the model expects after [context] (the sentence so far, oldest word first; empty at its start). */
-    fun after(context: List<String>): NextWords {
+    fun after(context: List<String>): NextWords = after(context, true)
+
+    /** [remember]: a context being typed, which a long sentence goes on from (see [entry]); not one only tried. */
+    private fun after(context: List<String>, remember: Boolean): NextWords {
         val ctx = if (context.size > MAX_WORDS) context.subList(context.size - MAX_WORDS, context.size) else context
         val keys = ctx.map { KeyboardWords.key(it) }
         val e = entry(ctx, keys, keys.size)
-        if (keys.size >= CARRY) latest = Latest(keys, e)
-        val lp = e.lp ?: net.logProbs(e.state).also { e.lp = it; trim() }
-        return NextWords(this, lp, e.state)
+        if (remember && keys.size >= CARRY) latest = Latest(keys, e)
+        if (e.logZ.isNaN()) { e.out = net.out(e.state); list(e); scored++ }
+        return NextWords(this, e, keys)
+    }
+
+    /** Every word's log probability after [e]'s context, kept for the newest few (a new list each time: a reader may still hold an old one). */
+    private fun listed(e: Kept): FloatArray = e.lp ?: list(e)
+
+    private fun list(e: Kept): FloatArray {
+        val lp = FloatArray(net.tokens)
+        val logZ = net.scores(e.state, lp)
+        for (t in lp.indices) lp[t] -= logZ
+        e.logZ = logZ
+        e.lp = lp
+        withList.addLast(e)
+        while (withList.size > KEEP_SCORES) withList.removeFirst().lp = null
+        return lp
     }
 
     /** The last long context worked out: its words (as keys) and where the model stood after them. */
@@ -95,6 +127,9 @@ class SentenceModel(val net: NextWordModel, usualBytes: ByteArray?) {
     private var latest: Latest? = null
     /** How many words the model has read in all: what a long sentence costs shows here (see the tests). */
     var steps = 0
+        private set
+    /** How many times the scores for every next word were worked out: the costly part of a step. */
+    var scored = 0
         private set
 
     /** The model after the first [n] of [ctx] ([keys]: the same words as keys). */
@@ -108,7 +143,7 @@ class SentenceModel(val net: NextWordModel, usualBytes: ByteArray?) {
             if (n >= CARRY && endsWith(l.keys, keys, n)) return l.kept.also { cache[key] = it }
         }
         val state = if (n == 0) net.start() else entry(ctx, keys, n - 1).state.copy().also { net.step(it, net.token(ctx[n - 1])); steps++ }
-        return Kept(state, null).also { cache[key] = it }
+        return Kept(state).also { cache[key] = it }
     }
 
     /** [all] ends with the first [n] of [keys]. */
@@ -119,18 +154,18 @@ class SentenceModel(val net: NextWordModel, usualBytes: ByteArray?) {
         return true
     }
 
-    private fun trim() {
-        var kept = 0
-        // Newest first: the oldest contexts give their score lists back.
-        for (e in cache.values.reversed()) if (e.lp != null && ++kept > KEEP_SCORES) e.lp = null
-    }
+    /**
+     * The model's opinion after one context ([keys]). Single words are read from it from any thread; the
+     * likeliest words ([top], [topBy]) and [then] go through the model, under the keyboard's lock.
+     */
+    class NextWords internal constructor(private val model: SentenceModel, private val kept: Kept, private val keys: List<String>) {
+        /** The natural-log probability of token [t] coming next. */
+        private fun at(t: Int): Float = kept.lp?.get(t) ?: (model.net.score(t, kept.out!!) - kept.logZ)
 
-    /** The model's opinion after one context. */
-    class NextWords internal constructor(private val model: SentenceModel, private val lp: FloatArray, private val state: NextWordModel.State) {
         /** The natural-log probability of [word] coming next, or null when the model doesn't list it. */
         fun logProb(word: String): Float? {
             val t = model.net.token(word)
-            return if (t == NextWordModel.UNK) null else lp[t]
+            return if (t == NextWordModel.UNK) null else at(t)
         }
 
         /**
@@ -141,21 +176,20 @@ class SentenceModel(val net: NextWordModel, usualBytes: ByteArray?) {
             val t = model.net.token(word)
             if (t == NextWordModel.UNK) return null
             val u = model.usual ?: return null
-            return lp[t] - u[t]
+            return at(t) - u[t]
         }
+
+        /** The natural-log probability that the sentence ends here. */
+        fun endLogProb(): Float = at(NextWordModel.EOS)
 
         /** The [n] likeliest next words, as the model spells them (lower case, no apostrophes). */
-        fun top(n: Int): List<String> = model.net.top(lp, n)
+        fun top(n: Int): List<String> = model.net.top(model.listed(kept), n)
 
         /** The [n] best next words by likelihood less [cost] (infinity leaves a word out), best first. */
-        fun topBy(n: Int, cost: (String) -> Float): List<String> = model.net.topBy(lp, n, cost)
+        fun topBy(n: Int, cost: (String) -> Float): List<String> = model.net.topBy(model.listed(kept), n, cost)
 
-        /** What the model expects once [word] has come next too. */
-        fun then(word: String): NextWords {
-            val s = state.copy()
-            model.net.step(s, model.net.token(word))
-            return NextWords(model, model.net.logProbs(s), s)
-        }
+        /** What the model expects once [word] has come next too (kept like any other context, so asked again it costs nothing). */
+        fun then(word: String): NextWords = model.after(keys + KeyboardWords.key(word), false)
     }
 
     /**

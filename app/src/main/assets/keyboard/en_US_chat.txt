@@ -6,6 +6,8 @@
 # word counts from OpenSubtitles 2018 (https://opus.nlpl.eu/OpenSubtitles2018.php).
 # This file is licensed under the Creative Commons Attribution-ShareAlike 4.0 International licence (CC BY-SA 4.0):
 # https://creativecommons.org/licenses/by-sa/4.0/ . The rest of Tokalot is under the MIT licence.
+# Left out on purpose: "cant", "haven", "id", "ill" and "lets". The counts cut "can't", "haven't", "I'd", "I'll"
+# and "let's" at the apostrophe (or caught them typed without one), so they say nothing about the plain words.
 #   word<TAB>probability
 you	190
 what	176
@@ -115,7 +117,6 @@ door	143
 fuck	131
 pretty	143
 bit	143
-haven	139
 guess	143
 tomorrow	143
 matter	143
@@ -578,7 +579,6 @@ sooner	120
 ears	120
 exciting	120
 regret	120
-ill	120
 mood	120
 beeping	100
 yelling	120
@@ -743,7 +743,6 @@ robin	116
 gorgeous	116
 curse	116
 bastards	113
-id	116
 blows	116
 gunshot	116
 hug	116
@@ -791,7 +790,6 @@ subtitles	115
 chasing	115
 duke	115
 carol	115
-lets	115
 cruel	115
 sally	111
 behave	115
@@ -1843,7 +1841,6 @@ refrigerator	102
 moms	102
 laurel	102
 depressing	102
-cant	102
 backpack	102
 insulting	102
 sh	102

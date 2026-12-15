@@ -162,7 +162,7 @@ object Layouts {
     const val SPACE_ROW = 1.08f
     /** How far (in rows) the space bar's touch area reaches up into the keys above it while a word is being typed. */
     const val SPACE_REACH = 0.25f
-    /** The same right after a space or at the start, when a letter is the likely next key. */
+    /** The same between words (at the start, after a full stop typed without its space), when a letter is the likely next key. Right after a space there is none. */
     const val SPACE_REACH_IDLE = 0.08f
     private val ACCENTS = mapOf(
         'a' to "àáâäæãåā", 'c' to "çćč", 'e' to "èéêëēęė", 'i' to "ìíîïīį", 'n' to "ñń",

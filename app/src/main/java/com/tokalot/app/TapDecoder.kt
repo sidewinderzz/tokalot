@@ -40,6 +40,8 @@ class TapDecoder(private val words: KeyboardWords, private val model: SentenceMo
     /** For the test bench. */
     var trace: ((String) -> Unit)? = null
     var tFuzzy = 0L
+    /** For the bench: how many times the sentence model was stepped. */
+    var lmCalls = 0
     /**
      * The word list and the model are shared with the typing thread. They are only touched while holding this,
      * and it is let go between steps, so a key never waits for a whole reading.
@@ -49,7 +51,12 @@ class TapDecoder(private val words: KeyboardWords, private val model: SentenceMo
     var stop: () -> Boolean = { false }
     /** True while a key press is waiting for [lock]: the next step holds off (briefly) so the key goes first. */
     var busy: () -> Boolean = { false }
-    private inline fun <T> held(f: () -> T): T { giveWay(busy); return synchronized(lock, f) }
+    private inline fun <T> held(f: () -> T): T {
+        giveWay(busy)
+        return synchronized(lock) { val t = System.nanoTime(); try { f() } finally { longestHold = max(longestHold, System.nanoTime() - t) } }
+    }
+    /** The longest the lock was held for one step, in nanoseconds (for the bench). */
+    var longestHold = 0L
 
     companion object {
         /** Waits, a few milliseconds at most, while [busy]: a monitor isn't fair, and a reader that lets go and takes it straight back can keep a key press waiting. */
@@ -62,6 +69,10 @@ class TapDecoder(private val words: KeyboardWords, private val model: SentenceMo
         private const val EDIT = 3.0f
         /** Readings kept at each step. */
         private const val BEAM = 8
+        /** How far behind the best reading of the same taps one may be and still be read on (4 changed nothing in the bench either). */
+        private const val PRUNE = 6f
+        /** Readings kept where a piece was cut in two. */
+        private const val INNER_BEAM = 4
         /** Words tried for one stretch of taps. */
         private const val TRIES = 8
         /** A word no list knows, where it stands: this, and one more for each letter (a long one is less likely a word). */
@@ -83,11 +94,22 @@ class TapDecoder(private val words: KeyboardWords, private val model: SentenceMo
         private const val BOTH = 1.7f
         private const val BOTH_PROB = 140
         private const val JOINED = 1.3f
+        /** A space that wasn't typed at all, between two words run together ("ifthe"). */
+        private const val MISSED = 1.3f
+        /** The most a letter by itself costs read as a two-letter word ("t" for "to"). */
+        private const val LONE = 1.0f
+        /** The longest word read between two cuts in one piece. */
+        private const val MIDDLE = 4
+        /** How common a word found by splitting or joining must be: short ones very ([COMMON] and more), long ones less so ("funniest"). */
+        fun splitCommon(length: Int) = when { length <= 2 -> 140; length <= 4 -> COMMON; else -> 60 }
     }
 
     private class Tap(val c: Char, val x: Float, val y: Float, val piece: Int)
     private class Cand(val form: String, val lower: String, val cost: Float, val prob: Int)
-    private class Edge(val end: Int, val cands: List<Cand>, val extra: Float, val caseFrom: String, val piece: Int, val closes: Int)
+    /** A stretch of taps up to [end], read as one of [cands]; the next stretch starts [gap] taps on (past the space, or straight on where no space was typed). */
+    private class Edge(val end: Int, val cands: List<Cand>, val extra: Float, val caseFrom: String, val piece: Int, val closes: Int, val gap: Int = 1)
+    /** Where a piece that is no word may be two: the first word stops at [stop], the next starts at [resume] (one tap on when the letter there was the space bar). */
+    private class Cut(val stop: Int, val resume: Int, val cost: Float)
     /** A word of a reading: what it cost to read the taps that way, and the pieces it [closes] (the last one, or -1 inside a split). */
     private class Item(val word: String, val lower: String, val prob: Int, val local: Float, val piece: Int, val closes: Int)
     private inner class Hyp(val parent: Hyp?, val item: Item?, val score: Float, private val before: List<String>) {
@@ -95,13 +117,13 @@ class TapDecoder(private val words: KeyboardWords, private val model: SentenceMo
         val lower get() = item?.lower ?: ""
         fun items(): List<Item> { val out = ArrayList<Item>(); var h: Hyp? = this; while (h?.parent != null) { out += h.item!!; h = h.parent }; out.reverse(); return out }
         // Through the model's own memory of sentences: the next reading starts with most of the same words.
-        val lm: SentenceModel.NextWords by lazy { held { model.after(before + list().map { it.lowercase() }) } }
+        val lm: SentenceModel.NextWords by lazy { lmCalls++; held { model.after(before + list().map { it.lowercase() }) } }
         fun list(): List<String> { val out = ArrayList<String>(); var h: Hyp? = this; while (h?.parent != null) { out += h.word; h = h.parent }; out.reverse(); return out }
         fun key(): String { val sb = StringBuilder(); var h: Hyp? = this; while (h?.parent != null) { sb.append(h.lower).append(' '); h = h.parent }; return sb.toString() }
     }
 
     private val cache = object : LinkedHashMap<String, List<Cand>>(64, 0.75f, true) {
-        override fun removeEldestEntry(e: MutableMap.MutableEntry<String, List<Cand>>?) = size > 96
+        override fun removeEldestEntry(e: MutableMap.MutableEntry<String, List<Cand>>?) = size > 1024
     }
 
     /**
@@ -127,13 +149,15 @@ class TapDecoder(private val words: KeyboardWords, private val model: SentenceMo
         val total = taps.size
         fun wordy(i: Int) = pieces[i].typed.all { it.isLetter() }
         fun isWord(s: String) = max(words.probOf(s), words.probOf(s.lowercase())) >= 0
+        // As typed: "bea" is no word, though "Bea" is a name.
+        fun asTyped(s: String) = words.idOf(s) >= 0 || words.idOf(s.lowercase()) >= 0
 
         // Where a word may end: at each space tap, at the end, and at a c v b n m inside a piece that is no word.
         val splitAt = BooleanArray(total)
         held {
             for (i in 0 until n) {
                 val p = pieces[i]
-                if (locked[i] || p.typed.length < 4 || !wordy(i) || isWord(p.typed) || isWord(p.shown)) continue
+                if (locked[i] || p.typed.length < 3 || !wordy(i) || asTyped(p.typed)) continue
                 for (j in 1 until p.typed.length - 1) if (p.typed[j].lowercaseChar() in KeyboardLearn.OVER_SPACE) splitAt[start[i] + j] = true
             }
         }
@@ -142,28 +166,40 @@ class TapDecoder(private val words: KeyboardWords, private val model: SentenceMo
         val edges = HashMap<Int, MutableList<Edge>>()
         fun add(from: Int, e: Edge) { if (e.cands.isNotEmpty()) edges.getOrPut(from) { ArrayList() } += e }
         val shownCost = FloatArray(n)
+        // Each look in the word list takes the lock for itself (see [cands]): a long piece is split many ways.
         for (i in 0 until n) {
             if (stop()) return null
-            held { run piece@{
             val p = pieces[i]
             val low = p.shown.lowercase()
             // The piece as it stands, and (not for the last one, or one that is locked) what else its taps could be.
             val others = if (locked[i] || !wordy(i)) emptyList() else cands(p.typed, taps, start[i], end[i], null, null)
             shownCost[i] = others.firstOrNull { it.lower == low }?.cost ?: 0f
-            val asShown = Cand(p.shown, low, shownCost[i], max(words.probOf(p.shown), words.probOf(low)))
+            val asShown = held { Cand(p.shown, low, shownCost[i], max(words.probOf(p.shown), words.probOf(low))) }
             // The last piece has nothing after it yet, and autocorrect has had its say: only a piece that is no word gets another.
-            val plain = if (locked[i] || i == n - 1 && isWord(p.shown)) listOf(asShown) else listOf(asShown) + others.filter { it.lower != low }
+            val plain = if (locked[i] || i == n - 1 && held { isWord(p.shown) }) listOf(asShown) else listOf(asShown) + others.filter { it.lower != low }
             add(start[i], Edge(end[i], plain, 0f, p.typed, i, i))
-            if (locked[i] || !wordy(i)) return@piece
+            if (locked[i] || !wordy(i)) continue
 
-            // Split: a letter over the space bar was the space bar. Each half must be a word the taps could be.
-            for (j in start[i] + 1 until end[i] - 1) {
-                if (!splitAt[j]) continue
-                val cost = asSpace(taps[j])
-                add(start[i], Edge(j, cands(p.typed.substring(0, j - start[i]), taps, start[i], j, null, COMMON), cost, p.typed, i, -1))
-                add(j + 1, Edge(end[i], cands(p.typed.substring(j + 1 - start[i]), taps, j + 1, end[i], null, COMMON), 0f, "a", i, i))
-                // Two of them in one piece ("onbthebway"): the middle stretch.
-                for (k in j + 2 until end[i] - 1) if (splitAt[k]) add(j + 1, Edge(k, cands(p.typed.substring(j + 1 - start[i], k - start[i]), taps, j + 1, k, null, COMMON), asSpace(taps[k]), "a", i, -1))
+            // Split: a letter over the space bar was the space bar ("thebdog"), or the space wasn't typed at all ("ifthe",
+            // "attje"). Each stretch must be a word the taps could be. Only for a piece that is no word as typed.
+            if (p.typed.length >= 3 && !held { asTyped(p.typed) }) {
+                val cuts = ArrayList<Cut>()
+                for (j in start[i] + 1 until end[i]) {
+                    cuts += Cut(j, j, MISSED)
+                    if (j < end[i] - 1 && splitAt[j]) cuts += Cut(j, j + 1, asSpace(taps[j]))
+                }
+                fun stretch(a: Int, b: Int) = cands(p.typed.substring(a - start[i], b - start[i]), taps, a, b, null, splitCommon(b - a))
+                val seen = HashSet<Long>()
+                for (c in cuts) {
+                    if (stop()) return null
+                    add(start[i], Edge(c.stop, stretch(start[i], c.stop), c.cost, p.typed, i, -1, c.resume - c.stop))
+                    if (seen.add(c.resume.toLong() * 4096 + end[i])) add(c.resume, Edge(end[i], stretch(c.resume, end[i]), 0f, "a", i, i))
+                    // A short word between two of them ("sawthefunniest", "onbthebway").
+                    for (d in cuts) if (d.stop > c.resume && d.stop - c.resume <= MIDDLE) {
+                        val id = (c.resume.toLong() * 4096 + d.stop) * 4 + (d.resume - d.stop) * 2 + (if (d.cost == MISSED) 1 else 0)
+                        if (seen.add(-id)) add(c.resume, Edge(d.stop, stretch(c.resume, d.stop), d.cost, "a", i, -1, d.resume - d.stop))
+                    }
+                }
             }
 
             // Join: the space after this piece was a letter (or nothing), and so, maybe, was the next one.
@@ -171,14 +207,15 @@ class TapDecoder(private val words: KeyboardWords, private val model: SentenceMo
                 val lastPiece = i + span
                 if (lastPiece >= n || (i..lastPiece).any { locked[it] || !wordy(it) }) break
                 // Two words side by side are two words: one of the pieces has to be none, or a letter by itself.
-                if ((i..lastPiece).none { pieces[it].typed.let { t -> if (t.length == 1) t.lowercase() !in setOf("a", "i") else max(words.probOf(t), words.probOf(t.lowercase())) < COMMON } }) continue
+                if (held { (i..lastPiece).none { pieces[it].typed.let { t -> if (t.length == 1) t.lowercase() !in setOf("a", "i") else max(words.probOf(t), words.probOf(t.lowercase())) < COMMON } } }) continue
                 if (span == 2 && pieces[i + 1].typed.length > 3) break
                 if (end[lastPiece] - start[i] > 22) break
                 val spaces = (i until lastPiece).map { end[it] }
                 val found = ArrayList<Pair<Cand, Float>>()
                 fun vary(at: Int, fill: CharArray, cost: Float) {
                     if (at == spaces.size) {
-                        for (c in cands(null, taps, start[i], end[lastPiece], fill.copyOf().let { f -> spaces.zip(f.toList()).toMap() }, COMMON)) found += c to cost
+                        val f = fill.copyOf().let { f -> spaces.zip(f.toList()).toMap() }
+                        for (c in cands(null, taps, start[i], end[lastPiece], f, splitCommon(end[lastPiece] - start[i] - f.values.count { it == '\u0000' }))) found += c to cost
                         return
                     }
                     val t = taps[spaces[at]]
@@ -202,7 +239,6 @@ class TapDecoder(private val words: KeyboardWords, private val model: SentenceMo
                 }
                 for ((c, extra) in best.values.sortedBy { it.first.cost + it.second }.take(TRIES)) add(start[i], Edge(end[lastPiece], listOf(c), extra, p.typed, i, lastPiece))
             }
-            } }
         }
 
         tFuzzy += System.nanoTime() - t0
@@ -211,15 +247,19 @@ class TapDecoder(private val words: KeyboardWords, private val model: SentenceMo
         val at = HashMap<Int, MutableList<Hyp>>()
         at[0] = arrayListOf(root)
         var finished: List<Hyp> = emptyList()
+        val boundary = start.toHashSet()
         for (pos in 0..total) {
             val here = at.remove(pos) ?: continue
             if (stop()) return null
-            val kept = here.sortedByDescending { it.score }.distinctBy { it.key() }.take(BEAM)
+            val sorted = here.sortedByDescending { it.score }.distinctBy { it.key() }
+            // A reading far behind the best one over the same taps won't catch up: the words after are the same for both.
+            // Inside a piece (where it was cut in two) fewer are read on: a long garbled piece can be cut many ways.
+            val kept = sorted.take(if (pos == total || pos in boundary) BEAM else INNER_BEAM).filter { it.score >= sorted[0].score - PRUNE }
             if (pos == total) { finished = kept; break }
             val out = edges[pos] ?: continue
             for (h in kept) for (e in out) for (c in e.cands) {
                 val form = if (c.form.any { it.isUpperCase() }) c.form else Autocorrect.matchCase(c.form, e.caseFrom)
-                val next = min(e.end + 1, total)
+                val next = min(e.end + e.gap, total)
                 val local = EDIT * (c.cost + e.extra)
                 at.getOrPut(next) { ArrayList() } += Hyp(h, Item(form, c.lower, c.prob, local, e.piece, e.closes), h.score + lp(h.lm, c) - local, before)
             }
@@ -307,7 +347,7 @@ class TapDecoder(private val words: KeyboardWords, private val model: SentenceMo
      * letter, or nothing); [typed] is the text when there are none. With [common], only words at least that
      * common, and only ones within reach of the taps; without, the taps' own word is among them whatever it costs.
      */
-    private fun cands(typed: String?, taps: List<Tap>, from: Int, to: Int, fill: Map<Int, Char>?, common: Int?): List<Cand> {
+    private fun cands(typed: String?, taps: List<Tap>, from: Int, to: Int, fill: Map<Int, Char>?, common: Int?): List<Cand> = held {
         val sb = StringBuilder(); val xs = ArrayList<Float>(); val ys = ArrayList<Float>()
         for (i in from until to) {
             val t = taps[i]
@@ -316,11 +356,12 @@ class TapDecoder(private val words: KeyboardWords, private val model: SentenceMo
         }
         val text = typed?.lowercase() ?: sb.toString()
         val k = KeyboardWords.key(text)
-        if (k.isEmpty()) return emptyList()
+        if (k.isEmpty()) return@held emptyList()
         val fits = k.length == xs.size
         val id = k + '|' + (common ?: 0) + '|' + (if (fits) xs.hashCode() * 31 + ys.hashCode() else 0)
-        cache[id]?.let { return it }
+        cache[id]?.let { return@held it }
         val found = HashMap<String, Cand>()
+        val lone = k.length == 1 && common == null && k != "a" && k != "i"
         // A short word can be wrong at every letter and still be a word ("hi" for "go"): those are tried too.
         val short = k.length <= SHORT
         // Pieces put together have paid for the space already: the word they make has to be close.
@@ -329,9 +370,11 @@ class TapDecoder(private val words: KeyboardWords, private val model: SentenceMo
             val f = words.form(w)
             val prob = words.prob(w)
             if (words.offensive(w) || prob < (if (cost == 0f) common ?: 0 else max(common ?: 0, COMMON))) return@fuzzy
-            if (cost > Autocorrect.budget(k.length) && (f.length != k.length || prob < BOTH_PROB)) return@fuzzy
-            // A letter by itself is only ever the "a" or "I" on the key next door.
-            if (k.length == 1 && cost > 0f && (f.length != 1 || cost > 0.6f)) return@fuzzy
+            // A letter by itself that is no word ("t", "m") may be a common two-letter word with a letter left out ("to", "me").
+            val two = lone && f.length == 2 && cost <= LONE && prob >= BOTH_PROB
+            if (cost > Autocorrect.budget(k.length) && !two && (f.length != k.length || prob < BOTH_PROB)) return@fuzzy
+            // Otherwise a letter by itself is only ever the "a" or "I" on the key next door.
+            if (k.length == 1 && cost > 0f && !two && (f.length != 1 || cost > 0.6f)) return@fuzzy
             // Putting pieces together or taking them apart never makes a name.
             if (common != null && f != "I" && f.any { it.isUpperCase() }) return@fuzzy
             val low = f.lowercase()
@@ -340,6 +383,6 @@ class TapDecoder(private val words: KeyboardWords, private val model: SentenceMo
         }
         val out = found.values.sortedByDescending { it.prob / 16f - EDIT * it.cost }.take(TRIES)
         cache[id] = out
-        return out
+        out
     }
 }
