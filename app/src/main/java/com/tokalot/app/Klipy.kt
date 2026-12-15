@@ -64,6 +64,21 @@ object Klipy {
     /** Whether this build came with a key, so GIFs work before the user adds their own. */
     val builtIn: Boolean get() = BuildConfig.KLIPY_KEY.isNotBlank()
 
+    /** The key in use is the app's own, shared by everyone on this build: the user has none of theirs. */
+    fun shared(prefs: Prefs) = builtIn && prefs.key(SERVICE).isEmpty()
+
+    /**
+     * What to say when KLIPY turned a request down with [code] for the key (not accepted, or over its limit), and
+     * whether trying again could help; null for any other code. [shared]: see above. A shared key isn't the user's to fix.
+     */
+    fun keyError(code: Int, shared: Boolean): Pair<String, Boolean>? = when (code) {
+        401, 403 -> (if (shared) "Tokalot's GIF key isn't working. You can add your own in Tokalot › Settings › Keyboard."
+            else "KLIPY didn't accept the key. Check it in Tokalot › Settings › Keyboard.") to false
+        429 -> (if (shared) "GIFs are busy right now. Try again later, or add your own key in Tokalot › Settings › Keyboard."
+            else "This KLIPY key has reached its limit for now (a test key allows 100 searches an hour). Try again later.") to true
+        else -> null
+    }
+
     /** Search ([query] not blank) or trending, one page. Page numbers start at 1. */
     fun url(key: String, kind: GifKind, query: String?, page: Int, customer: String, locale: String, perPage: Int = PER_PAGE): String {
         val q = query?.trim().orEmpty()
