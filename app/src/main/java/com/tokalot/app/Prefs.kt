@@ -790,6 +790,10 @@ class Prefs(ctx: Context) {
     /** The side one-handed mode was last on, for turning it back on. */
     val kbHandSide: Hand
         get() = Hand.of(sp.getString("kb_hand_side", null)).let { if (it == Hand.OFF) Hand.RIGHT else it }
+    /** Everyday swear words may be suggested, swiped and corrected to; this phone only, not synced. Slurs never are. */
+    var kbSwears: Boolean
+        get() = sp.safeBoolean("kb_swears", false)
+        set(v) = sp.edit().putBoolean("kb_swears", v).apply()
     /** The bar offers an emoji for a word that has one (see [EmojiWords]); this phone only, not synced. */
     var kbEmojiWords: Boolean
         get() = sp.safeBoolean("kb_emoji_words", true)

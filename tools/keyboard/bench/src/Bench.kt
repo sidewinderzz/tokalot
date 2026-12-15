@@ -45,6 +45,7 @@ object B {
 fun main(args: Array<String>) {
     if (args[0] == "retro") B.retro = true
     if (args[0] == "lm" || args[0] == "retro") B.model = SentenceModel(NextWordModel.parse(File("${B.A}/en.nwp.bin").readBytes())!!, File("${B.A}/en.nwp.usual").readBytes())
+    if (System.getProperty("swears") != null) B.words.allowSwears = true
     System.getProperty("strength")?.let { Strength.of(it).apply(B.ac, if (B.model != null) B.check else null) }
     var i = 1
     while (i < args.size) {

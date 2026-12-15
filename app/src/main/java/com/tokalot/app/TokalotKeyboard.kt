@@ -641,12 +641,14 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         val w = words ?: return
         val add = prefs.words.filter { it !in userWords }
         val hide = prefs.kbHidden
-        if (add.isEmpty() && hide == hiddenWords) return
+        val swears = prefs.kbSwears
+        if (add.isEmpty() && hide == hiddenWords && swears == w.allowSwears) return
         // Words the keyboard learned by itself rank as ordinary words; ones put in the dictionary by hand rank high.
         val learned = prefs.learnedWords
         synchronized(LOCK) {
             w.addUserWords(add.filter { it !in learned })
             w.addUserWords(add.filter { it in learned }, KeyboardWords.LEARNED_PROB)
+            w.allowSwears = swears
             for (h in hiddenWords - hide) w.unhide(h)
             for (h in hide - hiddenWords) w.hide(h)
         }

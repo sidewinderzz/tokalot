@@ -370,7 +370,9 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         val pickForm = if (auto && !leave && typed.length >= 1) choose(typed, typedForm, typedScore, cands.values, prev, prev2) else null
 
         val pickWord = pickForm?.let { matchCase(it, typed) }
-        val offer = cands.values.filter { words.form(it.id) != pickForm && !words.offensive(it.id) && words.prob(it.id) > 0 }
+        val offer = cands.values.filter { words.form(it.id) != pickForm && !words.offensive(it.id) && words.prob(it.id) > 0 &&
+            // Beside a word that's right as typed, a swear word only shows as its ending ("dam", "damn"), never as a near miss ("duck").
+            !(known && words.swear(it.id) && (typed.length < 3 || !words.form(it.id).startsWith(lowerTyped))) }
         // One or two letters fit a great many words, and how common a word is says little about which: with the
         // sentence model, the bar offers the words the sentence most expects of those that fit (likelihood, less
         // what reading the letters that way costs). From three letters on the letters themselves say more, and
@@ -620,7 +622,8 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
             if ((spoken?.count(typed) ?: 0) >= 2) return null
             // A word the list barely has may be a common one with a letter left out ("py" for "pay").
             val reach = if (typedProb < RARE_WORD) 1.0f else if (typed.length == 2) TWO_LETTERS else 0.65f
-            val best = whole.filter { it.id != typedForm && it.whole!! <= reach }.maxByOrNull { it.wholeScore } ?: return null
+            // A swear word is never put in place of a real word ("duck", "shot").
+            val best = whole.filter { it.id != typedForm && it.whole!! <= reach && !words.swear(it.id) }.maxByOrNull { it.wholeScore } ?: return null
             // Saying the other word a lot is no reason to swap a real word for it; only what came before is.
             val lead = best.wholeScore - (typedScore ?: 0f) - max(0f, said(best.id) - said(typedForm))
             trace?.invoke("real word $typed ($typedProb, ${"%.2f".format(typedScore)}): best ${words.form(best.id)} cost=${"%.2f".format(best.whole)} score=${"%.2f".format(best.wholeScore)} lead=${"%.2f".format(lead)}")
