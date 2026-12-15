@@ -20,16 +20,16 @@ data class Snippet(val trigger: String, val text: String)
 enum class SttChoice(val label: String, val service: String?, val baseUrl: String, val model: String, val note: String) {
     LOCAL("On-device", null, "", "", "Free, offline, audio never leaves the phone. Less accurate."),
     GROQ("Groq Whisper", "groq", "https://api.groq.com/openai/v1", "whisper-large-v3-turbo", "Fastest and most accurate per dollar. Free tier covers heavy use."),
-    OPENAI("OpenAI", "openai", "https://api.openai.com/v1", "gpt-4o-transcribe", "Top accuracy, about $0.006 per minute."),
+    OPENAI("OpenAI", "openai", "https://api.openai.com/v1", "gpt-transcribe", "Top accuracy, paid per minute of audio."),
 }
 
 /** Which LLM rewrites the raw transcript. */
 enum class CleanupChoice(val label: String, val service: String?, val baseUrl: String, val model: String, val note: String) {
     OFF("Off", null, "", "", "Only strips um/uh. No AI, no cost."),
     GROQ("Groq GPT-OSS 20B", "groq", "https://api.groq.com/openai/v1", "openai/gpt-oss-20b", "Lowest latency, pennies a month."),
-    CLAUDE("Claude Haiku 4.5", "anthropic", "https://api.anthropic.com/v1", "claude-haiku-4-5", "Very good cleanup, about $0.60 a month at heavy use."),
-    GEMINI("Gemini Flash-Lite", "gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-3.1-flash-lite-preview", "Cheap and fast."),
-    OPENAI("OpenAI GPT-4.1 nano", "openai", "https://api.openai.com/v1", "gpt-4.1-nano", "Cheap and fast."),
+    CLAUDE("Claude Haiku", "anthropic", "https://api.anthropic.com/v1", "claude-haiku-5-5", "Very good cleanup, low cost."),
+    GEMINI("Gemini Flash-Lite", "gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-3.5-flash-lite", "Cheap and fast."),
+    OPENAI("OpenAI Luna", "openai", "https://api.openai.com/v1", "gpt-6-luna", "Cheap and fast."),
 }
 
 enum class Style(val label: String, val example: String, val rule: String) {
@@ -324,11 +324,23 @@ class Prefs(ctx: Context) {
         if (syncKeys) Sync.changed(app)
     }
 
-    /** Model name, user-overridable per choice (providers rename models over time). */
-    fun sttModel(c: SttChoice) = sp.safeString("sttmodel_${c.name}", null)?.takeIf { it.isNotBlank() } ?: c.model
+    /**
+     * The model in use: one typed in Advanced (pinned), else the newest one AutoModels found, else the built-in one.
+     * A box holding an old built-in default isn't a pin (it was shown there before models updated themselves).
+     */
+    fun sttModel(c: SttChoice) = sttModelPinned(c).ifEmpty { autoModel(AutoModels.kind(c)) ?: c.model }
+    fun sttModelPinned(c: SttChoice) = pinned("sttmodel_${c.name}")
     fun setSttModel(c: SttChoice, v: String) = sp.edit().putString("sttmodel_${c.name}", v.trim()).apply()
-    fun cleanupModel(c: CleanupChoice) = sp.safeString("model_${c.name}", null)?.takeIf { it.isNotBlank() } ?: c.model
+    fun cleanupModel(c: CleanupChoice) = cleanupModelPinned(c).ifEmpty { autoModel(AutoModels.kind(c)) ?: c.model }
+    fun cleanupModelPinned(c: CleanupChoice) = pinned("model_${c.name}")
     fun setCleanupModel(c: CleanupChoice, v: String) = sp.edit().putString("model_${c.name}", v.trim()).apply()
+    private fun pinned(key: String) = sp.safeString(key, null)?.trim().orEmpty().takeUnless { it in AutoModels.OLD_DEFAULTS }.orEmpty()
+
+    /** AutoModels' pick for a kind ("stt:OPENAI"); kept on this device only, each device checks for itself. */
+    fun autoModel(kind: String): String? = sp.safeString("automodel_$kind", null)?.takeIf { it.isNotBlank() }
+    fun setAutoModel(kind: String, model: String) = sp.edit().putString("automodel_$kind", model).apply()
+    fun autoChecked(service: String): Long = runCatching { sp.getLong("autochecked_$service", 0L) }.getOrDefault(0L)
+    fun setAutoChecked(service: String, at: Long) = sp.edit().putLong("autochecked_$service", at).apply()
 
     var words: List<String>
         get() = runCatching {

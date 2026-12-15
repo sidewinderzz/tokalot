@@ -251,7 +251,8 @@ object CloudStt {
             "--$boundary\r\nContent-Disposition: form-data; name=\"$name\"\r\n\r\n$value\r\n"
         return buildString {
             append(field("model", model))
-            if (english) append(field("language", "en")) // omitted = the model detects the language
+            // omitted = the model detects the language. gpt-transcribe takes a list instead of one language.
+            if (english) append(if (AutoModels.languagesList(model)) field("languages[]", "en") else field("language", "en"))
             append(field("response_format", format))
             if (prompt.isNotBlank()) append(field("prompt", prompt))
             append("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"${audio.fileName}\"\r\n")

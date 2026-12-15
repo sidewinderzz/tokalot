@@ -115,8 +115,13 @@ public static class Cleanup
     public sealed record Result(string Text, long InTokens, long OutTokens);
 
     /** Throws on any failure so the caller can fall back. */
-    public static async Task<Result> Run(Settings s, CleanupOption choice, string text, bool hasSnippets,
-        AppCategory category, string? appLabel, CancellationToken ct = default, bool pieces = false, bool shell = false)
+    public static Task<Result> Run(Settings s, CleanupOption choice, string text, bool hasSnippets,
+        AppCategory category, string? appLabel, CancellationToken ct = default, bool pieces = false, bool shell = false) =>
+        AutoModels.RetryIfRetired(s, choice.Service, () => s.CleanupModel(choice),
+            () => RunOnce(s, choice, text, hasSnippets, category, appLabel, ct, pieces, shell));
+
+    private static async Task<Result> RunOnce(Settings s, CleanupOption choice, string text, bool hasSnippets,
+        AppCategory category, string? appLabel, CancellationToken ct, bool pieces, bool shell)
     {
         var timeoutMs = 15000 + text.Length * 5; // long dictations take longer to rewrite
         var key = s.Key(choice.Service);
@@ -157,10 +162,10 @@ public static class Cleanup
                     new JsonObject { ["role"] = "system", ["content"] = system },
                     new JsonObject { ["role"] = "user", ["content"] = user }),
             };
-            // GPT-OSS is a reasoning model; keep its thinking short so latency stays low.
-            if (model.Contains("gpt-oss")) body["reasoning_effort"] = "low";
+            // Reasoning models (GPT-OSS, Luna): keep their thinking as short as they allow so latency stays low.
+            if (AutoModels.ReasoningEffort(model) is { } effort) body["reasoning_effort"] = effort;
             if (choice.Id == "GROQ") body["temperature"] = 0;
-            var res = await Net.PostJson(choice.BaseUrl + "/chat/completions",
+            var res = await AutoModels.PostChat(choice.BaseUrl + "/chat/completions",
                 new Dictionary<string, string> { ["Authorization"] = "Bearer " + key }, body, timeoutMs, ct);
             if (res["choices"]?[0]?["finish_reason"]?.ToString() == "length") throw new System.InvalidOperationException("Cleanup was cut off");
             inTok = (long?)res["usage"]?["prompt_tokens"] ?? 0;

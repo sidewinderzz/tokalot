@@ -33,6 +33,7 @@ public sealed class Dictation : IDisposable
         warmDone = false;
         warmMs = -1;
         Interlocked.Exchange(ref warmedAt, s.CloudSttReady ? Environment.TickCount64 : 0);
+        AutoModels.RefreshSoon(s); // once a day: move to the providers' newest models
         _ = Task.Run(async () =>
         {
             if (s.CloudSttReady)
@@ -134,7 +135,8 @@ public sealed class Dictation : IDisposable
             if (weak) attempt.CancelAfter(Net.WeakCloudMs(samples.Length));
             try
             {
-                raw = await CloudStt.Transcribe(c.BaseUrl, s.Key(c.Service), s.SttModel(c), samples, hint, !s.AutoLanguage, attempt.Token);
+                raw = await AutoModels.RetryIfRetired(s, c.Service, () => s.SttModel(c),
+                    () => CloudStt.Transcribe(c.BaseUrl, s.Key(c.Service), s.SttModel(c), samples, hint, !s.AutoLanguage, attempt.Token));
                 Usage.RecordStt(c.Id, seconds);
                 Reports.Step("dictation", $"speech to text done ({c.Id})");
                 if (c.Id != s.Stt) warnings.Add($"{s.SttOption.Label} unavailable, used {c.Label}");

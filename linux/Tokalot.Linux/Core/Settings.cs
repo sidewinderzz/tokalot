@@ -73,6 +73,9 @@ public sealed class Settings
     public string Cleanup { get; set; } = "GROQ";
     public Dictionary<string, string> SttModels { get; set; } = new();
     public Dictionary<string, string> CleanupModels { get; set; } = new();
+    /** AutoModels' picks ("stt:OPENAI" → model) and when each provider was last asked (Unix ms). This computer only; not synced. */
+    public Dictionary<string, string> AutoModels { get; set; } = new();
+    public Dictionary<string, long> AutoChecked { get; set; } = new();
     public Dictionary<string, string> CategoryStyles { get; set; } = new();
     public Dictionary<string, string> AppOverrides { get; set; } = new();
     public string CustomInstructions { get; set; } = Catalog.DefaultInstructions;
@@ -219,11 +222,30 @@ public sealed class Settings
     [JsonIgnore] public SttOption SttOption => Catalog.SttById(Stt);
     [JsonIgnore] public CleanupOption CleanupOption => Catalog.CleanupById(Cleanup);
 
-    public string SttModel(SttOption o) =>
-        SttModels.TryGetValue(o.Id, out var m) && !string.IsNullOrWhiteSpace(m) ? m : o.Model;
+    /**
+     * The model in use: one typed in Settings (pinned), else the newest one AutoModels found, else the built-in one.
+     * A box holding an old built-in default isn't a pin (it was shown there before models updated themselves).
+     */
+    public string SttModel(SttOption o)
+    {
+        var pinned = SttModelPinned(o);
+        if (pinned.Length > 0) return pinned;
+        lock (AutoModels) return AutoModels.TryGetValue(Core.AutoModels.Kind(o), out var a) && a.Length > 0 ? a : o.Model;
+    }
 
-    public string CleanupModel(CleanupOption o) =>
-        CleanupModels.TryGetValue(o.Id, out var m) && !string.IsNullOrWhiteSpace(m) ? m : o.Model;
+    public string CleanupModel(CleanupOption o)
+    {
+        var pinned = CleanupModelPinned(o);
+        if (pinned.Length > 0) return pinned;
+        lock (AutoModels) return AutoModels.TryGetValue(Core.AutoModels.Kind(o), out var a) && a.Length > 0 ? a : o.Model;
+    }
+
+    /** The name typed in Settings, or "" for automatic. */
+    public string SttModelPinned(SttOption o) => Pinned(SttModels, o.Id);
+    public string CleanupModelPinned(CleanupOption o) => Pinned(CleanupModels, o.Id);
+
+    private static string Pinned(Dictionary<string, string> d, string id) =>
+        d.TryGetValue(id, out var m) && !string.IsNullOrWhiteSpace(m) && !Core.AutoModels.OldDefaults.Contains(m.Trim()) ? m.Trim() : "";
 
     public StyleOption StyleFor(AppCategory c) =>
         Catalog.StyleById(CategoryStyles.TryGetValue(c.Id, out var s) ? s : c.DefaultStyle);

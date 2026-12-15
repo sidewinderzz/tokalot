@@ -3214,7 +3214,7 @@ public sealed partial class MainWindow : Window
             var note = o.Note.Replace("this PC", "this computer");
             return (Control)Ui.Choice(o.Label, note + (needsKey ? " Needs a key." : ""), S.Stt == o.Id, () => { S.Stt = o.Id; S.Save(); Render(); });
         }).ToArray()));
-        if (S.Stt != "LOCAL") col.Children.Add(ModelField(S.SttModel(S.SttOption), v => { S.SttModels[S.Stt] = v.Trim(); S.Save(); }));
+        if (S.Stt != "LOCAL") col.Children.Add(ModelField(S.SttModelPinned(S.SttOption), S.SttModel(S.SttOption), v => { S.SttModels[S.Stt] = v.Trim(); S.Save(); }));
 
         // --- Offline model
         Section(col, "Offline model");
@@ -3249,7 +3249,7 @@ public sealed partial class MainWindow : Window
         }).ToArray()));
         if (S.Cleanup != "OFF")
         {
-            col.Children.Add(ModelField(S.CleanupModel(S.CleanupOption), v => { S.CleanupModels[S.Cleanup] = v.Trim(); S.Save(); }));
+            col.Children.Add(ModelField(S.CleanupModelPinned(S.CleanupOption), S.CleanupModel(S.CleanupOption), v => { S.CleanupModels[S.Cleanup] = v.Trim(); S.Save(); }));
             var result = Ui.Text("", 14.5, C.Sub);
             col.Children.Add(Spaced(Ui.Button("Test cleanup", () => TestCleanup(result)), 0, 12, 0, 0));
             col.Children.Add(Spaced(result, 0, 8, 0, 0));
@@ -3533,11 +3533,12 @@ public sealed partial class MainWindow : Window
         return Ui.Keys(row, Pick, name);
     }
 
-    private static Control ModelField(string value, Action<string> save)
+    /** pinned: the name typed here ("" = automatic); inUse: the model dictation uses right now. */
+    private static Control ModelField(string pinned, string inUse, Action<string> save)
     {
-        var (box, input) = Ui.Field(value, "Model");
-        SaveWhenIdle(input, save); // empty = the provider's default model
-        return Spaced(Ui.Stack(Spaced(Ui.Text("Model name (change only if the provider renames it)", 13, C.Sub), 4, 10, 0, 4), box), 0, 0, 0, 0);
+        var (box, input) = Ui.Field(pinned, "Automatic: " + inUse);
+        SaveWhenIdle(input, save); // empty = automatic: the newest model
+        return Spaced(Ui.Stack(Spaced(Ui.Text("Model: leave blank to always use the newest (checked daily), or type a name to keep one", 13, C.Sub), 4, 10, 0, 4), box), 0, 0, 0, 0);
     }
 
     private async void TestCleanup(TextBlock result)

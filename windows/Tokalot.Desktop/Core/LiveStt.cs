@@ -73,8 +73,8 @@ public sealed class LiveStt
         this.s = s;
         hint = Dictation.Hint(s);
         var c = s.SttOption;
-        this.transcribe = transcribe ?? ((piece, ct) =>
-            CloudStt.Transcribe(c.BaseUrl, s.Key(c.Service), s.SttModel(c), piece, hint, !s.AutoLanguage, ct));
+        this.transcribe = transcribe ?? ((piece, ct) => AutoModels.RetryIfRetired(s, c.Service, () => s.SttModel(c),
+            () => CloudStt.Transcribe(c.BaseUrl, s.Key(c.Service), s.SttModel(c), piece, hint, !s.AutoLanguage, ct)));
     }
 
     /** Where to cut next (a sample index in the middle of the current pause), or -1 for "not yet". */

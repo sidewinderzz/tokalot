@@ -227,7 +227,7 @@ public static class Usage
     // $ per million tokens (input, output).
     private static readonly Dictionary<string, (double In, double Out)> LlmPrice = new()
     {
-        ["GROQ"] = (0.075, 0.30), ["CLAUDE"] = (1.0, 5.0), ["GEMINI"] = (0.25, 1.50), ["OPENAI"] = (0.10, 0.40),
+        ["GROQ"] = (0.075, 0.30), ["CLAUDE"] = (1.0, 5.0), ["GEMINI"] = (0.25, 1.50), ["OPENAI"] = (0.10, 0.50),
     };
 
     public sealed class Month
