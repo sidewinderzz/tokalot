@@ -18,6 +18,10 @@ public final class R {
     public static final int ic_kb_done=13;
     public static final int ic_kb_emoji=14;
     public static final int ic_kb_gif=9014;
+    public static final int ic_kb_one_hand=9015;
+    public static final int ic_kb_full_width=9016;
+    public static final int ic_kb_to_left=9017;
+    public static final int ic_kb_to_right=9018;
     public static final int ic_kb_enter=15;
     public static final int ic_kb_grid=16;
     public static final int ic_kb_next=17;

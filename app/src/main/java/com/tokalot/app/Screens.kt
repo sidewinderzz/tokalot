@@ -1096,6 +1096,7 @@ class SettingsScreen(private val a: MainActivity) {
             kb.addView(switchRow(title, note, on, onChange = set))
         }
         kbSwitch("Number row", "A row of digits above the letters, always showing.", prefs.kbNumberRow) { prefs.kbNumberRow = it }
+        kbSwitch("One-handed mode", "Narrower keys against one side, in reach of one thumb. The arrow beside them swaps sides, and the button above it goes back to full width. Upright only.", prefs.kbHand != Hand.OFF) { prefs.kbHand = if (it) prefs.kbHandSide else Hand.OFF }
         kbSwitch("Autocorrect", "Fixes a mistyped word when you type a space or punctuation. Backspace straight after puts back what you typed.", prefs.kbAutocorrect) { prefs.kbAutocorrect = it }
         kbSwitch("Swipe typing", "Slide your finger from letter to letter instead of tapping.", prefs.kbSwipe) { prefs.kbSwipe = it }
         kbSwitch("Capitalize sentences", "A capital letter at the start of each sentence, where the app asks for one.", prefs.kbAutoCaps) { prefs.kbAutoCaps = it }
@@ -1103,6 +1104,7 @@ class SettingsScreen(private val a: MainActivity) {
         kbSwitch("Learn from my typing", "Remembers the words you use and what follows what, on this phone only, for better suggestions. A word the keyboard doesn't know goes into your dictionary once you've kept it three times on two different days, or saved it from the bar, so it syncs. Hold a word on the bar to stop it being suggested.", prefs.kbLearn) { prefs.kbLearn = it }
         kbSwitch("Learn from my dictations (beta)", "Autocorrect and suggestions follow what you say: your names and terms count as words, typos near them are fixed to them, the bar offers what you usually say next, and something you just dictated ranks higher. Worked out from your dictation history on this phone; nothing new is saved or sent.", prefs.kbSpoken) { prefs.kbSpoken = it }
         kbSwitch("Check new words with AI", "Before a word you keep typing goes into your dictionary, your AI cleanup is asked whether it's a typo, so slips don't get learned. Only that word is sent, never what you were writing. A word you save yourself is never checked. Needs AI cleanup; Dictionary has a button to check the words already learned.", prefs.kbCheckWords) { prefs.kbCheckWords = it }
+        kbSwitch("Suggest emoji", "A word that has an emoji shows it on the bar: “pizza” offers 🍕. Tapped while you're on the word it takes the word's place (backspace brings the word back); after a space it goes in after it. Looked up on this phone.", prefs.kbEmojiWords) { prefs.kbEmojiWords = it }
         kbSwitch("Symbols on letters", "Each letter shows the symbol a long press gives.", prefs.kbSymbolHints) { prefs.kbSymbolHints = it }
         kbSwitch("Show key on press", "The key pops up bigger above your finger.", prefs.kbPopup) { prefs.kbPopup = it }
         kbSwitch("Vibrate on key press", "", prefs.kbVibrate) { prefs.kbVibrate = it }

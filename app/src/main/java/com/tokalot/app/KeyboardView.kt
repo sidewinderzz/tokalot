@@ -66,6 +66,8 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         fun onPress(code: Int)
         /** The keys moved (new page or size): key centres for autocorrect and swipe changed. */
         fun onLayoutChanged()
+        /** A button beside the one-handed keys: the side to go to, or off for full width. */
+        fun onHand(hand: Hand) {}
     }
 
     companion object {
@@ -163,13 +165,15 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     private val gap get() = dp(5f)
     private val rowGap get() = dp(9f)
     private val sidePad get() = dp(3f)
+    /** The left edge of the part of the keyboard the keys are in (0 unless they're against the right side). */
+    private var keysLeft = 0f
+    private val landscape get() = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
     /** The keys' top edge in this view. */
     val keysTop get() = stripHeight
     private val rowHeight: Float
         get() {
-            val land = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
             // 49 dp a row as on Gboard (54 before 1.67, which felt a little tall); Settings' keyboard height scales it.
-            val base = if (land) 37f else 49f
+            val base = if (landscape) 37f else 49f
             // The number pad's keys are a little taller; the number row's are shorter (see Layouts.NUMBER_ROW).
             return dp(heightScale * if (page.kind == PageKind.NUMBERS || page.kind == PageKind.PHONE) base * 1.1f else base)
         }
@@ -184,14 +188,16 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
 
     fun relayout() {
         if (width == 0) return
-        page.layout(width - 2 * sidePad, rowHeight, gap, rowGap)
+        val (left, room) = handNow.place(width.toFloat())
+        keysLeft = left
+        page.layout(room - 2 * sidePad, rowHeight, gap, rowGap)
         listener.onLayoutChanged()
     }
 
     /** Converts a page position to this view's coordinates. */
-    private fun pageX(x: Float) = x + sidePad
+    private fun pageX(x: Float) = x + keysLeft + sidePad
     private fun pageY(y: Float) = y + keysTop + dp(3f)
-    private fun toPageX(x: Float) = x - sidePad
+    private fun toPageX(x: Float) = x - keysLeft - sidePad
     private fun toPageY(y: Float) = y - keysTop - dp(3f)
 
     // ------------------------------------------------------------------ drawing
@@ -220,6 +226,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             fill.shader = null
         } else canvas.drawColor(t.background)
         drawStrip(canvas)
+        drawRail(canvas)
         val corner = dp(6f)
         for (k in page.keys) {
             // ?123 / ABC and the action key are pills, as on Gboard.
@@ -396,6 +403,12 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
      */
     var reachedOver: Char? = null
 
+    /** One-handed mode: which side the keys sit on (upright only; on its side the phone takes two hands). */
+    var hand = Hand.OFF
+        set(v) { if (field != v) { field = v; reset(); relayout(); invalidate() } }
+    /** [hand], or off while the phone is on its side. */
+    val handNow get() = if (landscape) Hand.OFF else hand
+
     var heightScale = 1f
         set(v) { if (field != v) { field = v; requestLayout(); invalidate() } }
 
@@ -471,6 +484,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         KeyboardToolbar.GIF -> R.drawable.ic_kb_gif
         KeyboardToolbar.THEME -> R.drawable.ic_kb_theme
         KeyboardToolbar.NUMBERS -> R.drawable.ic_kb_numbers
+        KeyboardToolbar.ONE_HAND -> R.drawable.ic_kb_one_hand
         KeyboardToolbar.SETTINGS -> R.drawable.ic_kb_settings
         else -> 0
     }
@@ -675,6 +689,44 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         }
     }
 
+    // ---- one-handed mode's rail: full width above, the other side below
+
+    /** The rail's left and right edges, or null when the keys take the full width. */
+    private fun rail(): Pair<Float, Float>? = when (handNow) {
+        Hand.OFF -> null
+        Hand.LEFT -> handNow.place(width.toFloat()).second to width.toFloat()
+        Hand.RIGHT -> 0f to keysLeft
+    }
+
+    /** What a touch at ([x], [y]) on the rail asks for, or null off it. Right beside the keys it still means the key. */
+    private fun railAt(x: Float, y: Float): Hand? {
+        val (l, r) = rail() ?: return null
+        val slack = dp(8f)
+        val on = if (handNow == Hand.LEFT) x >= l + slack else x < r - slack
+        if (!on || y < keysTop) return null
+        return if (y < (keysTop + height) / 2) Hand.OFF else handNow.other
+    }
+
+    private fun drawRail(canvas: Canvas) {
+        val (l, r) = rail() ?: return
+        val t = theme
+        val cx = (l + r) / 2
+        val room = height - keysTop
+        for ((target, res, at) in listOf(
+            Triple(Hand.OFF, R.drawable.ic_kb_full_width, 0.27f),
+            Triple(handNow.other, if (handNow == Hand.LEFT) R.drawable.ic_kb_to_right else R.drawable.ic_kb_to_left, 0.73f),
+        )) {
+            val cy = keysTop + room * at
+            fill.color = if (railDown == target || t.borderless) t.keyPressed else t.functionKey
+            canvas.drawCircle(cx, cy, minOf(dp(22f), (r - l) / 2 - dp(4f)), fill)
+            drawIcon(canvas, res, cx, cy, dp(22f), t.text)
+        }
+    }
+
+    /** The rail's button under the finger, until it lifts. */
+    private var railDown: Hand? = null
+        set(v) { if (field != v) { field = v; invalidate() } }
+
     private val trailPath = Path()
 
     private fun drawTrail(canvas: Canvas) {
@@ -745,6 +797,13 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
                     }
                     return true
                 }
+                val side = railAt(x, y)
+                if (side != null) {
+                    // Only a tap of its own: a hand brushing the rail while typing does nothing.
+                    if (e.actionMasked == MotionEvent.ACTION_DOWN) { railDown = side; listener.onPress(KeyCode.SHIFT) }
+                    return true
+                }
+                railDown = null
                 // A second finger down: the first one's key is typed now (fast two-thumb typing).
                 for (p in pointers.values) if (!p.fired && !p.gliding && !p.sliding && !p.deleting && menu == null) fire(p)
                 val key = keyDown(toPageX(x), toPageY(y))
@@ -776,6 +835,12 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
                     stripDown = -1f
                     return true
                 }
+                railDown?.let { side ->
+                    val lifted = railAt(e.getX(i), e.getY(i))
+                    railDown = null
+                    if (e.actionMasked == MotionEvent.ACTION_UP && lifted == side) listener.onHand(side)
+                    return true
+                }
                 val p = pointers.remove(id) ?: return true
                 up(p)
                 if (pointers.isEmpty()) {
@@ -794,6 +859,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
                 handler.removeCallbacks(slideCheck)
                 pointers.clear()
                 menu = null
+                railDown = null
                 stripDown = -1f
                 handler.removeCallbacks(stripLong)
                 handler.removeCallbacks(longPress)
@@ -909,7 +975,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
      * Reaching the keyboard's left edge (where the finger is at [x]) takes everything in the text box.
      */
     private fun deleteWords(d: Float, x: Float): Int = when {
-        x < width * 0.1f -> DELETE_ALL
+        x < keysLeft + page.width * 0.1f -> DELETE_ALL
         d < deleteFirst -> 0
         d < deleteSecond -> 1
         else -> 2 + ((d - deleteSecond) / deleteStep).toInt()
@@ -990,7 +1056,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
 
     /** Forgets every touch (the keyboard was hidden or changed page mid-press). */
     fun reset() {
-        pointers.clear(); menu = null; stripDown = -1f
+        pointers.clear(); menu = null; stripDown = -1f; railDown = null
         handler.removeCallbacks(longPress); handler.removeCallbacks(repeat); handler.removeCallbacks(slideCheck)
         invalidate()
     }

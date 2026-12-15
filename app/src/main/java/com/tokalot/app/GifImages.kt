@@ -18,7 +18,7 @@ import java.security.MessageDigest
 import java.util.concurrent.Executors
 
 /**
- * Downloads and draws the GIF page's pictures without a library: a few at a time in the background, kept in a
+ * Downloads and draws the GIF page's pictures (search thumbnails) without a library: a few at a time in the background, kept in a
  * small cache on disk (so scrolling back or reopening the page doesn't download them again) and the last few
  * in memory. On Android 9 and newer they move ([AnimatedImageDrawable]); on Android 8 a still first frame shows.
  */
@@ -44,10 +44,16 @@ class GifImages(ctx: Context) {
         }
     }
 
-    /** The picture's file on this phone, downloading it if needed (in the background: blocks). */
-    fun file(url: String): File {
-        val f = File(dir, name(url))
-        if (!f.isFile || f.length() == 0L) bytes(url)
+    /**
+     * The full-size picture to send, as a file (in the background: blocks). KLIPY's API terms only let the app keep
+     * search thumbnails on the phone, so this is downloaded fresh, never put in the cache, and the one sent before
+     * it is deleted: only the picture being sent right now is on the phone.
+     */
+    fun sendFile(url: String): File {
+        val out = File(app.cacheDir, "gif_send").apply { mkdirs() }
+        out.listFiles()?.forEach { it.delete() }
+        val f = File(out, name(url))
+        f.writeBytes(download(url))
         return f
     }
 
@@ -61,8 +67,17 @@ class GifImages(ctx: Context) {
             f.setLastModified(System.currentTimeMillis())
             return f.readBytes().also { memory.put(url, it) }
         }
+        val data = download(url)
+        val tmp = File(dir, f.name + ".part")
+        runCatching { tmp.writeBytes(data); tmp.renameTo(f) }
+        memory.put(url, data)
+        trim()
+        return data
+    }
+
+    private fun download(url: String): ByteArray {
         val conn = URL(url).openConnection() as HttpURLConnection
-        val data = try {
+        return try {
             conn.connectTimeout = 8000
             conn.readTimeout = 15000
             val code = conn.responseCode
@@ -71,11 +86,6 @@ class GifImages(ctx: Context) {
         } finally {
             conn.disconnect()
         }
-        val tmp = File(dir, f.name + ".part")
-        runCatching { tmp.writeBytes(data); tmp.renameTo(f) }
-        memory.put(url, data)
-        trim()
-        return data
     }
 
     /** Keeps the disk cache under [DISK_MAX], dropping the least recently used first. */

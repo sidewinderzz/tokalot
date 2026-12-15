@@ -105,4 +105,12 @@ class KlipyTest {
         assertFalse(t.GIF in t.DEFAULT)
         assertEquals("GIFs and stickers", t.label(t.GIF))
     }
+
+    @Test fun aSharedKeysTroubleIsntBlamedOnTheUser() {
+        assertTrue(Klipy.keyError(401, shared = true)!!.first.startsWith("Tokalot's GIF key"))
+        assertTrue("check it" in Klipy.keyError(403, shared = false)!!.first.lowercase())
+        assertTrue("own key" in Klipy.keyError(429, shared = true)!!.first)
+        assertTrue("test key" in Klipy.keyError(429, shared = false)!!.first)
+        assertEquals(null, Klipy.keyError(500, shared = true))
+    }
 }

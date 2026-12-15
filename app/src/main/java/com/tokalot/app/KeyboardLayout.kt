@@ -103,6 +103,8 @@ class KeyboardPage(val kind: PageKind, val rows: List<KeyRow>) {
     fun keyAt(x: Float, y: Float, spaceReach: Float = 0f): Key? {
         if (rows.isEmpty() || rowHeight <= 0f) return null
         if (y < 0) return null
+        // Just past the first or last key (the keyboard's side margin) is still that key.
+        val x = x.coerceIn(0f, (width - 0.5f).coerceAtLeast(0f))
         val yy = if (y >= height) height - 0.5f else y
         val r = (rows.indices).lastOrNull { rowTops[it] <= yy } ?: return null
         if (spaceReach > 0f && r == rows.size - 2 && yy >= rowTops[r + 1] - spaceReach * rowHeight) {
@@ -153,6 +155,28 @@ class KeyboardPage(val kind: PageKind, val rows: List<KeyRow>) {
     /** Letter key centres in pixels, for [Glide]. */
     fun letterPixels(): Map<Char, FloatArray> =
         keys.filter { it.isLetter }.associate { it.code.toChar() to floatArrayOf(it.cx, it.cy) }
+}
+
+/**
+ * One-handed mode: the keys narrower and against one side, within a thumb's reach. The strip left free beside them
+ * (the rail) holds two buttons, back to full width and over to the other side.
+ */
+enum class Hand(val id: String) {
+    OFF("off"), LEFT("left"), RIGHT("right");
+
+    val other get() = when (this) { LEFT -> RIGHT; RIGHT -> LEFT; OFF -> OFF }
+
+    /** Where the keys go in a keyboard [total] wide: their left edge and their width. */
+    fun place(total: Float): Pair<Float, Float> {
+        val keys = if (this == OFF) total else total * SHARE
+        return (if (this == RIGHT) total - keys else 0f) to keys
+    }
+
+    companion object {
+        /** The keys' share of the keyboard's width: keys about a fifth narrower, and a rail wide enough to tap. */
+        const val SHARE = 0.82f
+        fun of(id: String?) = entries.firstOrNull { it.id == id } ?: OFF
+    }
 }
 
 object Layouts {

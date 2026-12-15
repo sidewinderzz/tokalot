@@ -754,11 +754,22 @@ class Prefs(ctx: Context) {
     var kbNumberRow: Boolean
         get() = sp.safeBoolean("kb_number_row", false)
         set(v) = sp.edit().putBoolean("kb_number_row", v).apply()
-    /** The typing diary for donating (see TypingDiary): off until switched on; this phone only, not synced. */
+    /** One-handed mode (see [Hand]): this phone only, not synced, since it goes with the phone's size. */
+    var kbHand: Hand
+        get() = Hand.of(sp.getString("kb_hand", null))
+        set(v) { sp.edit().putString("kb_hand", v.id).apply { if (v != Hand.OFF) putString("kb_hand_side", v.id) }.apply() }
+    /** The side one-handed mode was last on, for turning it back on. */
+    val kbHandSide: Hand
+        get() = Hand.of(sp.getString("kb_hand_side", null)).let { if (it == Hand.OFF) Hand.RIGHT else it }
+    /** The bar offers an emoji for a word that has one (see [EmojiWords]); this phone only, not synced. */
+    var kbEmojiWords: Boolean
+        get() = sp.safeBoolean("kb_emoji_words", true)
+        set(v) = sp.edit().putBoolean("kb_emoji_words", v).apply()
     /** The keyboard's GIF page (KLIPY): off until turned on, since searches go to an outside service. */
     var kbGifs: Boolean
         get() = sp.safeBoolean("kb_gifs", false)
         set(v) = sp.edit().putBoolean("kb_gifs", v).apply()
+    /** The typing diary for donating (see TypingDiary): off until switched on; this phone only, not synced. */
     var kbDonate: Boolean
         get() = sp.safeBoolean("kb_donate", false)
         set(v) = sp.edit().putBoolean("kb_donate", v).apply()
