@@ -283,9 +283,9 @@ public static class NoteImport
         };
         // Gemini's OpenAI-style endpoint only knows the older max_tokens. GPT-OSS thinks first, and that counts against the cap.
         var cap = c.Id == "GEMINI" ? "max_tokens" : "max_completion_tokens";
-        if (model.Contains("gpt-oss")) { chat["reasoning_effort"] = "low"; chat[cap] = maxTokens + 2000; }
+        if (AutoModels.ReasoningEffort(model) is { } effort) { chat["reasoning_effort"] = effort; chat[cap] = maxTokens + 2000; }
         else chat[cap] = maxTokens;
-        var r = await Net.PostJson(c.BaseUrl + "/chat/completions", new Dictionary<string, string> { ["Authorization"] = "Bearer " + key }, chat, 60_000);
+        var r = await AutoModels.PostChat(c.BaseUrl + "/chat/completions", new Dictionary<string, string> { ["Authorization"] = "Bearer " + key }, chat, 60_000);
         return r["choices"]?[0]?["message"]?["content"]?.ToString() ?? "";
     }
 

@@ -176,7 +176,7 @@ Tokalot is free. You pay your AI providers directly, at their rates:
 | | Typical monthly cost for heavy use |
 |---|---|
 | Groq (default) | Free tier covers most people; paid is a few cents |
-| Claude Haiku 4.5 for cleanup | About $0.60 |
+| Claude Haiku for cleanup | Around a dollar |
 | On-device only | $0, fully offline |
 
 <sub>Estimates for roughly 40,000 spoken words over 7 weeks, from each provider's list prices. The app tracks your own usage and estimated cost under Settings › Usage.</sub>

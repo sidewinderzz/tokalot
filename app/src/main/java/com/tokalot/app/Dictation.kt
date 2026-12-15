@@ -125,6 +125,7 @@ class Dictation(context: Context) {
         pingMs = -1
         pingDone = false
         warmedAt = if (prefs.cloudSttReady) System.nanoTime() else 0L
+        AutoModels.refreshSoon(prefs) // once a day: move to the providers' newest models
         Thread {
             if (prefs.cloudSttReady) {
                 val c = prefs.stt
@@ -441,6 +442,12 @@ class Dictation(context: Context) {
 
     /** Sends the compressed file when there is one; if the provider rejects the format, sends WAV instead. */
     private fun transcribeCloud(
+        prefs: Prefs, c: SttChoice, samples: FloatArray, m4a: File?, hint: String, audioMs: Long, call: Call,
+    ): String = AutoModels.retryIfRetired(prefs, c.service, { prefs.sttModel(c) }) {
+        transcribeCloudOnce(prefs, c, samples, m4a, hint, audioMs, call)
+    }
+
+    private fun transcribeCloudOnce(
         prefs: Prefs, c: SttChoice, samples: FloatArray, m4a: File?, hint: String, audioMs: Long, call: Call,
     ): String {
         fun send(audio: Upload) = CloudStt.transcribe(

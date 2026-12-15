@@ -10,7 +10,7 @@
     <RootNamespace>Tokalot.Desktop</RootNamespace>
     <Product>Tokalot</Product>
     <Company>sidewinderzz</Company>
-    <Version>0.20.0</Version>
+    <Version>0.21.0</Version>
     <!-- Apple silicon unless another one is asked for (-r osx-x64 for Intel Macs; -r linux-x64 runs the screenshot mode on Linux). -->
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">osx-arm64</RuntimeIdentifier>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
@@ -36,6 +36,7 @@
   <!-- The platform-neutral core, shared with the Windows and Linux apps (linked, not copied). -->
   <ItemGroup>
     <Compile Include="..\..\windows\Tokalot.Desktop\Core\Backup.cs" Link="Shared\Core\Backup.cs" />
+    <Compile Include="..\..\windows\Tokalot.Desktop\Core\AutoModels.cs" Link="Shared\Core\AutoModels.cs" />
     <Compile Include="..\..\windows\Tokalot.Desktop\Core\Catalog.cs" Link="Shared\Core\Catalog.cs" />
     <Compile Include="..\..\windows\Tokalot.Desktop\Core\Cleanup.cs" Link="Shared\Core\Cleanup.cs" />
     <Compile Include="..\..\windows\Tokalot.Desktop\Core\Dictation.cs" Link="Shared\Core\Dictation.cs" />

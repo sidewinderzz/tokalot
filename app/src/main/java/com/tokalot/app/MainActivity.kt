@@ -200,6 +200,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        AutoModels.refreshSoon(prefs)
         History.onChange = { if (onHomeList()) render() }
         AppMic.onChange = { if (!isDestroyed && onHomeList()) render() }
         Notes.onChange = { refreshNotes() }

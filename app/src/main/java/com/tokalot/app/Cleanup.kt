@@ -132,6 +132,15 @@ object Cleanup {
         category: AppCategory = AppCategory.OTHER, appLabel: String? = null, call: Call? = null,
         polish: Boolean = prefs.polish, pieces: Boolean = false, spot: TextTools.Spot? = null, typed: Boolean = false,
         shell: String? = null,
+    ): Result = AutoModels.retryIfRetired(prefs, choice.service, { prefs.cleanupModel(choice) }) {
+        runOnce(prefs, choice, text, hasSnippets, category, appLabel, call, polish, pieces, spot, typed, shell)
+    }
+
+    private fun runOnce(
+        prefs: Prefs, choice: CleanupChoice, text: String, hasSnippets: Boolean,
+        category: AppCategory, appLabel: String?, call: Call?,
+        polish: Boolean, pieces: Boolean, spot: TextTools.Spot?, typed: Boolean,
+        shell: String?,
     ): Result {
         val key = prefs.key(choice.service)
         val model = prefs.cleanupModel(choice)
@@ -177,10 +186,10 @@ object Cleanup {
                         .put(JSONObject().put("role", "system").put("content", system))
                         .put(JSONObject().put("role", "user").put("content", user))
                 )
-            // GPT-OSS is a reasoning model; keep its thinking short so latency stays low.
-            if (model.contains("gpt-oss")) body.put("reasoning_effort", "low")
+            // Reasoning models (GPT-OSS, Luna): keep their thinking as short as they allow so latency stays low.
+            AutoModels.reasoningEffort(model)?.let { body.put("reasoning_effort", it) }
             if (choice == CleanupChoice.GROQ) body.put("temperature", 0)
-            val res = Net.postJson(
+            val res = AutoModels.postChat(
                 "${choice.baseUrl}/chat/completions",
                 mapOf("Authorization" to "Bearer $key"),
                 body, readTimeoutMs = waitMs, call = call

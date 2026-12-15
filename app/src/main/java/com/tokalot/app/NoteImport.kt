@@ -415,9 +415,10 @@ object NoteImport {
         // GPT-OSS thinks before it answers; its thinking counts against the cap, so it gets room and is kept short.
         // Gemini's OpenAI-style endpoint only knows the older max_tokens.
         val cap = if (c == CleanupChoice.GEMINI) "max_tokens" else "max_completion_tokens"
-        if (model.contains("gpt-oss")) body.put("reasoning_effort", "low").put(cap, maxTokens + 2000)
+        val effort = AutoModels.reasoningEffort(model)
+        if (effort != null) body.put("reasoning_effort", effort).put(cap, maxTokens + 2000)
         else body.put(cap, maxTokens)
-        val res = Net.postJson("${c.baseUrl}/chat/completions", mapOf("Authorization" to "Bearer $key"), body, readTimeoutMs = 60_000)
+        val res = AutoModels.postChat("${c.baseUrl}/chat/completions", mapOf("Authorization" to "Bearer $key"), body, readTimeoutMs = 60_000)
         return res.getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content")
     }
 }

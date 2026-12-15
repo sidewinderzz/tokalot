@@ -2072,16 +2072,16 @@ class SettingsScreen(private val a: MainActivity) {
         c
     }
 
-    /** Advanced: the model names (change only if a provider renames one) and the timings of the last dictations. */
+    /** Advanced: the model names (blank = the newest, checked daily; typed = pinned) and the timings of the last dictations. */
     private fun advanced() = with(a) {
         val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         if (prefs.stt != SttChoice.LOCAL) {
             body.addView(text("Speech to text: ${prefs.stt.label}", 15f, bold = true))
-            body.addView(modelField(prefs.sttModel(prefs.stt)) { prefs.setSttModel(prefs.stt, it) })
+            body.addView(modelField(prefs.sttModelPinned(prefs.stt), prefs.sttModel(prefs.stt)) { prefs.setSttModel(prefs.stt, it) })
         }
         if (prefs.cleanup != CleanupChoice.OFF) {
             body.addView(text("AI cleanup: ${prefs.cleanup.label}", 15f, bold = true), lp().margins(this, t = if (body.childCount > 0) 16 else 0))
-            body.addView(modelField(prefs.cleanupModel(prefs.cleanup)) { prefs.setCleanupModel(prefs.cleanup, it) })
+            body.addView(modelField(prefs.cleanupModelPinned(prefs.cleanup), prefs.cleanupModel(prefs.cleanup)) { prefs.setCleanupModel(prefs.cleanup, it) })
         }
         val timings = prefs.speedLog
         body.addView(text("Last dictations", 15f, bold = true), lp().margins(this, t = if (body.childCount > 0) 16 else 0))
@@ -2091,10 +2091,11 @@ class SettingsScreen(private val a: MainActivity) {
         Unit
     }
 
-    private fun modelField(value: String, save: (String) -> Unit): View = with(a) {
+    /** pinned: the name typed here ("" = automatic); inUse: the model dictation uses right now. */
+    private fun modelField(pinned: String, inUse: String, save: (String) -> Unit): View = with(a) {
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(text("Model name (change only if the provider renames it)", 13f, C.SUB), lp().margins(this, t = 10, b = 4, l = 4))
-        val f = field("Model", value)
+        box.addView(text("Model: leave blank to always use the newest (checked daily), or type a name to keep one", 13f, C.SUB), lp().margins(this, t = 10, b = 4, l = 4))
+        val f = field("Automatic: $inUse", pinned)
         f.onChange { save(it) }
         box.addView(f)
         box

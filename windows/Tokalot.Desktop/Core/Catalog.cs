@@ -23,16 +23,16 @@ public static class Catalog
     {
         new("LOCAL", "On-device", null, "", "", "Free, offline, audio never leaves this PC. Less accurate."),
         new("GROQ", "Groq Whisper", "groq", "https://api.groq.com/openai/v1", "whisper-large-v3-turbo", "Fastest and most accurate per dollar. Free tier covers heavy use."),
-        new("OPENAI", "OpenAI", "openai", "https://api.openai.com/v1", "gpt-4o-transcribe", "Top accuracy, about $0.006 per minute."),
+        new("OPENAI", "OpenAI", "openai", "https://api.openai.com/v1", "gpt-transcribe", "Top accuracy, paid per minute of audio."),
     };
 
     public static readonly CleanupOption[] Cleanup =
     {
         new("OFF", "Off", null, "", "", "Only strips um/uh. No AI, no cost."),
         new("GROQ", "Groq GPT-OSS 20B", "groq", "https://api.groq.com/openai/v1", "openai/gpt-oss-20b", "Lowest latency, pennies a month."),
-        new("CLAUDE", "Claude Haiku 4.5", "anthropic", "https://api.anthropic.com/v1", "claude-haiku-4-5", "Very good cleanup, about $0.60 a month at heavy use."),
-        new("GEMINI", "Gemini Flash-Lite", "gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-3.1-flash-lite-preview", "Cheap and fast."),
-        new("OPENAI", "OpenAI GPT-4.1 nano", "openai", "https://api.openai.com/v1", "gpt-4.1-nano", "Cheap and fast."),
+        new("CLAUDE", "Claude Haiku", "anthropic", "https://api.anthropic.com/v1", "claude-haiku-5-5", "Very good cleanup, low cost."),
+        new("GEMINI", "Gemini Flash-Lite", "gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-3.5-flash-lite", "Cheap and fast."),
+        new("OPENAI", "OpenAI Luna", "openai", "https://api.openai.com/v1", "gpt-6-luna", "Cheap and fast."),
     };
 
     public static readonly StyleOption[] Styles =
