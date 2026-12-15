@@ -1104,6 +1104,7 @@ class SettingsScreen(private val a: MainActivity) {
         kbGroup("Typing")
         kbSwitch("Autocorrect", "Fixes a mistyped word when you type a space or punctuation. Backspace straight after puts back what you typed.", prefs.kbAutocorrect) { prefs.kbAutocorrect = it }
         kbSwitch("Swipe typing", "Slide your finger from letter to letter instead of tapping.", prefs.kbSwipe) { prefs.kbSwipe = it }
+        kbSwitch("Sharper swipe typing (beta)", "A second look at each swipe by a small model on the phone, taught on real people's swipes. Right more often; each word may take a moment longer. Needs Swipe typing. Nothing leaves the phone.", prefs.kbSwipeNet) { prefs.kbSwipeNet = it }
         kbSwitch("Capitalize sentences", "A capital letter at the start of each sentence, where the app asks for one.", prefs.kbAutoCaps) { prefs.kbAutoCaps = it }
         kbSwitch("Double space for a period", "Two taps on the space bar type a period and a space.", prefs.kbDoubleSpace) { prefs.kbDoubleSpace = it }
         kbGroup("Suggestions and learning")

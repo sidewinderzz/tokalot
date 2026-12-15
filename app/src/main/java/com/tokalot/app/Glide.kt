@@ -45,8 +45,19 @@ class Glide(private val words: KeyboardWords) {
     /** When each kept point was reached (ms), where the caller says; a finger that stops shows as a long gap. */
     private val ts = LongArray(MAX_POINTS)
 
+    /** The network's opinion of a swipe, counted beside this one's own; null while it's switched off. */
+    var net: SwipeNet? = null
+    /** Every point as it came, for [net]: it was taught on whole swipes, where a slow finger leaves many close together. */
+    private val rawX = FloatArray(MAX_RAW)
+    private val rawY = FloatArray(MAX_RAW)
+    private val rawT = LongArray(MAX_RAW)
+    private var raw = 0
+
     companion object {
         private const val MAX_POINTS = 500
+        private const val MAX_RAW = 2000
+        /** Weight of [net]'s log-probability for a word. Picked on 6,000 of FUTO's real swipes, checked on 6,000 from other people. */
+        @JvmField var NET = 0.7f
         private const val SAMPLES = 64
         /** How far, in key widths, a swipe's length may be from a word's ideal length. */
         @JvmField var LENGTH_SLACK = 8.42f
@@ -171,9 +182,10 @@ class Glide(private val words: KeyboardWords) {
         return if (k.all { it in centers }) k else null
     }
 
-    fun start(x: Float, y: Float, time: Long = 0L) { count = 0; add(x, y, time) }
+    fun start(x: Float, y: Float, time: Long = 0L) { count = 0; raw = 0; add(x, y, time) }
 
     fun add(x: Float, y: Float, time: Long = 0L) {
+        if (raw < MAX_RAW) { rawX[raw] = x; rawY[raw] = y; rawT[raw] = time; raw++ }
         if (count >= MAX_POINTS) return
         if (count > 0) {
             val dx = xs[count - 1] - x
@@ -243,6 +255,7 @@ class Glide(private val words: KeyboardWords) {
 
         // Second pass: the best of those, closely, with the sentence around them.
         val best = ArrayList<Candidate>()
+        val reading = net?.read(rawX, rawY, rawT, raw, centers, keyW, keyH)
         val turns = if (TURN_WEIGHT > 0f) turns(user) else IntArray(0)
         for ((id, _) in rough) {
             val k = keys[id] ?: continue
@@ -260,6 +273,7 @@ class Glide(private val words: KeyboardWords) {
             if (ORDER_WEIGHT > 0f) shape -= ORDER_WEIGHT * orderMiss(k, user, radius)
             if (TURN_WEIGHT > 0f) shape -= TURN_WEIGHT * turnMiss(k, user, turns, radius)
             shape -= PAUSE_WEIGHT * pauseMiss(k, pauses)
+            if (reading != null) shape += NET * reading.fit(k)
             var score = shape
             val lp = next?.logProb(form)
             score += if (next != null) LM * (lp ?: UNKNOWN) + words.prob(id) * LM_WORD

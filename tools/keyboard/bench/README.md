@@ -12,7 +12,7 @@ keyboard code names) and `stubs/` a few empty classes for libraries the keyboard
 
 The first word picks the engine: `base` (word list only), `lm` (with the sentence model), `retro` (with the
 model and the second look at earlier words). `BOPTS="-Ddecoder=1"` adds the tap decoder to `sent`/`msent`;
-`-Dstrength=gentle|normal|bold` sets autocorrect strength; `-Dshow=N` lists misses.
+`-Dstrength=gentle|normal|bold` sets autocorrect strength; `-Dshow=N` lists misses. `-Dnet=1` turns on "Sharper swipe typing" for `swipe` and `realswipe`.
 
 ## Commands
 

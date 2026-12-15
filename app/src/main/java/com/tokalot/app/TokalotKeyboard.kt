@@ -56,6 +56,9 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         private var loading = false
         /** The small language model that reads the sentence (see [SentenceModel]); null if it didn't load. */
         private var model: SentenceModel? = null
+        /** The swipe network, while "Sharper swipe typing" is on. */
+        private var swipeNet: SwipeNet? = null
+        private var swipeNetLoading = false
         /** How autocorrect fares in each app (see [AppStyle]) and the autocorrect diary (see [FixLog]): this phone only. */
         private var appStyle: AppStyle? = null
         private var fixLog: FixLog? = null
@@ -551,6 +554,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         absorbCounts()
         fitApp()
         if (glide == null) glide = Glide(w)
+        useSwipeNet()
         emoji?.let { e -> panel?.let { if (it.data == null) it.data = e } }
         onLayoutChanged()
         refreshSpoken()
@@ -612,6 +616,25 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     }
 
     private fun useSpoken() { ac?.spoken = if (spokenHere) spoken else null }
+
+    /** Gives swiping its network when "Sharper swipe typing" is on, reading it in the background the first time. */
+    private fun useSwipeNet() {
+        if (!prefs.kbSwipeNet) swipeNet = null
+        glide?.net = swipeNet
+        if (!prefs.kbSwipeNet || swipeNet != null || swipeNetLoading) return
+        swipeNetLoading = true
+        val app = applicationContext
+        Thread {
+            val net = runCatching { SwipeNet.parse(app.assets.open("keyboard/swipe.net.bin").use { it.readBytes() }) }.getOrNull()
+            if (net == null) android.util.Log.w("TokalotKeyboard", "the swipe network didn't load")
+            main.post {
+                swipeNetLoading = false
+                if (net == null || !Prefs(app).kbSwipeNet) return@post
+                swipeNet = net
+                instance?.glide?.net = net
+            }
+        }.start()
+    }
 
     /** Tokalot's dictionary words (typed in, learned, or synced from another device) count as known words. */
     private fun addUserWords() {
@@ -694,6 +717,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         spokenHere = !password && info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0 && (prefs.kbSpoken || prefs.kbNotes)
         pkg = info.packageName
         smart = predictive && prefs.kbSmart
+        useSwipeNet()
         fixBack = smart && autocorrect && prefs.kbRetro
         phrases = fixBack && prefs.kbPhrase
         proof = smart && plainBox && prefs.kbProof

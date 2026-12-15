@@ -61,7 +61,7 @@ fun swipe(file: String, sigma: Float, cut: Float, seed: Int, reps: Int) {
     System.getProperty("near")?.let { Glide.NEAR = it.toFloat() }
     System.getProperty("rprior")?.let { Glide.ROUGH_PRIOR = it.toFloat() }
     System.getProperty("rethink")?.let { Glide.RETHINK = it.toFloat() }
-    val g = Glide(B.words)
+    val g = glide()
     g.setLayout(SwipeSim.centers, SwipeSim.unit, SwipeSim.rowH)
     val lines = File(file).readLines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }
     var total = 0; var top1 = 0; var top3 = 0; var none = 0
@@ -131,6 +131,9 @@ fun swipe(file: String, sigma: Float, cut: Float, seed: Int, reps: Int) {
     if (show > 0) println("  misses: " + misses.entries.sortedByDescending { it.value }.take(show).joinToString(", ") { "${it.key}${if (it.value > 1) " x${it.value}" else ""}" })
 }
 
+/** The app's swipe decoder; `-Dnet=1` gives it the network ("Sharper swipe typing"). */
+fun glide() = Glide(B.words).also { if (System.getProperty("net") != null) it.net = SwipeNet.parse(File("${B.A}/swipe.net.bin").readBytes())!! }
+
 /**
  * realswipe <tsv>: real people's swipes (lines as tools/keyboard/make_swipes.py writes them: word, word before,
  * canvas width, height, x,y points 0-1). With `lm`/`retro` the word before goes to the sentence model.
@@ -159,7 +162,8 @@ fun realSwipe(file: String) {
     val f = File(file)
     val lines = (if (file.endsWith(".gz")) java.util.zip.GZIPInputStream(f.inputStream()).bufferedReader().readLines() else f.readLines())
         .filter { it.isNotBlank() }
-    val g = Glide(B.words)
+    val g = glide()
+    System.getProperty("netw")?.let { Glide.NET = it.toFloat() }
     var count = 0; var first = 0; var shown = 0; var ns = 0L
     val show = System.getProperty("show")?.toInt() ?: 0
     val misses = ArrayList<String>()
