@@ -60,9 +60,10 @@ sentences fully right:
 | | `hurried 12 1` | 20.02%, 26.7% | 15.68%, 37.7% |
 | | `careful 13 1` | 3.12%, 84.2% | 1.51%, 91.1% |
 
-The look back on `tune.txt typical 2 1`, one run at a time on this machine: 1.85 median 57 ms, 99th percentile 148 ms;
-1.87 median 29 ms, 99th percentile 173 ms (a long garbled word is cut in many places). The longest it holds the
-lock in one step: 56 ms in 1.85, 28 ms in 1.87.
+The look back on `tune.txt typical 2 1`, one run at a time on this machine: 1.85 median 57 ms, 99th percentile 148 ms,
+slowest 182 ms; 1.87 median 28 ms, 99th percentile 137 to 139 ms, slowest 260 to 300 ms (a long garbled word is cut
+in many places). The longest it holds the lock in one step: 56 ms in 1.85, 16 to 26 ms in 1.87 (it varies from run
+to run).
 
 Swipe numbers (2026-12-08, `lm`, 2 reps): `swipe data/swipe_holdout.txt 0.25 0.2 1 2` 95.0% right, 98.8% on the bar,
 96.7% after the second look; `0.4 0.25` (sloppy) 87.8%, 95.2%, 91.2%. The swipe engine before (FlorisBoard-style shape
