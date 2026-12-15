@@ -11,6 +11,10 @@ versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per 
 - New built-in models: OpenAI speech is gpt-transcribe (gpt-4o-transcribe is being retired), OpenAI cleanup is GPT-6 Luna (GPT-4.1 nano was retired), Gemini cleanup is Gemini 3.5 Flash-Lite (the 3.1 preview was retired), Claude cleanup is Haiku 5.5.
 - OpenAI Luna cleanup is quick: Tokalot asks it to skip its long thinking step, which it otherwise does before every answer.
 - The model box in Settings shows the model in use as "Automatic: …". Leave it blank to keep getting the newest one, or type a model name to keep that one.
+- Hold the floating mic button still for a moment and three choices fan out around it: Note, Reminder and List. Slide toward one, let go and talk, then tap the button to finish. Reminder sets up a reminder from what you say ("lock the shop at 7:30"), List makes a checklist. Let go without sliding to close it.
+- Near the edge of the screen the choices fan out away from it, so they're always reachable.
+- The first time the button shows after this update, the choices pulse around it once so you know they're there.
+- Screen readers get the same three as actions on the button. Turn it off in Settings › Recording › Hold for Note, Reminder or List. Tap mode only, with voice notes on.
 
 ## 1.88 · 2026-12-15
 - Keyboard: "Sharper swipe typing (beta)" in Settings › Keyboard. A small model on the phone, taught on real people's swipes, takes a second look at each swipe. On 300 real swipes it picks the right word first 88 times in 100 (85 without it) and has it on the bar 93 times in 100 (91 without). Each word may take a moment longer. Off unless you turn it on; nothing leaves the phone.
