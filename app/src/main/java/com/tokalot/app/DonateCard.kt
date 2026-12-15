@@ -261,6 +261,7 @@ object Donation {
             "autocorrect" to p.kbAutocorrect.toString(),
             "numberRow" to p.kbNumberRow.toString(),
             "keyboardHeight" to p.kbHeight.toString(),
+            "oneHandedMode" to p.kbHand.id,
             "calibrationShown" to p.kbCalibrationShow.toString(),
             "screenWidthDp" to (m.widthPixels / m.density).toInt().toString(),
             "screenHeightDp" to (m.heightPixels / m.density).toInt().toString(),
