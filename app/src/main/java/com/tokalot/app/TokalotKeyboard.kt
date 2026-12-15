@@ -52,6 +52,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         private var history: TypingHistory? = null
         private var learnLog: LearnLog? = null
         private var emoji: EmojiData? = null
+        private var emojiWords: EmojiWords? = null
         private var loading = false
         /** The small language model that reads the sentence (see [SentenceModel]); null if it didn't load. */
         private var model: SentenceModel? = null
@@ -325,6 +326,8 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     /** What's said in dictations may steer suggestions here: switched on, and not a password box or an incognito tab. */
     private var spokenHere = false
     private var autocorrect = true
+    /** A word with an emoji of its own puts it on the bar here. */
+    private var emojiHere = false
     /** Not a web or email address, nor a box that asks for no suggestions: words may be fixed by themselves. */
     private var plainBox = true
     private var vibrate = true
@@ -504,6 +507,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
                 File(app.filesDir, LEARN_FILE).takeIf { it.exists() }?.readText()?.let { LearnLog.parse(it) }
             }.getOrNull() ?: LearnLog()
             val e = runCatching { app.assets.open("keyboard/emoji.txt").bufferedReader().use { EmojiData.load(it) } }.getOrNull()
+            val ew = runCatching { app.assets.open("keyboard/emoji_words.txt").bufferedReader().use { EmojiWords.load(it) } }.getOrNull()
             // The language model (en.nwp.bin, see Licenses) and how likely it finds each word anywhere.
             val m = runCatching {
                 val net = NextWordModel.parse(app.assets.open("keyboard/en.nwp.bin").use { it.readBytes() })
@@ -513,7 +517,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
             synchronized(LOCK) { apps(app); log(app) }
             main.post {
                 loading = false
-                words = w; emoji = e
+                words = w; emoji = e; emojiWords = ew
                 if (model == null) model = m
                 if (history == null) history = h
                 if (learnLog == null) learnLog = l
@@ -644,6 +648,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         dropOffer()
         lastCorrection = null; keepAsTyped = null; undone = null
         autoSpaced = false; phantomSpace = false
+        emojiSwap = null
         main.removeCallbacks(proofTick)
         backGen++
         synchronized(LOCK) { sessionKeep.clear() }
@@ -682,6 +687,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         personal = !password && info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0 && prefs.kbLearn
         aim = !password && info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0 && prefs.kbCalWatch
         autocorrect = prefs.kbAutocorrect && plainBox
+        emojiHere = predictive && plainBox && prefs.kbEmojiWords
         spokenHere = !password && info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0 && (prefs.kbSpoken || prefs.kbNotes)
         pkg = info.packageName
         smart = predictive && prefs.kbSmart
@@ -892,7 +898,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     override fun onKey(code: Int, x: Float, y: Float) {
         if (emojiMode == EmojiMode.SEARCH) { searchKey(code); return }
         if (gifSearching) { gifSearchKey(code); return }
-        if (code != KeyCode.SHIFT) { dropNotice(); if (code != KeyCode.DELETE) undone = null }
+        if (code != KeyCode.SHIFT) { dropNotice(); if (code != KeyCode.DELETE) { undone = null; emojiSwap = null } }
         lastTouch = SystemClock.uptimeMillis()
         val page = kv?.page
         if (page != null && page.kind == PageKind.LETTERS && page.unit > 0f && !x.isNaN() && (x != 0f || y != 0f)) {
@@ -1111,6 +1117,19 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         // Deleting on after an undo: the sentence is being rewritten, so the undo says nothing about the word.
         undone?.let { u -> if (personal) synchronized(LOCK) { learnLog?.redid(u.typed) } }
         undone = null
+        val swap = emojiSwap
+        emojiSwap = null
+        if (swap != null && word.isEmpty() && ic.getTextBeforeCursor(swap.second.length, 0)?.toString() == swap.second) {
+            // Straight after an emoji took a word's place: the word comes back.
+            ic.beginBatchEdit()
+            ic.deleteSurroundingText(swap.second.length, 0)
+            ic.commitText(swap.first, 1)
+            ic.endBatchEdit()
+            phantomSpace = false
+            resumeAt(ic)
+            showStrip()
+            return
+        }
         if (c != null && word.isEmpty()) {
             // Straight after an autocorrection: back to what was typed, and the correction goes on the bar, one
             // tap from coming back. An undo never counts as using the word (a backspace is as often a slip, or
@@ -1882,16 +1901,49 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         main.removeCallbacks(offerEnd)
     }
 
-    /** Fills the bar's three places, the first with [offer] while there is one. */
-    private fun bar(list: List<String>, bold: Int) {
+    /** Fills the bar's three places, the first with [offer] while there is one, the last with [word]'s emoji if it has one. */
+    private fun bar(list: List<String>, bold: Int, word: String? = null) {
         val k = kv ?: return
         val o = offer
         k.offer = o != null
-        if (o == null) { k.suggestions = list; k.boldSlot = bold; return }
+        barEmoji = null
+        if (o == null) {
+            val e = if (word != null && emojiHere) emojiFor(word) else null
+            val with = e?.let { EmojiWords.place(list, bold, it) }
+            if (with != null) barEmoji = e
+            k.suggestions = with ?: list; k.boldSlot = bold
+            return
+        }
         // The word space would put in keeps its place beside it.
         val rest = if (bold >= 2) listOf(list[bold]) + list.filterIndexed { i, _ -> i != bold } else list
         k.suggestions = listOf(o.text) + rest.take(2)
         k.boldSlot = if (bold < 0) -1 else if (bold >= 2) 1 else bold + 1
+    }
+
+    /** The emoji on the bar now, if any, and the word one just replaced with it (for a backspace straight after). */
+    private var barEmoji: String? = null
+    private var emojiSwap: Pair<String, String>? = null
+
+    /** [word]'s emoji, in the skin tone picked for it on the emoji page; null if this phone can't draw it. */
+    private fun emojiFor(word: String): String? {
+        val e = emojiWords?.find(word) ?: return null
+        return EmojiData.withTone(e, emojiTones()[e] ?: 0).takeIf { glyphs.hasGlyph(it) }
+    }
+    private val glyphs = android.graphics.Paint()
+
+    /** The bar's emoji was tapped: in place of the word being typed, or after the space that ended it. */
+    private fun pickEmoji(ic: InputConnection, e: String) {
+        val typed = word.toString()
+        if (glided) glideLooks.removeLastOrNull()
+        ic.commitText(e, 1)
+        if (typed.isNotEmpty()) emojiSwap = typed to e
+        resetWord()
+        pieces.clear(); taps.clear()
+        reach = null; lastCorrection = null; autoSpaced = false; spaceTyped = false; lastSpaceAt = 0
+        phantomSpace = true // the next word starts with a space; punctuation doesn't
+        recentEmoji(e)
+        updateShift()
+        showStrip()
     }
 
     /** Takes [w] out of the dictionary, the typing history and the keyboard's own list, all at once. */
@@ -1929,6 +1981,10 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         if (k.chips || busy() || searching()) return
         if (k.offer && slot == 0) return
         val s = k.suggestions.getOrNull(slot) ?: return
+        if (s == barEmoji) {
+            notice("Tap here to stop suggesting emoji", 5000) { prefs.kbEmojiWords = false; emojiHere = false; showStrip() }
+            return
+        }
         if (s.contains(' ') || !s.any { it.isLetter() }) return
         lastTouch = SystemClock.uptimeMillis()
         // Held on the word space would put in: why autocorrect wants it.
@@ -2028,6 +2084,8 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         }
         val back = undone
         undone = null
+        emojiSwap = null
+        if (!k.chips && s == barEmoji) { pickEmoji(ic, s); return }
         if (k.chips) {
             // Something to paste: a texted code, a picture, or something copied, as it is.
             val act = chipActions.getOrNull(slot) ?: return
@@ -2150,7 +2208,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
                 val current = word.toString()
                 val others = glideWords.filter { it != current }
                 val list = listOfNotNull(others.getOrNull(0), current, others.getOrNull(1))
-                bar(list, list.indexOf(current))
+                bar(list, list.indexOf(current), current)
                 return
             }
             // Worked out off the main thread, so the letter shows at once; the bar follows a moment later, and a
@@ -2195,7 +2253,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
                 main.post {
                     if (gen != stripGen || instance !== this || busy() || notice != null || emojiMode == EmojiMode.SEARCH) return@post
                     val next = list.map { if (caps) it.replaceFirstChar { c -> c.uppercaseChar() } else it }
-                    if (u == null) bar(next, -1) else bar(listOf(u.corrected) + next.filter { it != u.corrected }.take(2), 0)
+                    if (u == null) bar(next, -1, prev) else bar(listOf(u.corrected) + next.filter { it != u.corrected }.take(2), 0)
                 }
             }
             // Until it answers, the bar shows the offer or the correction to put back, not the last word's suggestions.
@@ -2212,7 +2270,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         val next = list.map { if (caps) it.replaceFirstChar { c -> c.uppercaseChar() } else it }
         // A correction was just undone: it comes first, so one tap puts it back.
         val u = undone?.takeIf { before?.toString()?.endsWith(it.typed + it.sep) == true }
-        if (u == null) { undone = null; bar(next, -1) }
+        if (u == null) { undone = null; bar(next, -1, if (before?.lastOrNull() == ' ') prev else null) }
         else bar(listOf(u.corrected) + next.filter { it != u.corrected }.take(2), 0)
     }
 
@@ -2232,7 +2290,8 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         if (original != null) {
             bar(listOfNotNull(original, typed, r.shown.firstOrNull { it != original && it != typed }), 1)
         } else {
-            bar(r.shown, r.pick)
+            // Not for a guess at the word, nor for "hi" on the way to "him": those come after the space.
+            bar(r.shown, r.pick, typed.takeIf { it.length >= EmojiWords.MIN_TYPED })
         }
     }
 
@@ -2558,6 +2617,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         prefs = Prefs(this)
         applyLook()
         autocorrect = prefs.kbAutocorrect && plainBox
+        emojiHere = predictive && plainBox && prefs.kbEmojiWords
         vibrate = prefs.kbVibrate
         sound = prefs.kbSound
         lettersPage = null // the number row may have changed; the letters come back when the menu closes
@@ -2899,6 +2959,18 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
 
     private fun emojiPrefs() = getSharedPreferences("keyboard", Context.MODE_PRIVATE)
 
+    /** The skin tone picked for each emoji that takes one. */
+    private fun emojiTones() = emojiPrefs().getString("emoji_tones", "")!!.split('\n').mapNotNull { line ->
+        val t = line.split('\t')
+        if (t.size == 2) t[1].toIntOrNull()?.let { t[0] to it } else null
+    }.toMap()
+
+    /** [text] goes to the front of the emoji page's recent ones. */
+    private fun recentEmoji(text: String) {
+        val recent = emojiPrefs().getString("emoji_recent", "")!!.split('\n').filter { it.isNotEmpty() && it != text }
+        emojiPrefs().edit().putString("emoji_recent", (listOf(text) + recent).take(RECENT_MAX).joinToString("\n")).apply()
+    }
+
     private fun openEmoji() {
         val k = kv ?: return
         val e = panel ?: return
@@ -2909,10 +2981,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         if (e.data == null) emoji?.let { e.data = it }
         val sp = emojiPrefs()
         e.recents = sp.getString("emoji_recent", "")!!.split('\n').filter { it.isNotEmpty() }
-        e.tones = sp.getString("emoji_tones", "")!!.split('\n').mapNotNull { line ->
-            val t = line.split('\t')
-            if (t.size == 2) t[1].toIntOrNull()?.let { t[0] to it } else null
-        }.toMap()
+        e.tones = emojiTones()
         e.gridHeight = k.height
         e.results = null
         e.reset()

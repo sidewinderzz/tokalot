@@ -754,6 +754,10 @@ class Prefs(ctx: Context) {
     var kbNumberRow: Boolean
         get() = sp.safeBoolean("kb_number_row", false)
         set(v) = sp.edit().putBoolean("kb_number_row", v).apply()
+    /** The bar offers an emoji for a word that has one (see [EmojiWords]); this phone only, not synced. */
+    var kbEmojiWords: Boolean
+        get() = sp.safeBoolean("kb_emoji_words", true)
+        set(v) = sp.edit().putBoolean("kb_emoji_words", v).apply()
     /** The typing diary for donating (see TypingDiary): off until switched on; this phone only, not synced. */
     /** The keyboard's GIF page (KLIPY): off until turned on, since searches go to an outside service. */
     var kbGifs: Boolean

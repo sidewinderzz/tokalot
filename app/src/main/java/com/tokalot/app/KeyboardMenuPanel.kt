@@ -157,6 +157,7 @@ class KeyboardMenuPanel(context: Context, private val listener: Listener) : Line
         switch("Number row", p.kbNumberRow) { prefs().kbNumberRow = it }
         switch("Swipe typing", p.kbSwipe) { prefs().kbSwipe = it }
         switch("Autocorrect", p.kbAutocorrect) { prefs().kbAutocorrect = it }
+        switch("Suggest emoji", p.kbEmojiWords) { prefs().kbEmojiWords = it }
         switch("Suggest what I copied", p.kbClipSuggest) { prefs().kbClipSuggest = it }
         switch("Sound on key press", p.kbSound) { prefs().kbSound = it }
         switch("Vibrate on key press", p.kbVibrate) { prefs().kbVibrate = it }
