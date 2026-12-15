@@ -6,6 +6,12 @@ the text of each GitHub release. Add a "## <versionName>" section, newest first,
 versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per change.
 -->
 
+## 1.88 · 2026-12-15
+- Keyboard: "Sharper swipe typing (beta)" in Settings › Keyboard. A small model on the phone, taught on real people's swipes, takes a second look at each swipe. On 300 real swipes it picks the right word first 88 times in 100 (85 without it) and has it on the bar 93 times in 100 (91 without). Each word may take a moment longer. Off unless you turn it on; nothing leaves the phone.
+- Keyboard: the first swipe after the keyboard opens is quicker.
+- Settings › Keyboard: the switches are grouped by what they're for, so they're easier to find.
+- Thanks to tester flyboy-byte for sharper swipe typing, the quicker first swipe and the grouped settings.
+
 ## 1.87 · 2026-12-15
 - Keyboard: autocorrect gets far fewer words wrong in everyday messages typed the way thumbs really go wrong (slips, letters left out, spaces and apostrophes missed). On the test messages it was tuned on, typical typing ends with 3.5 words in 100 wrong (7 before) and 78 messages in 100 fully right (63 before). On messages it was never tuned on: 6 words in 100 wrong (8.5 before), 71 messages in 100 fully right (62 before).
 - Keyboard: a word typed without its apostrophe gets it back more often ("Im", "cant", "Ill", "Id", and "Lets" at the start of a sentence; "so lets go", but not "she lets me"), and a word typed with its apostrophe and a wrong letter keeps it ("she'a" is "she's").
