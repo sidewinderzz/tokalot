@@ -950,6 +950,9 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
             val was = glided
             commitWord()
             if (space) ic.commitText(" ", 1)
+            // Paid: with no word to commit (a swiped word, then a full stop) it was still owed, and the next letter
+            // got a space of its own ("hello. t hen").
+            phantomSpace = false
             if (was) swipeLookBack()
         }
         lastCorrection = null
