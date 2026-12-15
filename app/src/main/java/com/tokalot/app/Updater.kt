@@ -36,6 +36,8 @@ object Updater {
     /** The newer release found last time we checked, if any (no network). */
     /** The newer release found by the last check, or null. [evenDismissed]: also when its banner was closed (Settings offers it anyway). */
     fun available(ctx: Context, evenDismissed: Boolean = false): Release? {
+        // Tokalot Dev (a computer-made test build) never offers the public app as its update.
+        if (ctx.packageName.endsWith(".dev")) return null
         val s = sp(ctx)
         val v = s.getString("version", null) ?: return null
         if (!isNewer(v, currentVersion(ctx))) return null

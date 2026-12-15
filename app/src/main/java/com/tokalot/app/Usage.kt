@@ -22,7 +22,7 @@ object Usage {
         CleanupChoice.GROQ to (0.075 to 0.30),
         CleanupChoice.CLAUDE to (1.0 to 5.0),
         CleanupChoice.GEMINI to (0.25 to 1.50),
-        CleanupChoice.OPENAI to (0.10 to 0.40),
+        CleanupChoice.OPENAI to (0.10 to 0.50), // GPT-6 Luna
     )
 
     data class Month(

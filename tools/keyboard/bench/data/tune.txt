@@ -1,0 +1,151 @@
+# Everyday messages for the realistic typing bench (`real`), written for the 2026-12-15 autocorrect pass and used
+# to tune it. Apostrophes are kept: the bench decides when a person leaves one out. holdout2.txt is the untouched set.
+hey can you grab some coffee on your way in
+i'm running about ten minutes behind
+don't forget we have practice tomorrow night
+did you hear back from the landlord yet
+i can't find my charger anywhere
+let's meet at the usual place around seven
+that's a great idea let me check with my wife
+she said she'd be here by lunch
+we're almost out of paper towels
+what time does the movie start
+i'll text you when i'm leaving work
+the kids are finally asleep
+could you send me that recipe you made last week
+it's supposed to rain all weekend
+i didn't get a chance to call them back
+he's been working late every night this week
+are you still coming to the party on saturday
+thanks again for dinner it was delicious
+my car is making a weird noise again
+i think i left my jacket at your place
+can you pick up the kids from school today
+the doctor said everything looks fine
+we should probably book the hotel soon
+i'm so tired i could sleep for a week
+have you seen the new episode yet
+don't worry about it we'll figure it out
+the package was supposed to arrive yesterday
+she's going to love the present you picked
+is there anything else you need from the store
+i was thinking we could go hiking this weekend
+sorry i missed your call i was in a meeting
+let me know if you want to grab lunch
+i haven't decided what to wear yet
+the traffic is terrible on the highway right now
+they're coming over for dinner on sunday
+we need to talk about the budget for next month
+my mom wants to know if you're coming for the holidays
+i just finished the report and sent it over
+can we push the meeting back an hour
+the restaurant was closed so we went somewhere else
+i'm proud of you for sticking with it
+please remember to lock the back door
+how much did you pay for the tickets
+i'll be there in five minutes
+the internet has been down since this morning
+you should definitely try the pasta there
+i forgot to tell you about the appointment
+he wasn't feeling well so he stayed home
+we got a new puppy and she's adorable
+what do you want to do for your birthday
+i'm not sure if i can make it tonight
+the battery on my laptop keeps dying
+could you look over my resume before i send it
+we're stuck in line at the grocery store
+i really appreciate your help with the move
+it's been a long day and i need a nap
+did you remember to pay the electric bill
+i'll call you after i get out of the shower
+the game was so close i couldn't watch the end
+can you believe how fast this year went by
+my brother is visiting from out of town
+i need to return these shoes they don't fit
+we're going to the beach if the weather holds up
+she told me the news this morning
+i can't wait to see you next week
+the printer is jammed again
+let me know when you're free to talk
+i'm making tacos for dinner if you want some
+that was the funniest thing i've seen all day
+the neighbors are having a party again
+could you water the plants while we're gone
+i have a dentist appointment on thursday morning
+he said he would fix the sink this weekend
+are we still on for coffee tomorrow
+i lost my keys again can you let me in
+the flight got delayed by two hours
+we should get together more often
+i'm going to bed early tonight
+did the kids eat anything for lunch
+it's my turn to drive this time
+the store didn't have the size i wanted
+i'll bring dessert if you bring the drinks
+she's always running late for everything
+can you send me the address again
+my phone is almost dead i'll call you later
+the meeting went better than i expected
+i've been meaning to ask you about that
+we need to buy a new vacuum cleaner
+what are you up to this afternoon
+the snow is supposed to start around midnight
+i think i'm coming down with a cold
+let's order pizza tonight
+he finally answered my email
+i'm stuck in traffic it might be a while
+the house is a mess but come over anyway
+could you help me move the couch on friday
+i don't think that's a good idea
+the baby kept us up all night
+we just got back from the airport
+is it okay if i bring a friend
+i already ate but thanks for asking
+the boss wants everyone in early tomorrow
+my sister just had her baby
+i was wondering if you could watch the dog
+the concert tickets go on sale at noon
+i'm really sorry about what happened
+did you see the message from the school
+we'll need to leave by six to make it on time
+the heater isn't working in the bedroom
+she wants to know what you think
+i'll pick up the groceries on my way home
+my back has been hurting since the gym
+can you remind me to call the bank
+the movie was way better than the book
+we're thinking about painting the kitchen
+i just saw the funniest video
+he forgot his lunch on the counter again
+are you going to the wedding next month
+i need a break from all this
+let me know how the interview goes
+the weather is perfect for a walk today
+i'll have to check my schedule
+our flight leaves early in the morning
+i can't believe it's already december
+she left her phone in my car
+what should we get for the teacher
+the dishwasher is leaking all over the floor
+i'm going to try a new recipe tonight
+we should invite them over sometime
+the class was cancelled because of the storm
+i've got a few errands to run first
+can you tell me where you parked
+my coworker brought donuts for everyone
+i'm almost done with the dishes
+the dog chewed up another shoe
+we'll see how it goes and decide later
+i haven't heard from him in weeks
+please let me know if anything changes
+the line at the post office was so long
+i'm excited for the trip this summer
+could you check if the oven is off
+they said the repair would take a week
+it's too cold to go outside today
+i'll meet you in the parking lot
+did you finish the homework for tomorrow
+my favorite show is back on tonight
+we need to schedule a time to talk
+the new phone is so much faster
+i'm heading out now see you soon

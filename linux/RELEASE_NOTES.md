@@ -1,5 +1,35 @@
 **Beta.** This is the first Linux build of Tokalot. It is a port of the Windows app with the same pages, settings and dictation pipeline.
 
+## New in 0.30.0
+
+- AI models now keep themselves current. Once a day Tokalot asks each service you have a key for which models it has, and uses the newest of the right kind: OpenAI's newest transcribe model (gpt-transcribe now) and newest Luna for cleanup, Claude's newest Haiku, Google's newest Flash-Lite. If a service ever says a model is gone, Tokalot checks right away and tries again with the new one, so dictation doesn't stop working when a model is retired.
+- New built-in models: OpenAI speech is gpt-transcribe (gpt-4o-transcribe is being retired), OpenAI cleanup is GPT-6 Luna (GPT-4.1 nano was retired), Gemini cleanup is Gemini 3.5 Flash-Lite (the 3.1 preview was retired), Claude cleanup is Haiku 5.5.
+- OpenAI Luna cleanup is quick: Tokalot asks it to skip its long thinking step, which it otherwise does before every answer.
+- The model box in Settings shows the model in use as "Automatic: …". Leave it blank to keep getting the newest one, or type a model name to keep that one.
+
+## New in 0.29.0
+
+- Voice notes: Skip silence now also shortens the longer pauses between words (half a second or more), measured from where each word's voice really starts and stops, since the word times from speech recognition run on into pauses. It trims firmly on clean recordings, gently on noisy ones, and only cuts parts with no sound. Short gaps are left, because each jump restarts the player here.
+- Auto speed no longer counts a pause hidden inside a word as slow talking.
+- Older voice notes are listened to again the first time you open them (no new transcription).
+
+## New in 0.28.0
+
+- The sidebar is one item per job, like the phone's tabs: Home, Notes (when it's on) and Words. Dictionary, Snippets and Style live together under Words, with chips at the top to switch. Settings sits at the bottom of the sidebar.
+- Settings' pages are grouped under Dictation, Notes and App, with Setup on top.
+- Voice notes are out of beta: the switch is now just Notes, under Settings › Notes.
+
+## New in 0.27.0
+
+- New: anonymous problem reports. When Tokalot crashes or a dictation fails at a step (not just a lost connection), a short report goes to the developer: what broke and where in the app, the app version, the operating system, and the last few log lines before it. Never your words, audio, notes, dictionary or keys. It's on unless your privacy level is Most private; switch it off with Send problem reports under Settings › Privacy.
+- New: Settings › Privacy › Sent reports shows every report sent from this computer, line by line, and "Send the app log to the developer" sends Tokalot's log when something is hard to explain.
+
+## New in 0.26.0
+
+- Fixed: a dictated list ("option one... option two...") could be pasted as one line with \n in it, like "options:\n1. Go to town". Each item now goes on its own line again.
+## New in 0.25.0
+
+- The ⓘ buttons next to switches (How sync works, Connect an AI assistant) are just the icon now, without a circle around them.
 ## New in 0.24.0
 
 - A voice note's ⋮ menu now has Auto speed (on or off) and "Auto speed aims for" with the paces to pick from, so you don't have to open the speed drawer or Settings. It's the same setting as Settings › Notes, for every note.

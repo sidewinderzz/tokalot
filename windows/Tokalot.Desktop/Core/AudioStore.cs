@@ -247,7 +247,7 @@ public static class NotePlayer
                     }
             }
             var db = NoteMedia.FrameLoudness(Mono(), provider.WaveFormat.SampleRate).ToArray();
-            return NoteMedia.SilenceCuts(NoteMedia.SpeechFrames(db), words, duration > 0 ? duration : reader.TotalTime.TotalSeconds);
+            return NoteMedia.QuietCuts(db, words, duration > 0 ? duration : reader.TotalTime.TotalSeconds);
         }
         catch { return null; }
     }

@@ -40,7 +40,7 @@ object NoteImport {
         /** The app it was shared from ("WhatsApp"), if known. */
         val source: String? get() = o.optString("source").takeIf { it.isNotEmpty() }
         /** Where the recording has no voice, once it's been listened for (see [findSilence]). */
-        val silence: List<ClosedFloatingPointRange<Double>>? get() = o.optJSONArray("silence")?.let { a ->
+        val silence: List<ClosedFloatingPointRange<Double>>? get() = o.optJSONArray("silence")?.takeIf { o.optInt("silenceV") == SILENCE_V }?.let { a ->
             List(a.length()) { a.getJSONArray(it).let { r -> r.getDouble(0)..r.getDouble(1) } }
         }
         val words: List<NoteMedia.Word> get() = o.optJSONArray("words")?.let { a ->
@@ -185,13 +185,17 @@ object NoteImport {
      * Listens through a recording for where someone is talking (blocking: call it off the main thread) and saves the
      * stretches with no voice and no transcribed word, which Skip silence jumps over. Done once per recording.
      */
+    /** Bumped when how silence is found changes, so notes listened to before are listened to again. 2: even pauses. */
+    const val SILENCE_V = 2
+
     fun findSilence(ctx: Context, id: Long): List<ClosedFloatingPointRange<Double>> {
         info(ctx, id)?.silence?.let { return it }
         val inf = info(ctx, id) ?: return emptyList()
         val file = audioFile(ctx, id) ?: return emptyList()
         val loudness = decodeLoudness(file) ?: return emptyList()
-        val cuts = NoteMedia.silenceCuts(NoteMedia.speechFrames(loudness.toFloatArray()), inf.words, inf.duration)
+        val cuts = NoteMedia.quietCuts(loudness.toFloatArray(), inf.words, inf.duration)
         update(ctx, id) { o ->
+            o.put("silenceV", SILENCE_V)
             o.put("silence", JSONArray().also { a -> cuts.forEach { a.put(JSONArray().put(it.start).put(it.endInclusive)) } })
         }
         return cuts
@@ -415,9 +419,10 @@ object NoteImport {
         // GPT-OSS thinks before it answers; its thinking counts against the cap, so it gets room and is kept short.
         // Gemini's OpenAI-style endpoint only knows the older max_tokens.
         val cap = if (c == CleanupChoice.GEMINI) "max_tokens" else "max_completion_tokens"
-        if (model.contains("gpt-oss")) body.put("reasoning_effort", "low").put(cap, maxTokens + 2000)
+        val effort = AutoModels.reasoningEffort(model)
+        if (effort != null) body.put("reasoning_effort", effort).put(cap, maxTokens + 2000)
         else body.put(cap, maxTokens)
-        val res = Net.postJson("${c.baseUrl}/chat/completions", mapOf("Authorization" to "Bearer $key"), body, readTimeoutMs = 60_000)
+        val res = AutoModels.postChat("${c.baseUrl}/chat/completions", mapOf("Authorization" to "Bearer $key"), body, readTimeoutMs = 60_000)
         return res.getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content")
     }
 }

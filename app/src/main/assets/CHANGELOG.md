@@ -6,6 +6,140 @@ the text of each GitHub release. Add a "## <versionName>" section, newest first,
 versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per change.
 -->
 
+## 1.89 · 2026-12-15
+- AI models now keep themselves current. Once a day Tokalot asks each service you have a key for which models it has, and uses the newest of the right kind: OpenAI's newest transcribe model (gpt-transcribe now) and newest Luna for cleanup, Claude's newest Haiku, Google's newest Flash-Lite. If a service ever says a model is gone, Tokalot checks right away and tries again with the new one, so dictation doesn't stop working when a model is retired.
+- New built-in models: OpenAI speech is gpt-transcribe (gpt-4o-transcribe is being retired), OpenAI cleanup is GPT-6 Luna (GPT-4.1 nano was retired), Gemini cleanup is Gemini 3.5 Flash-Lite (the 3.1 preview was retired), Claude cleanup is Haiku 5.5.
+- OpenAI Luna cleanup is quick: Tokalot asks it to skip its long thinking step, which it otherwise does before every answer.
+- The model box in Settings shows the model in use as "Automatic: …". Leave it blank to keep getting the newest one, or type a model name to keep that one.
+- Hold the floating mic button still for a moment and three choices fan out around it: Note, Reminder and List. Slide toward one, let go and talk, then tap the button to finish. Reminder sets up a reminder from what you say ("lock the shop at 7:30"), List makes a checklist. Let go without sliding to close it.
+- Near the edge of the screen the choices fan out away from it, so they're always reachable.
+- The first time the button shows after this update, the choices pulse around it once so you know they're there.
+- Screen readers get the same three as actions on the button. Turn it off in Settings › Recording › Hold for Note, Reminder or List. Tap mode only, with voice notes on.
+
+## 1.88 · 2026-12-15
+- Keyboard: "Sharper swipe typing (beta)" in Settings › Keyboard. A small model on the phone, taught on real people's swipes, takes a second look at each swipe. On 300 real swipes it picks the right word first 88 times in 100 (85 without it) and has it on the bar 93 times in 100 (91 without). Each word may take a moment longer. Off unless you turn it on; nothing leaves the phone.
+- Keyboard: the first swipe after the keyboard opens is quicker.
+- Settings › Keyboard: the switches are grouped by what they're for, so they're easier to find.
+- Thanks to tester flyboy-byte for sharper swipe typing, the quicker first swipe and the grouped settings.
+
+## 1.87 · 2026-12-15
+- Keyboard: autocorrect gets far fewer words wrong in everyday messages typed the way thumbs really go wrong (slips, letters left out, spaces and apostrophes missed). On the test messages it was tuned on, typical typing ends with 3.5 words in 100 wrong (7 before) and 78 messages in 100 fully right (63 before). On messages it was never tuned on: 6 words in 100 wrong (8.5 before), 71 messages in 100 fully right (62 before).
+- Keyboard: a word typed without its apostrophe gets it back more often ("Im", "cant", "Ill", "Id", and "Lets" at the start of a sentence; "so lets go", but not "she lets me"), and a word typed with its apostrophe and a wrong letter keeps it ("she'a" is "she's").
+- Keyboard: "ill", "id", "shed", "hell" and "shell" become "I'll", "I'd", "she'd", "he'll" and "she'll" where the rest of the sentence says so ("ill be there in ten minutes"), and stay as they are where it doesn't ("he felt ill").
+- Keyboard: when you finish a sentence, its last word is checked too, and how sentences end counts ("let me check with my wide." becomes "wife").
+- Keyboard: two words run together are split wherever the space was missed, not only where b, n, v, c or m took its place ("attje" is "at the", "ifthe" is "if the"), and a letter left by itself is read as the short word it was meant to be ("what are you up t this afternoon").
+- Keyboard: "goin", "comin" and "lenth" become "going", "coming" and "length", and "cn" becomes "can".
+- Keyboard: right after a space, a low tap on c, v, b or n always types the letter. It could be taken as a second space and make a full stop ("you. ould").
+- Keyboard: the second look at earlier words is quicker and holds up your typing less.
+
+## 1.86 · 2026-12-15
+- Keyboard: one-handed mode. The keys move to the left or right side at a little over three quarters of the width, with buttons to swap sides or go back to full width. Turn it on from the keyboard menu, a top bar button you can add, or Settings. Off unless you turn it on.
+- Keyboard: the bar suggests an emoji for about 400 words that have one ("pizza" offers 🍕 in the last spot). Tap it to swap the word for the emoji, or after a space to add it. Turn it off in Settings or the keyboard menu, or hold the emoji.
+- Keyboard: swiping a word, tapping a full stop and then typing no longer puts a stray space inside the next word ("hello. t hen").
+- Keyboard: GIFs keep only the small previews on the phone. The full GIF you send is downloaded fresh each time and not kept, as KLIPY's terms ask. When GIFs come with a key built into the app and it hits its limit, the GIF page now says so.
+- Thanks to tester flyboy-byte for one-handed mode, emoji suggestions, the stray-space fix and the GIF key work.
+
+## 1.85 · 2026-12-15
+- Keyboard: GIFs and stickers. Turn them on in Settings › Keyboard › GIFs and stickers, and a GIF button on the emoji page (or on the top bar, if you add it) opens trending GIFs and stickers, with search on the letter keys and your recently sent ones. Picking one sends it straight into apps that take pictures, or copies it when an app doesn't. They come from KLIPY, an outside service: your searches go there with a random ID for this phone, never your name or what you type elsewhere. Off unless you turn it on.
+- Keyboard: hiding the keyboard while you dictate (Back, or swiping it down to read the chat) no longer stops the recording. It keeps going, the words still go into the same text box, and the mic on the bar or Stop on the notification finishes it.
+- Keyboard: holding down a key with lots of extra characters (the period) no longer crashes the keyboard on narrower phones. The popup now shrinks to fit.
+- Thanks to tester flyboy-byte for the GIF page and the hidden-keyboard dictation.
+
+## 1.84 · 2026-12-11
+- Keyboard: a long word with two slips in it ("dofferemt") is now fixed when only one word comes anywhere near it, even when that word isn't a common one. On our test sentences, 77 typos in 100 get fixed (72 before), and no more good words get changed by mistake.
+- Keyboard: b, n or v typed instead of the space ("needbmore") is now split into two words ("need more") as readily as a space you missed. Those keys sit right above the space bar.
+- Keyboard: when you swipe, resting for a moment on a letter tells the keyboard that letter is in the word, so "pot", "pit" and "put" (the same straight line) come out as the one you paused on. A swipe without a pause works as before.
+- Keyboard: with "Read the whole sentence" off, swipe also uses the everyday word pairs for the word before.
+- Thanks to tester flyboy-byte, whose work all of these are.
+
+## 1.83 · 2026-12-10
+- Voice notes: Skip silence now evens out the pauses between words, not just the long silences. The word times from speech recognition are loose (a word often runs on into the pause after it), so Tokalot listens to each recording, finds where every word's voice really starts and stops, and cuts each pause down to a natural length, a little longer after commas and sentence ends.
+- How much it trims depends on how clean the recording is: firm on a clear recording, gentle on a noisy one, and not at all when the voice can't be told from the background. Only parts with no sound at all are cut, so a laugh or a word the transcript missed always plays.
+- Auto speed no longer counts a pause hidden inside a word as slow talking, so it speeds up the talking itself.
+- Older voice notes get the same: each is listened to again on the phone the first time you open it (no new transcription).
+
+## 1.82 · 2026-12-09
+- Keyboard: swipe typing is checked against real people's swipes now, not just drawn ones, and gets the right word first more often (81 in 100 before, 85 now; the right word is among the three on the bar 91 times in 100). Each word's letters must be passed in order and the sharp turns of your finger must land on its letters, and a swipe that lifts short of or past the last letter still finds the word. Thanks to tester flyboy-byte, whose work this is.
+- Keyboard: when the keyboard's memory of what you type fills up, it forgets old words you rarely used, not the ones you started using lately.
+- Keyboard: with "Read the whole sentence" off, the bar's next-word guesses come from a table of everyday English word pairs, so "thank" offers "you" (right about 22 times in 100, was 15).
+
+## 1.81 · 2026-12-08
+- Keyboard: swipe typing reads the whole sentence, not just the shape. "To" and "too", or "the" and "there", draw the same line, so the words before now decide which one goes in. On our test sentences swipes come out right 95 times in 100 for a careful swipe (83 before) and 88 for a sloppy one (59 before).
+- Keyboard: a swiped word is looked at again once you swipe or type the next word or two. If what followed shows it was another of the swipe's words ("the is a problem"), it is changed with a quick flash and Undo on the bar. A word you picked from the bar is left alone.
+- Keyboard: a swipe that starts or ends a little off its first or last letter still finds the word, and each swipe is matched point by point, so slowing down at some letters and hurrying past others no longer throws it.
+
+## 1.80 · 2026-12-08
+- Keyboard: you can now donate typing data to help make autocorrect better. Turn on Settings › Keyboard › Donate typing data, type as usual or take a 3-minute typing round, then Review and export makes a .zip you share yourself by text, email or Drive. It keeps where your taps land and what came of each word. Names, numbers, emails and links are masked first, nothing from password boxes is kept, and the app never sends it anywhere. It's off unless you turn it on.
+
+## 1.79 · 2026-12-08
+- Keyboard: if the keyboard closes while you're dictating (scrolling the screen, the back button), the words now go into the same text box when they're ready. Before, they were copied to the clipboard and the rough draft stayed in the box, so you had to delete it and paste.
+- Keyboard: when you move to another text box mid-dictation, the rough draft is taken out of the first box even in apps that keep underlined text, and the clean words are copied for you to paste.
+- Keyboard: a number typed by mistake inside a word is read as the letter under it, or as one tap too many. "th3n" becomes "then" and "g0ing" becomes "going". A number at the start or end of a word ("web3", "4u"), or one the dictionary knows ("MP3"), is only offered on the bar, never changed.
+
+## 1.78 · 2026-12-08
+- New keyboard look: Material gradient. Like Sunset and Aurora, with a gradient background and coloured letters, but in one colour: your phone's theme colour (Material You), or the keyboard colour you pick. Find it in the Keyboard tab or the keyboard's own menu.
+- Keyboard: the bar predicts the word you are in the middle of from the whole sentence, not just from the letters. After "this is the best thing that could ever happ" it offers "happen", where it used to offer "help". Letters count as where your finger landed, so a slip early in a word no longer hides it. Space puts the predicted word in when the sentence clearly expects it.
+- Keyboard: the next-word bar weighs your own habits and the sentence together. Before, three word pairs you had typed could fill the whole bar whatever the sentence said.
+- Keyboard: one or two letters in, the bar shows the words the sentence expects ("reset my pa" offers "password", "look forward to he" offers "hearing").
+- Keyboard: "its" and "it's", "were" and "we're", "well" and "we'll" are put right from the words that follow.
+- Keyboard: a key press no longer waits behind the background reading of the sentence, and long sentences (over 24 words) no longer slow each word down.
+
+## 1.77 · 2026-12-08
+- New layout: one tab per job. The tabs are Home, Notes, Keyboard and Words. Dictionary, Snippets and Style live together under Words, with chips at the top to switch between them.
+- Notes and Keyboard show when you use them. The welcome and Settings › Setup › What you use pick the way you talk into other apps (floating mic, Tokalot Keyboard or just the app) and whether you use Notes. Nothing is switched off or deleted by it.
+- Settings is the gear at the top right, one tap from every tab. Its pages are grouped under Dictation, Keyboard, Notes and App. The ☰ menu is gone: Word stats is the card on Home, and Send feedback is under Settings › About.
+- New: Record, Note and Reminder at the top of Home. Each records right in the app, so it works before the floating mic or the keyboard is set up. Note and Reminder save to Notes.
+- New: the Keyboard tab shows whether the keyboard is on, a box to try it, its main switches, and every look drawn as a real keyboard so you can see it before you pick it. The same pictures are in Settings › Keyboard.
+- Notes are out of beta. New installs start with Notes on; if you had them off, turn them on in Settings › Setup.
+
+## 1.76 · 2026-12-08
+- New: anonymous problem reports. When Tokalot crashes, Android stops it, or a dictation fails at a step (not just a lost connection), a short report goes to the developer: what broke and where in the app, the app and Android version and the phone model, and the last few app steps before it. Never your words, audio, notes, dictionary or keys. It's on unless your privacy level is Most private; switch it off with Send problem reports under Settings › Privacy.
+- New: Settings › Privacy › Sent reports shows every report sent from this phone, line by line.
+- New: Send to developer on the mic button log (Settings › Setup), so a log reaches the developer without sharing it by hand.
+
+## 1.75 · 2026-12-08
+- Keyboard: space finishes a word you've started. When the sentence is plainly waiting for one word that begins with what you typed ("it was absol", "see you tomor"), that word is highlighted on the bar and space puts it in. Backspace right after gives you back what you typed. Needs Read the whole sentence; off at Gentle.
+- Keyboard: Read my taps is much bolder with garbled words. A word that is no word at all ("heatcup", "wormong", "meavecnpw") is now worked out from its taps and the sentence ("heat up", "working", "leave now"), also when it is the last word before a full stop, comma or question mark. Real words and names are as safe as before.
+- Fixed: a dictated list ("option one... option two...") could come out as one line with \n in it, like "options:\n1. Go to town". Each item now goes on its own line again.
+
+## 1.74 · 2026-12-07
+- New: smart autocorrect. A small language model on the phone now reads the whole sentence, so the keyboard picks the word that fits, not just the nearest one, and guesses the next word much better. Nothing you type leaves the phone for it. Switch it off with Read the whole sentence under Settings › Keyboard › Smart autocorrect.
+- New: Fix earlier words. A word that turns out wrong once you type on ("I need to by a new phone") is changed to the one you meant, with a flash where the app shows one and Undo on the bar. Undo leaves that word alone for the rest of the text box, and a fix you undo twice is no longer made.
+- New: when you pause, the sentence is read again. Words that look wrong get an underline in apps that draw them (tap the word for the suggestion), and the likeliest fix is offered on the bar, one tap away.
+- New: Autocorrect strength, Gentle, Normal or Bold, with Adjust for each app: an app where you keep undoing corrections goes one step gentler by itself.
+- New: Fit each app. Where the writing style for a kind of app is Formal (Settings › Style), texting short forms like "u" and "thx" are written out. Put one back twice in an app and it stays as typed there.
+- New: the autocorrect diary (Settings › Keyboard › Smart autocorrect) lists the last 300 words the keyboard changed, with why, where and whether you put it back. Never again stops a fix for good. Hold the highlighted word on the bar to see why autocorrect wants it.
+- New: Learn from my notes. Words and phrases in your voice notes count like the ones you dictate.
+- New: Read the conversation (off unless your privacy level is Everything on). When the keyboard opens, it reads the words on screen around the text box, so a reply picks up the names and subject of the message above. Held in memory only: never saved, never sent, never in a password box. Needs Tokalot's accessibility service.
+- New: Sync my typing habits. How often you type your most used words goes in your sync file, so another phone knows them too. Single words and counts only, never sentences.
+- A low tap on c, v, b or n no longer breaks a word in two ("ha e" for "have", "ha I g" for "having"). The sentence now helps decide between the letter and the space bar, pieces split by a stray space are put back together when the next letters show it was one word, and a space typed right after such a stray space puts the letter back instead of typing a period.
+- A short typo the keys can't explain ("mj" for "my") is fixed when the sentence is plainly waiting for a word one letter off.
+- New: Read my taps, not just the letters. After every space the last few words are read again as one run of taps, the way swipe typing reads a stroke. A space that was meant as a letter ("a solutely", "ha I g"), a letter that was meant as the space, and a short word wrong at every key ("wanting to do with mj life") are worked out together with the sentence, and the text is changed with the usual flash and Undo. Every change has to be clearly better by itself, names and words you put back are never touched, and Gentle leaves it off. Switch: Settings › Keyboard › Smart autocorrect.
+- A tap meant for c, v, b, n or m that lands on the space bar itself is put back too ("a solutely" becomes "absolutely", "I k" becomes "ink"): when the piece after a space is no word and one of those letters makes the two a common word, they are joined.
+- Fix earlier words now also reads short words where every tap was one key off ("walking to hi to church" becomes "go to church"), and "a" typed for "and" ("turn around a go back").
+- Holding backspace now speeds up the longer you hold it.
+- New: slide up from backspace to clear the whole text box. Everything is picked first and the bar says so; let go to delete it, or slide back down to keep it. Deleted all · tap to undo brings it back.
+- While backspace is held, the bar stays quiet instead of searching for suggestions at every letter. They come back when you let go.
+- Key calibration now keeps a second map for one-handed typing. The keyboard tells one hand from two by the rhythm of your taps and switches between the maps by itself; Calibrate applies both.
+- Every new switch that keeps or shares anything is also on Settings › Privacy, and follows the privacy level you already picked.
+- Credits: the language model comes from OpenSwipe by Destin Moss (see Settings › About › Open-source licenses).
+
+## 1.73 · 2026-12-07
+- Typing "sounds" no longer comes out as "Sou D's". A tap that lands low on c, v, b or n counted as the space bar even in the middle of a word; now the letter wins when it carries the word on into a common one.
+- Autocorrect never turns plain letters into a single letter with 's (like "ds" into "D's").
+- New: Check new words with AI (Settings › Keyboard, and Settings › Privacy). Before a word you keep typing goes into your dictionary, your AI cleanup is asked whether it's a typo. A typo isn't saved, and the bar says so with a way to save it anyway. Only that one word is sent, never what you were writing, and a word you save yourself is never checked. It follows Learn from my typing and needs AI cleanup set up.
+- Dictionary has a Check learned words button: your AI cleanup looks over the words Tokalot learned on its own and lists the ones that look like typos, for you to remove in one tap. Words you added by hand are never checked.
+- The keyboard's menu (the four-squares button) starts with two big buttons: Tokalot settings and Open Tokalot.
+
+## 1.72 · 2026-12-07
+- Key calibration is on by default and watches in the background as you type. The keyboard's menu (the four-squares button) now shows how many taps it has seen, a Learn where I tap switch, and a way to the touch map and Calibrate.
+- Tokalot Keyboard is laid out like Gboard: rows a little further apart than the keys, a taller number row, bigger letters, round ?123 and action keys, the top bar's buttons spread evenly, and the mic in a round button.
+- New keyboard looks: Material (the new default: a soft wash of the keyboard colour, stronger on shift, backspace and ?123, as on Pixel phones) and three gradients, Sunset, Ocean and Aurora, with the colours running across the keyboard and its letters. Keys have no shadow, as on Gboard; the softly raised look is still there as Classic. Pick one in the keyboard's menu or Settings › Keyboard.
+- The keyboard now takes its colour from your wallpaper on Android 12 and newer (Phone colours, the new default under Settings › Keyboard › Keyboard colour), the way Material You apps do.
+- A one-time card on Home shows off the keyboard: its new looks and key calibration, with a way into Settings › Keyboard.
+
+## 1.71 · 2026-12-07
+- Switches in Settings draw in full again. On some newer phones the right half of each switch, knob included, was cut off.
 ## 1.70 · 2026-12-07
 - Auto speed can be changed right from a voice note. Tap the speed button: under Auto there's now the pace it aims for (like "230 wpm"), and tapping it picks a new one while the note plays.
 - A voice note's ⋮ menu has Auto speed on/off and, when it's on, the pace it aims for. Both are the same setting as Settings › Notes, so they apply to every note.

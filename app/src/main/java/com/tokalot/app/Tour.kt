@@ -3,13 +3,7 @@ package com.tokalot.app
 import android.app.Dialog
 import android.content.pm.PackageManager
 import android.graphics.Color
-import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
-import android.text.SpannableStringBuilder
-import android.text.Spanned
-import android.text.style.ForegroundColorSpan
-import android.text.style.StrikethroughSpan
-import android.text.style.StyleSpan
 import android.view.GestureDetector
 import android.view.Gravity
 import android.view.MotionEvent
@@ -27,7 +21,7 @@ import kotlin.math.abs
  */
 object Tour {
     /** The version these slides are about. Raise it (and change the slides) to show a new tour. */
-    const val VERSION = "1.56"
+    const val VERSION = "1.77"
 
     private fun sp(ctx: android.content.Context) = ctx.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE)
 
@@ -47,36 +41,25 @@ object Tour {
 
     private fun slides(a: MainActivity) = listOfNotNull(
         Slide(
-            "Shared messages land on Home",
-            "Voice messages and text you share now show up on Home with your dictations. Tap Move to Notes to file one.",
-            { homePicture() },
+            "One tab per job",
+            "Home, Notes, Keyboard and Words. Dictionary, Snippets and Style now live together under Words. Notes and Keyboard show when you use them: Settings › Setup › What you use.",
+            { tabsPicture() },
         ),
         Slide(
-            "Stretch the speed button",
-            "Press the speed button and drag up for faster, down for slower. Auto speed brings slow talkers up to the pace you pick.",
-            { speedPicture() },
+            "Settings is the gear",
+            "Tap the gear at the top right. Settings is grouped by Dictation, Keyboard, Notes and App. Word stats is the card on Home, and Send feedback is under About.",
+            { gearPicture() },
         ),
         Slide(
-            "Copy what you need",
-            "Copy text copies the whole note in one tap. The Summary and Timeline each have their own copy button too.",
-            { copyPicture() },
-        ),
-        Slide(
-            "Find any setting",
-            "Settings has a search box that knows everyday words. Your note defaults have their own Notes page.",
-            { searchPicture() },
-        ),
-        Slide(
-            "Listen to articles (beta)",
-            "Share a link, PDF or Word file to Listen in Tokalot and it plays like a voice note.",
-            { listenPicture() },
-            "Try it" to { a.toast("Open a web page, PDF or Word file, tap Share, then pick Listen in Tokalot.") },
+            "Record, Note, Reminder",
+            "Start a dictation, a note or a reminder right from the top of Home. It works without the floating mic or the keyboard set up.",
+            { actionsPicture() },
         ),
         // Only for people who use the Tokalot keyboard.
         if (TokalotKeyboard.isEnabled(a)) Slide(
-            "Smarter keyboard",
-            "Autocorrect now fixes run-together words and common misspellings, and leaves texting words like omw alone.",
-            { keysPicture() },
+            "See a look before you pick it",
+            "The Keyboard tab and Settings › Keyboard draw every look as a real keyboard, like Gboard's themes.",
+            { looksPicture() },
         ) else null,
     )
 
@@ -159,36 +142,6 @@ object Tour {
         views.forEach { addView(it, lp().margins(this@stage, t = 4, b = 4)) }
     }
 
-    /** A text box with [content] in it. */
-    private fun MainActivity.box(content: CharSequence, label: String) = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        addView(text(label.uppercase(), 11f, C.SUB, bold = true).apply { letterSpacing = 0.08f })
-        addView(text(content, 15f).apply {
-            background = rounded(C.FIELD, 12)
-            setPadding(dp(12), dp(9), dp(12), dp(9))
-        }, lp().margins(this@box, t = 3))
-    }
-
-    /** Text in parts: 0 = what was already there, 1 = what Tokalot typed, 2 = what it used to type and no longer does. */
-    private fun MainActivity.span(vararg parts: Pair<String, Int>): CharSequence {
-        val b = SpannableStringBuilder()
-        for ((s, kind) in parts) {
-            val start = b.length
-            b.append(s)
-            when (kind) {
-                1 -> {
-                    b.setSpan(ForegroundColorSpan(C.visible(prefs.accent)), start, b.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    b.setSpan(StyleSpan(Typeface.BOLD), start, b.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                }
-                2 -> {
-                    b.setSpan(ForegroundColorSpan(C.WARN), start, b.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    b.setSpan(StrikethroughSpan(), start, b.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                }
-            }
-        }
-        return b
-    }
-
     private fun MainActivity.chip(label: String, on: Boolean = false) = text(label, 13f, if (on) C.CARD else C.TEXT).apply {
         background = if (on) rounded(C.TEXT, 100) else rounded(C.CARD, 100, C.LINE, 1)
         setPadding(dp(12), dp(6), dp(12), dp(6))
@@ -209,61 +162,33 @@ object Tour {
         addView(text(body, 14f), lp().margins(this@noteCard, t = 2))
     }
 
-    private fun MainActivity.homePicture(): View = stage(
-        noteCard("SHARED · WHATSAPP · 8:12 PM", "“Running late, be there by six”"),
-        noteCard("DICTATION · 7:40 PM", "Pick up milk on the way home"),
-        chips(chip("Move to Notes", on = true)),
+    private fun MainActivity.tabsPicture(): View = stage(
+        noteCard("TODAY · 7:40 PM", "Pick up milk on the way home"),
+        chips(chip("Home", on = true), chip("Notes"), chip("Keyboard"), chip("Words")),
     )
 
-    private fun MainActivity.speedPicture(): View {
-        val wheel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            background = rounded(C.CARD, 22, C.LINE, 1)
-            setPadding(dp(6), dp(4), dp(6), dp(4))
-            listOf("2.0×", "1.9×", "1.8×").forEach { addView(text(it, 12f, C.SUB).apply { gravity = Gravity.CENTER }) }
-            addView(text("1.7×", 16f, bold = true).apply {
-                gravity = Gravity.CENTER
-                background = rounded((C.visible(prefs.accent) and 0x00FFFFFF) or 0x48000000, 100)
-                setPadding(dp(10), dp(2), dp(10), dp(2))
-            }, lp().margins(this@speedPicture, t = 2))
-        }
-        val side = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(chip("Auto speed: on"))
-            addView(chip("Aim for 180 wpm"), lp().margins(this@speedPicture, t = 6))
-        }
-        val r = LinearLayout(this).apply {
+    private fun MainActivity.gearPicture(): View = stage(
+        LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            addView(wheel); addView(spacer(wDp = 16)); addView(side)
-        }
-        return stage(r, text("Press and drag up, from 0.5× to 4×", 13f, C.SUB).apply { gravity = Gravity.CENTER })
-    }
-
-    private fun MainActivity.copyPicture(): View = stage(
-        chips(chip("Summary"), chip("Timeline"), chip("⧉ Copy text", on = true)),
-        text("Copied the whole note ✓", 14f).apply {
-            gravity = Gravity.CENTER
-            background = rounded(C.FIELD, 12)
-            setPadding(dp(12), dp(8), dp(12), dp(8))
+            gravity = Gravity.CENTER_VERTICAL
+            addView(text("Tokalot", 18f, bold = true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(icon(R.drawable.ic_settings, 24).apply {
+                background = rounded((C.visible(prefs.accent) and 0x00FFFFFF) or 0x48000000, 100)
+                setPadding(dp(6), dp(6), dp(6), dp(6))
+                layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
+            })
         },
+        noteCard("DICTATION", "Speech & AI · Recording · Shortcuts"),
+        noteCard("APP", "Privacy · Appearance · Sync · About"),
     )
 
-    private fun MainActivity.searchPicture(): View = stage(
-        text("🔍  slow talkers", 14f).apply { background = rounded(C.FIELD, 12); setPadding(dp(12), dp(8), dp(12), dp(8)) },
-        noteCard("NOTES › PLAYBACK", "Auto speed"),
-        noteCard("NOTES › PLAYBACK", "Default playback speed"),
+    private fun MainActivity.actionsPicture(): View = stage(
+        chips(chip("Record", on = true), chip("Note"), chip("Reminder")),
+        noteCard("REMINDER · TOMORROW 9:00 AM", "Call the dentist"),
     )
 
-    private fun MainActivity.listenPicture(): View = stage(
-        text("Share a link, PDF or Word file", 13f, C.SUB).apply { gravity = Gravity.CENTER },
-        chips(chip("Copy link"), chip("Listen in Tokalot", on = true), chip("Save")),
-        noteCard("READ ALOUD · 12 MIN", "Why we need more sleep"),
-    )
-
-    private fun MainActivity.keysPicture(): View = stage(
-        box("ofthe teh omw", "You type"),
-        box(span("of the" to 1, " " to 0, "the" to 1, " omw" to 0), "Keyboard fixes"),
+    private fun MainActivity.looksPicture(): View = stage(
+        chips(chip("Material", on = true), chip("Flat"), chip("Sunset")),
+        chips(chip("Ocean"), chip("Classic"), chip("Borderless")),
     )
 }

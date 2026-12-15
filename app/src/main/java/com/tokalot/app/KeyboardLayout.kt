@@ -65,10 +65,10 @@ class KeyboardPage(val kind: PageKind, val rows: List<KeyRow>) {
     val keys get() = rows.flatMap { it.keys }
 
     /**
-     * Places every key in a [width] × [heightFor] area, ordinary rows [rowHeight] high. [gap] is the space between keys; each
+     * Places every key in a [width] × [heightFor] area, ordinary rows [rowHeight] high. [gap] is the space between keys across, [rowGap] between rows; each
      * key's touch area takes in half the gap around it, so there is no dead space between keys.
      */
-    fun layout(width: Float, rowHeight: Float, gap: Float) {
+    fun layout(width: Float, rowHeight: Float, gap: Float, rowGap: Float = gap) {
         this.width = width
         this.rowHeight = rowHeight
         height = heightFor(rowHeight)
@@ -84,7 +84,7 @@ class KeyboardPage(val kind: PageKind, val rows: List<KeyRow>) {
             row.keys.forEachIndexed { i, k ->
                 val kw = k.width * unit
                 k.x = x + gap / 2; k.w = kw - gap
-                k.y = rowTops[r] + gap / 2; k.h = rowHeight * row.heightScale - gap
+                k.y = rowTops[r] + rowGap / 2; k.h = rowHeight * row.heightScale - rowGap
                 k.hitLeft = if (i == 0) 0f else x
                 k.hitRight = if (i == row.keys.size - 1) width else x + kw
                 x += kw
@@ -103,6 +103,8 @@ class KeyboardPage(val kind: PageKind, val rows: List<KeyRow>) {
     fun keyAt(x: Float, y: Float, spaceReach: Float = 0f): Key? {
         if (rows.isEmpty() || rowHeight <= 0f) return null
         if (y < 0) return null
+        // Just past the first or last key (the keyboard's side margin) is still that key.
+        val x = x.coerceIn(0f, (width - 0.5f).coerceAtLeast(0f))
         val yy = if (y >= height) height - 0.5f else y
         val r = (rows.indices).lastOrNull { rowTops[it] <= yy } ?: return null
         if (spaceReach > 0f && r == rows.size - 2 && yy >= rowTops[r + 1] - spaceReach * rowHeight) {
@@ -155,14 +157,36 @@ class KeyboardPage(val kind: PageKind, val rows: List<KeyRow>) {
         keys.filter { it.isLetter }.associate { it.code.toChar() to floatArrayOf(it.cx, it.cy) }
 }
 
+/**
+ * One-handed mode: the keys narrower and against one side, within a thumb's reach. The strip left free beside them
+ * (the rail) holds two buttons, back to full width and over to the other side.
+ */
+enum class Hand(val id: String) {
+    OFF("off"), LEFT("left"), RIGHT("right");
+
+    val other get() = when (this) { LEFT -> RIGHT; RIGHT -> LEFT; OFF -> OFF }
+
+    /** Where the keys go in a keyboard [total] wide: their left edge and their width. */
+    fun place(total: Float): Pair<Float, Float> {
+        val keys = if (this == OFF) total else total * SHARE
+        return (if (this == RIGHT) total - keys else 0f) to keys
+    }
+
+    companion object {
+        /** The keys' share of the keyboard's width: keys about a fifth narrower, and a rail wide enough to tap. */
+        const val SHARE = 0.82f
+        fun of(id: String?) = entries.firstOrNull { it.id == id } ?: OFF
+    }
+}
+
 object Layouts {
     /** The number row's height against a letter row's. */
-    const val NUMBER_ROW = 0.78f
+    const val NUMBER_ROW = 0.93f
     /** The space bar row's height against a letter row's: a little taller, so it's easier to hit. */
     const val SPACE_ROW = 1.08f
     /** How far (in rows) the space bar's touch area reaches up into the keys above it while a word is being typed. */
     const val SPACE_REACH = 0.25f
-    /** The same right after a space or at the start, when a letter is the likely next key. */
+    /** The same between words (at the start, after a full stop typed without its space), when a letter is the likely next key. Right after a space there is none. */
     const val SPACE_REACH_IDLE = 0.08f
     private val ACCENTS = mapOf(
         'a' to "àáâäæãåā", 'c' to "çćč", 'e' to "èéêëēęė", 'i' to "ìíîïīį", 'n' to "ñń",

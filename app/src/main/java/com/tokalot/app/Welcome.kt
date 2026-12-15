@@ -21,6 +21,10 @@ class WelcomeScreen(private val a: MainActivity) {
         /** 0: how you'll use it, 1: pick a level, 2: setup. Kept while the app runs. */
         var step = 0
 
+        /** The welcome is on screen (so turning Notes on doesn't pop up the add-a-tile question on top of it). */
+        val showing get() = current
+        internal var current = false
+
         /** Whether the privacy step shows every switch, or just the levels. Kept while the app runs. */
         var showSwitches = false
 
@@ -32,7 +36,12 @@ class WelcomeScreen(private val a: MainActivity) {
             val freshInstall = info != null && info.firstInstallTime == info.lastUpdateTime
             if (!freshInstall) { p.welcomeDone = true; return false }
             // A new install starts on Everything on, the level picked when the welcome opens.
-            if (!p.welcomeStarted) { p.welcomeStarted = true; Privacy.apply(a, p, Privacy.Level.FULL) }
+            // Notes are on to start with too (the tick on the first step); unticking it hides the Notes tab.
+            if (!p.welcomeStarted) {
+                p.welcomeStarted = true
+                Privacy.apply(a, p, Privacy.Level.FULL)
+                a.setNotes(true, askTile = false)
+            }
             return true
         }
 
@@ -75,8 +84,10 @@ class WelcomeScreen(private val a: MainActivity) {
 
     private fun modes(col: LinearLayout) = with(a) {
         col.addView(heading("Welcome to Tokalot", 34f), lp().margins(this, t = 8, b = 6))
-        col.addView(text("How do you want to use it? Pick one to start. You can change it any time in Settings › Setup, or use more than one.", 16f, C.SUB), lp().margins(this, b = 16))
+        col.addView(text("What will you use? This decides which tabs you see. You can change it any time in Settings › Setup.", 16f, C.SUB), lp().margins(this, b = 16))
+        col.addView(text("Talking into other apps", 14f, C.SUB), lp().margins(this, b = 8, l = 4))
         modePicker(col)
+        notesPicker(col)
         col.addView(text("Whichever you pick, everything you say lands on Home, where you can copy, share or play it back.", 13f, C.SUB), lp().margins(this, t = 8, l = 4))
         bar = row(
             link("Skip setup", 15f) { done(this) },
@@ -247,6 +258,19 @@ class WelcomeScreen(private val a: MainActivity) {
  * The three ways to use Tokalot as choice rows in a card (see [UseMode]), on the welcome and in Settings › Setup.
  * Picking one only changes what setup asks for; nothing already switched on is turned off.
  */
+/**
+ * Notes as a tick next to the way you talk into other apps: on, it adds the Notes tab, Note and Reminder on Home
+ * and the Voice note tile; off, they're hidden (nothing is deleted).
+ */
+internal fun MainActivity.notesPicker(col: LinearLayout) {
+    val c = card()
+    c.addView(switchRow("Notes and reminders", "Voice notes, lists and reminders, in their own tab", prefs.notesBeta) { on ->
+        setNotes(on, askTile = !WelcomeScreen.showing)
+        render()
+    })
+    col.addView(c, lp().margins(this, t = 12))
+}
+
 internal fun MainActivity.modePicker(col: LinearLayout) {
     val mode = useMode()
     val c = card()

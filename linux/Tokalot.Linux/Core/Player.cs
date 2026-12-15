@@ -211,7 +211,8 @@ public static class NotePlayer
             var db = NoteMedia.FrameLoudness(Samples(), Rate).ToArray();
             p.WaitForExit(5000);
             if (db.Length == 0) return null;
-            return NoteMedia.SilenceCuts(NoteMedia.SpeechFrames(db), words, duration > 0 ? duration : db.Length * NoteMedia.Frame);
+            // Every jump restarts the player here, so only longer pauses are worth one (smoothSeek: false).
+            return NoteMedia.QuietCuts(db, words, duration > 0 ? duration : db.Length * NoteMedia.Frame, smoothSeek: false);
         }
         catch { return null; }
     }

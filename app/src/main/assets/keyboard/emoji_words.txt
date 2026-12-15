@@ -1,0 +1,264 @@
+# Words that offer an emoji on the suggestion bar: the emoji, then the words (a plain plural is found by itself).
+# Written by hand for Tokalot. Only words that mean the thing: "like", "fine", "right" or "this" would put an
+# emoji on the bar all day. Nothing for death, illness or weapons. Every emoji must be in emoji.txt (a test checks).
+😂	lol lmao haha hahaha hahahaha hilarious
+🤣	rofl lmfao
+😊	happy glad smile smiling
+😢	sad crying
+😭	sobbing bawling
+😡	angry furious mad
+😍	gorgeous stunning
+😘	kiss kisses xoxo
+🤔	hmm hmmm thinking
+😴	sleepy asleep goodnight tired sleeping
+😱	omg scared terrified
+🙄	ugh
+😎	cool
+🤯	mindblown mindblowing
+😅	phew whew
+😬	yikes awkward
+🤷	idk shrug dunno
+🤦	facepalm smh
+🤗	hug hugs
+😋	yum yummy delicious tasty
+🤢	gross nasty disgusting
+🥶	freezing
+🥵	sweating
+🤪	silly goofy
+😈	devil evil
+🤡	clown
+👻	ghost spooky boo
+👽	alien
+🤖	robot
+💩	poop
+👍	ok okay yep yup
+👎	nope
+👏	bravo clap applause
+🙏	please thanks thank pray praying prayers
+👋	hello hey hi bye goodbye wave
+💪	strong gym workout muscle
+🤞	hopefully
+🤝	deal handshake
+✌️	peace
+👀	eyes
+🧠	brain
+❤️	love heart
+💔	heartbroken heartbreak
+🔥	fire
+💯	hundred
+✨	sparkle sparkles magic
+🎉	congrats congratulations yay party celebrate woohoo hooray
+🎂	birthday
+🎁	gift
+🎈	balloon
+🎄	christmas xmas
+🎃	halloween pumpkin
+🦃	thanksgiving turkey
+🐣	easter
+🎆	fireworks
+👑	queen king crown
+💍	engaged engagement ring
+👰	bride
+👶	baby
+👪	family
+🐶	dog puppy doggo
+🐱	cat kitty kitten
+🐴	horse
+🐮	cow cattle
+🐷	pig
+🐔	chicken
+🐑	sheep
+🐐	goat
+🐰	bunny rabbit
+🐻	bear
+🐼	panda
+🦁	lion
+🐯	tiger
+🐵	monkey
+🐘	elephant
+🦒	giraffe
+🦊	fox
+🐺	wolf
+🦌	deer
+🦝	raccoon
+🐿️	squirrel
+🐭	mouse mice
+🐸	frog
+🐢	turtle
+🐍	snake
+🐊	alligator crocodile
+🦖	dinosaur
+🐉	dragon
+🦄	unicorn
+🐟	fish fishing
+🦈	shark
+🐬	dolphin
+🐳	whale
+🐙	octopus
+🦀	crab
+🦞	lobster
+🐦	bird
+🦅	eagle
+🦉	owl
+🦆	duck
+🐧	penguin
+🐝	bee
+🦋	butterfly butterflies
+🕷️	spider
+🐛	caterpillar
+🌹	rose
+🌻	sunflower
+🌸	blossom
+💐	flowers bouquet
+🌵	cactus
+🌲	tree forest
+🍀	luck lucky
+☀️	sunny sunshine
+🌧️	rain raining rainy
+⛈️	thunderstorm storm
+⚡	lightning
+❄️	snow snowing snowflake
+⛄	snowman
+🌈	rainbow
+🌙	moon
+⭐	star
+🌪️	tornado
+🌊	ocean surfing
+🏖️	beach
+⛰️	mountain
+🏕️	camping
+🌍	earth
+🍕	pizza
+🍔	burger hamburger cheeseburger
+🍟	fries
+🌭	hotdog
+🌮	taco
+🌯	burrito
+🥪	sandwich
+🥗	salad
+🍝	spaghetti pasta
+🍜	ramen noodles
+🍣	sushi
+🥩	steak
+🥓	bacon
+🍗	drumstick
+🥚	egg
+🍳	breakfast
+🥞	pancake
+🧇	waffle
+🧀	cheese
+🍞	bread
+🥐	croissant
+🥨	pretzel
+🍿	popcorn
+🍎	apple
+🍌	banana
+🍊	orange
+🍋	lemon
+🍇	grapes
+🍓	strawberry strawberries
+🫐	blueberry blueberries
+🍒	cherry cherries
+🍑	peach peaches
+🍍	pineapple
+🍉	watermelon
+🥑	avocado
+🌽	corn
+🥕	carrot
+🥔	potato potatoes
+🍅	tomato tomatoes
+🥦	broccoli
+🍰	cake
+🧁	cupcake
+🍪	cookie
+🍩	donut doughnut
+🍫	chocolate
+🍬	candy candies
+🍦	icecream
+🥧	pie
+☕	coffee espresso latte
+🍵	tea
+🍺	beer
+🍻	cheers
+🍷	wine
+🍸	martini cocktail
+🥃	whiskey whisky bourbon
+🍾	champagne
+🥤	soda
+🚗	car driving
+🚚	truck
+🚌	bus buses
+🚕	taxi uber
+🚜	tractor
+🏍️	motorcycle
+🚲	bike bicycle biking
+✈️	flight airplane airport
+🚀	rocket
+🚁	helicopter
+🚂	train
+⛵	sailboat sailing
+⛽	gas
+🏠	home house
+🏥	hospital
+🏫	school
+⚽	soccer
+🏈	football touchdown
+🏀	basketball
+⚾	baseball
+🎾	tennis
+🏐	volleyball
+🏒	hockey
+⛳	golf golfing
+🥏	frisbee
+🎳	bowling
+🏊	swimming swim
+🏃	running jogging
+🧘	yoga
+⛷️	skiing
+🏂	snowboarding
+🏆	trophy champion champions
+🥇	winner
+🎮	gaming gamer videogame
+🎲	dice
+🧩	puzzle
+🎯	bullseye
+🎨	painting
+🎵	music song
+🎤	karaoke
+🎸	guitar
+🎹	piano
+🥁	drums
+🎬	movie
+📺	tv
+📷	camera photo
+🎧	headphones
+💻	laptop computer
+📱	phone
+🔋	battery batteries
+💡	idea lightbulb
+💰	money rich
+💸	expensive
+💳	creditcard
+📚	books studying homework
+📖	reading
+📅	calendar
+⏰	alarm
+📦	package
+✅	done finished
+❌	wrong
+🔒	locked password
+🔑	keys
+🛠️	tools
+🧹	cleaning
+🧺	laundry
+🛒	groceries shopping
+👗	dress
+👟	sneakers
+👠	heels
+👓	glasses
+💄	makeup lipstick
+💅	nails
+💤	nap zzz
+🛌	bedtime bed
+🚿	shower
+🎓	graduation graduated

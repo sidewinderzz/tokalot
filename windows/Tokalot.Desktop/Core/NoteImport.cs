@@ -49,8 +49,10 @@ public static class NoteImport
             new NoteMedia.Word((string)w![0]!, (double)w[1]!, (double)w[2]!)).ToList() ?? new();
         /** The app a shared recording came from ("WhatsApp"), if known. */
         public string? Source => (string?)O["source"] is { Length: > 0 } src ? src : null;
+        /** Bumped when how silence is found changes, so notes listened to before are listened to again. 2: even pauses. */
+        public const int SilenceV = 2;
         /** The stretches with no voice, found once and kept (see NoteMedia.SilenceCuts). */
-        public List<NoteMedia.Cut>? Silence => (O["silence"] as JsonArray)?.Select(c => new NoteMedia.Cut((double)c![0]!, (double)c[1]!)).ToList();
+        public List<NoteMedia.Cut>? Silence => (int?)O["silenceV"] != SilenceV ? null : (O["silence"] as JsonArray)?.Select(c => new NoteMedia.Cut((double)c![0]!, (double)c[1]!)).ToList();
         public List<NoteMedia.Point>? Index => (O["index"] as JsonArray)?.Select(p =>
             new NoteMedia.Point((double)p![0]!, (string)p[1]!, (string)p[2]!)).ToList();
     }
@@ -283,9 +285,9 @@ public static class NoteImport
         };
         // Gemini's OpenAI-style endpoint only knows the older max_tokens. GPT-OSS thinks first, and that counts against the cap.
         var cap = c.Id == "GEMINI" ? "max_tokens" : "max_completion_tokens";
-        if (model.Contains("gpt-oss")) { chat["reasoning_effort"] = "low"; chat[cap] = maxTokens + 2000; }
+        if (AutoModels.ReasoningEffort(model) is { } effort) { chat["reasoning_effort"] = effort; chat[cap] = maxTokens + 2000; }
         else chat[cap] = maxTokens;
-        var r = await Net.PostJson(c.BaseUrl + "/chat/completions", new Dictionary<string, string> { ["Authorization"] = "Bearer " + key }, chat, 60_000);
+        var r = await AutoModels.PostChat(c.BaseUrl + "/chat/completions", new Dictionary<string, string> { ["Authorization"] = "Bearer " + key }, chat, 60_000);
         return r["choices"]?[0]?["message"]?["content"]?.ToString() ?? "";
     }
 

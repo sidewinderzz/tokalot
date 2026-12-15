@@ -12,6 +12,18 @@ class LogicTest {
 
     // ---------- a cleanup that answers the dictation instead of cleaning it ----------
 
+    @Test fun aListWrittenWithBackslashNGetsRealLineBreaks() {
+        val said = "we have two options item one go to town item two eat food"
+        val model = "We have two options:\\n1. Go to town\\n2. Eat food"
+        assertEquals("We have two options:\n1. Go to town\n2. Eat food", TextTools.realLineBreaks(said, model))
+        assertEquals("a\nb", TextTools.realLineBreaks("a b", "a\\r\\nb"))
+        // Real line breaks and plain text are left alone.
+        assertEquals("Hi\nthere", TextTools.realLineBreaks("hi there", "Hi\nthere"))
+        // Code where the user said or typed a backslash keeps its \n.
+        assertEquals("print(\"hi\\n\")", TextTools.realLineBreaks("print hi backslash n", "print(\"hi\\n\")"))
+        assertEquals("printf(\"%d\\n\", x)", TextTools.realLineBreaks("printf(\"%d\\n\", x)", "printf(\"%d\\n\", x)"))
+    }
+
     @Test fun aCleanupThatAddsItsOwnTextIsCaught() {
         val said = "Could you create me a demo SVG logo for this app? Maybe just like the letter N or something? Give me like three different, radically different designs."
         val answered = said + "\n\nWe have three options:\n1. A minimalist N with a single continuous line that loops into a subtle arrow pointing upward.\n" +

@@ -176,7 +176,8 @@ public static class CloudStt
     {
         using var form = new MultipartFormDataContent();
         form.Add(new StringContent(model), "model");
-        if (english) form.Add(new StringContent("en"), "language"); // omitted = the model detects it
+        // Omitted = the model detects it. gpt-transcribe takes a list instead of one language.
+        if (english) form.Add(new StringContent("en"), AutoModels.LanguagesList(model) ? "languages[]" : "language");
         // Whisper models also say how likely each stretch was to be silence, which tells a stray "Thank you." from a real one.
         form.Add(new StringContent(model.StartsWith("whisper") ? "verbose_json" : "json"), "response_format");
         if (!string.IsNullOrWhiteSpace(prompt)) form.Add(new StringContent(prompt), "prompt");

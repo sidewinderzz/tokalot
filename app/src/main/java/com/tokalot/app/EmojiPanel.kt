@@ -33,6 +33,8 @@ class EmojiPanel(context: Context, private val listener: Listener) : View(contex
         fun onEmojiAbc()
         /** The search bar was tapped. */
         fun onEmojiSearch()
+        /** The GIF button in the bottom bar: opens the GIFs and stickers page. */
+        fun onEmojiGif()
         fun onPress(code: Int)
     }
 
@@ -187,16 +189,18 @@ class EmojiPanel(context: Context, private val listener: Listener) : View(contex
         drawToneMenu(canvas)
     }
 
-    /** Where the bottom bar's parts are: ABC, one button per section, delete. */
+    /** Where the bottom bar's parts start: ABC, GIF, one button per section, delete (and the right edge). */
     private fun barSlots(): FloatArray {
         val side = dp(56f)
+        val left = side + dp(48f)
         val n = sections.size
-        val each = if (n > 0) (width - 2 * side) / n else 0f
-        return FloatArray(n + 3) { i ->
+        val each = if (n > 0) (width - left - side) / n else 0f
+        return FloatArray(n + 4) { i ->
             when (i) {
                 0 -> 0f
-                n + 2 -> width.toFloat()
-                else -> side + (i - 1) * each
+                1 -> side
+                n + 3 -> width.toFloat()
+                else -> left + (i - 2) * each
             }
         }
     }
@@ -212,10 +216,12 @@ class EmojiPanel(context: Context, private val listener: Listener) : View(contex
         text.textSize = dp(14f)
         text.typeface = android.graphics.Typeface.DEFAULT_BOLD
         centred(canvas, "ABC", (s[0] + s[1]) / 2, cy)
+        text.textSize = dp(13f)
+        centred(canvas, "GIF", (s[1] + s[2]) / 2, cy)
         text.typeface = android.graphics.Typeface.DEFAULT
         val active = activeSection()
         sections.forEachIndexed { i, sec ->
-            val cx = (s[i + 1] + s[i + 2]) / 2
+            val cx = (s[i + 2] + s[i + 3]) / 2
             if (i == active) {
                 fill.color = t.accent
                 canvas.drawRect(cx - dp(12f), height - dp(4f), cx + dp(12f), height - dp(1.5f), fill)
@@ -299,6 +305,7 @@ class EmojiPanel(context: Context, private val listener: Listener) : View(contex
         class Result(val index: Int) : Hit()
         object Search : Hit()
         object Abc : Hit()
+        object Gif : Hit()
         class Group(val section: Int) : Hit()
         object Delete : Hit()
     }
@@ -313,10 +320,11 @@ class EmojiPanel(context: Context, private val listener: Listener) : View(contex
             val s = barSlots()
             return when {
                 x < s[1] -> Hit.Abc
+                x < s[2] -> Hit.Gif
                 x >= s[s.size - 2] -> Hit.Delete
                 else -> {
-                    val i = (1 until s.size - 2).lastOrNull { x >= s[it] } ?: return null
-                    Hit.Group(i - 1)
+                    val i = (2 until s.size - 2).lastOrNull { x >= s[it] } ?: return null
+                    Hit.Group(i - 2)
                 }
             }
         }
@@ -337,10 +345,10 @@ class EmojiPanel(context: Context, private val listener: Listener) : View(contex
         if (!s.tones[h.index]) return@Runnable
         val base = s.emoji[h.index]
         val items = listOf(base) + (1..5).map { EmojiData.withTone(base, it) }
-        val c = cell
         val cx = (h.index % cols) * cell + cell / 2
         val cy = gridTop - scroll + s.top + header + (h.index / cols) * cell
-        val left = (cx - c * items.size / 2).coerceIn(dp(2f), width - c * items.size - dp(2f))
+        // Six tones across a six-column grid fill the whole width: placed the plain way, that crashed.
+        val (left, c) = popupPlacement(cx - cell * items.size / 2, cell, items.size, width.toFloat(), dp(2f))
         val top = max(dp(2f), cy - c - dp(4f))
         toneMenu = ToneMenu(base, items, left, top, c).also { it.selected = tones[base] ?: 0 }
         listener.onPress(KeyCode.SHIFT)
@@ -435,6 +443,7 @@ class EmojiPanel(context: Context, private val listener: Listener) : View(contex
                     }
                     is Hit.Search -> listener.onEmojiSearch()
                     is Hit.Abc -> listener.onEmojiAbc()
+                    is Hit.Gif -> listener.onEmojiGif()
                     is Hit.Group -> { scroll = min(sections[on.section].top, maxScroll()); invalidate() }
                     is Hit.Delete -> if (!deleteRepeated) listener.onEmojiDelete()
                     null -> {}

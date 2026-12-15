@@ -297,6 +297,9 @@ emoji	100
 meme	100
 vibe	100
 vibes	100
+# Spelled with two l's in America too.
+cancelled	125
+cancelling	100
 =shortcuts
 definatly	definitely	15
 definately	definitely	15

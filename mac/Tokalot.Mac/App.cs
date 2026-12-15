@@ -114,18 +114,21 @@ public sealed partial class App : Application
     {
         var s = Settings.Current;
         try { themeProbe?.Wait(150); } catch { }
+        Reports.Init();
         Log($"Start {Updater.CurrentVersion} · {Native.MacVersion()} · {System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture} · bundle={Startup.Bundle ?? "none"} · software={software}");
         ApplyLook();
         Log($"Theme: {s.Theme} -> {(C.Dark ? "dark" : "light")}");
         Dispatcher.UIThread.UnhandledException += (_, e) =>
         {
             Log("UI error: " + e.Exception);
+            Reports.Problem("ui", e.Exception);
             e.Handled = true;
         };
         TaskScheduler.UnobservedTaskException += (_, e) =>
         {
             e.SetObserved();
             Log("Task error: " + e.Exception);
+            Reports.Problem("task", e.Exception);
         };
         KeyStore.Changed += () => Dispatcher.UIThread.Post(() =>
         {

@@ -164,5 +164,6 @@ public sealed partial class App
     public static void Log(string line)
     {
         try { File.AppendAllText(Paths.File("log.txt"), $"{DateTime.Now:u} {line}{Environment.NewLine}"); } catch { }
+        Reports.Step("log", line);
     }
 }

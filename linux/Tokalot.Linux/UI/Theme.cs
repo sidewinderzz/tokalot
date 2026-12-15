@@ -265,10 +265,10 @@ public static class Ui
 
     public static Border Divider() => new() { Height = 1, Background = C.Line };
 
-    /** Rounded pill button (outlined, or filled for primary actions). */
-    public static Border Button(string label, Action onClick, bool filled = false, string? icon = null)
+    /** Rounded pill button (outlined, or filled for primary actions; [bare]: just the icon, no outline). */
+    public static Border Button(string label, Action onClick, bool filled = false, string? icon = null, bool bare = false)
     {
-        var fg = filled ? C.Card : C.Text;
+        var fg = filled ? C.Card : bare ? C.Sub : C.Text;
         var content = new StackPanel { Orientation = Orientation.Horizontal };
         if (icon != null)
         {
@@ -280,9 +280,9 @@ public static class Ui
             content.Children.Add(new TextBlock { Text = label, FontSize = 14.5, Foreground = fg, FontFamily = C.Sans, VerticalAlignment = VerticalAlignment.Center });
         var b = Stadium(new Border
         {
-            Background = filled ? C.Text : C.Card,
+            Background = filled ? C.Text : bare ? Brushes.Transparent : C.Card,
             BorderBrush = filled ? C.Text : C.Pill,
-            BorderThickness = new Thickness(1),
+            BorderThickness = new Thickness(bare ? 0 : 1),
             Padding = label.Length > 0 ? new Thickness(18, 9, 18, 9) : new Thickness(11, 9, 11, 9),
             MinWidth = label.Length > 0 ? 0 : 38,
             Child = content,

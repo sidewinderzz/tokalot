@@ -65,6 +65,9 @@ jobs:
       - name: Test and build release APK
         env:
           TOKALOT_KEYSTORE_PASSWORD: ${{ secrets.TOKALOT_KEYSTORE_PASSWORD }}
+          # Optional: a KLIPY key built into the app for GIFs and stickers. Without the secret,
+          # users paste their own free key in Settings.
+          KLIPY_KEY: ${{ secrets.KLIPY_KEY }}
         run: gradle testReleaseUnitTest assembleRelease --no-daemon
 
       # Handy for grabbing a build between releases. Kept briefly to stay under the

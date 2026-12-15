@@ -734,7 +734,7 @@ class NoteScreen(private val a: MainActivity, private val id: Long, private val 
         if (t - autoAt < 500) return
         val dt = if (autoAt == 0L) 1.0 else (t - autoAt) / 1000.0
         autoAt = t
-        val want = NoteMedia.autoSpeed(NoteMedia.paceAt(words, now), a.prefs.noteTargetWpm)
+        val want = NoteMedia.autoSpeed(NoteMedia.paceAt(words, now, quiet = silenceCuts), a.prefs.noteTargetWpm)
         val next = NoteMedia.glide(autoNow, want, dt)
         if (next != autoNow || applied != next) { autoNow = next; showSpeed() }
     }

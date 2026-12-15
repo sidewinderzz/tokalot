@@ -55,6 +55,8 @@ public static class Privacy
             s => s.LearnWords, (s, on) => s.LearnWords = on, WindowsOnly: true),
         new("Terminal commands (beta)", "In a terminal, what you say becomes a shell command. Sends your system's name, package manager and installed tools to your AI cleanup with the request.", new[] { Level.Full },
             s => s.ShellCommands, (s, on) => s.ShellCommands = on),
+        new("Send problem reports", "When Tokalot crashes or a dictation fails, a short anonymous report goes to the developer: what broke and where, the app version and the operating system. Never your words, audio, notes, dictionary or keys. See each one in Sent reports.", Cloud,
+            s => s.ProblemReports == true, (s, on) => s.ProblemReports = on),
     };
 
     /** The switches this computer shows. */
