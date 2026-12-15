@@ -3217,7 +3217,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         val app = applicationContext
         val box = session
         Thread {
-            val f = runCatching { gifImages.file(file.url) }.getOrNull()
+            val f = runCatching { gifImages.sendFile(file.url) }.getOrNull()
             main.post {
                 if (box != session) return@post // the user moved to another text box meanwhile
                 if (f == null) { notice("Couldn't download that $one. Check your connection.", 4000); return@post }

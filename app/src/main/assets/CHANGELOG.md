@@ -6,6 +6,13 @@ the text of each GitHub release. Add a "## <versionName>" section, newest first,
 versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per change.
 -->
 
+## 1.86 · 2026-12-15
+- Keyboard: one-handed mode. The keys move to the left or right side at a little over three quarters of the width, with buttons to swap sides or go back to full width. Turn it on from the keyboard menu, a top bar button you can add, or Settings. Off unless you turn it on.
+- Keyboard: the bar suggests an emoji for about 400 words that have one ("pizza" offers 🍕 in the last spot). Tap it to swap the word for the emoji, or after a space to add it. Turn it off in Settings or the keyboard menu, or hold the emoji.
+- Keyboard: swiping a word, tapping a full stop and then typing no longer puts a stray space inside the next word ("hello. t hen").
+- Keyboard: GIFs keep only the small previews on the phone. The full GIF you send is downloaded fresh each time and not kept, as KLIPY's terms ask. When GIFs come with a key built into the app and it hits its limit, the GIF page now says so.
+- Thanks to tester flyboy-byte for one-handed mode, emoji suggestions, the stray-space fix and the GIF key work.
+
 ## 1.85 · 2026-12-15
 - Keyboard: GIFs and stickers. Turn them on in Settings › Keyboard › GIFs and stickers, and a GIF button on the emoji page (or on the top bar, if you add it) opens trending GIFs and stickers, with search on the letter keys and your recently sent ones. Picking one sends it straight into apps that take pictures, or copies it when an app doesn't. They come from KLIPY, an outside service: your searches go there with a random ID for this phone, never your name or what you type elsewhere. Off unless you turn it on.
 - Keyboard: hiding the keyboard while you dictate (Back, or swiping it down to read the chat) no longer stops the recording. It keeps going, the words still go into the same text box, and the mic on the bar or Stop on the notification finishes it.
