@@ -6,6 +6,16 @@ the text of each GitHub release. Add a "## <versionName>" section, newest first,
 versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per change.
 -->
 
+## 1.87 · 2026-12-15
+- Keyboard: autocorrect gets far fewer words wrong in everyday messages typed the way thumbs really go wrong (slips, letters left out, spaces and apostrophes missed). On the test messages it was tuned on, typical typing ends with 3.5 words in 100 wrong (7 before) and 78 messages in 100 fully right (63 before). On messages it was never tuned on: 6 words in 100 wrong (8.5 before), 71 messages in 100 fully right (62 before).
+- Keyboard: a word typed without its apostrophe gets it back more often ("Im", "cant", "Ill", "Id", and "Lets" at the start of a sentence; "so lets go", but not "she lets me"), and a word typed with its apostrophe and a wrong letter keeps it ("she'a" is "she's").
+- Keyboard: "ill", "id", "shed", "hell" and "shell" become "I'll", "I'd", "she'd", "he'll" and "she'll" where the rest of the sentence says so ("ill be there in ten minutes"), and stay as they are where it doesn't ("he felt ill").
+- Keyboard: when you finish a sentence, its last word is checked too, and how sentences end counts ("let me check with my wide." becomes "wife").
+- Keyboard: two words run together are split wherever the space was missed, not only where b, n, v, c or m took its place ("attje" is "at the", "ifthe" is "if the"), and a letter left by itself is read as the short word it was meant to be ("what are you up t this afternoon").
+- Keyboard: "goin", "comin" and "lenth" become "going", "coming" and "length", and "cn" becomes "can".
+- Keyboard: right after a space, a low tap on c, v, b or n always types the letter. It could be taken as a second space and make a full stop ("you. ould").
+- Keyboard: the second look at earlier words is quicker and holds up your typing less.
+
 ## 1.86 · 2026-12-15
 - Keyboard: one-handed mode. The keys move to the left or right side at a little over three quarters of the width, with buttons to swap sides or go back to full width. Turn it on from the keyboard menu, a top bar button you can add, or Settings. Off unless you turn it on.
 - Keyboard: the bar suggests an emoji for about 400 words that have one ("pizza" offers 🍕 in the last spot). Tap it to swap the word for the emoji, or after a space to add it. Turn it off in Settings or the keyboard menu, or hold the emoji.
