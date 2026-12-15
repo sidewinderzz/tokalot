@@ -21,6 +21,15 @@ class KeyboardWords private constructor() {
     private val forms = ArrayList<String>()
     private var probs = IntArray(0)
     private var offensive = BooleanArray(0)
+    /** Everyday swearing ("s" in the list): offensive or not by [allowSwears]. */
+    private val swears = HashSet<Int>()
+
+    /** Whether everyday swear words may be suggested and corrected to ([Prefs.kbSwears]). Words [hide] hid stay hidden. */
+    var allowSwears = false
+        set(v) {
+            field = v
+            for (id in swears) if (id !in hidden) offensive[id] = !v
+        }
     /** The next form with the same key, or -1. */
     private var sameKey = IntArray(0)
 
@@ -120,6 +129,7 @@ class KeyboardWords private constructor() {
                     val id = add(t[0], t[1].toIntOrNull() ?: 0, false)
                     if (id >= 0 && t.size > 2 && t[2] == "ok") offensive[id] = false
                     if (id >= 0 && t.size > 2 && t[2] == "x") offensive[id] = true
+                    if (id >= 0 && t.size > 2 && t[2] == "s") { offensive[id] = true; swears += id }
                 }
             }
         }
@@ -208,13 +218,13 @@ class KeyboardWords private constructor() {
     /** Stops [word] (any capitalisation) being suggested or corrected to; typed, it is still a word. */
     fun hide(word: String) {
         val lower = word.lowercase()
-        for (id in formsOf(key(word))) if (forms[id].lowercase() == lower && !offensive[id]) { offensive[id] = true; hidden += id }
+        for (id in formsOf(key(word))) if (forms[id].lowercase() == lower && (!offensive[id] || id in swears)) { offensive[id] = true; hidden += id }
     }
 
     /** Undoes [hide]. */
     fun unhide(word: String) {
         val lower = word.lowercase()
-        for (id in formsOf(key(word))) if (forms[id].lowercase() == lower && hidden.remove(id)) offensive[id] = false
+        for (id in formsOf(key(word))) if (forms[id].lowercase() == lower && hidden.remove(id)) offensive[id] = id in swears && !allowSwears
     }
 
     /** Adds words with how common each is (0-255): what the user says in dictations (see [SpokenWords.unknown]). */
@@ -230,6 +240,8 @@ class KeyboardWords private constructor() {
     fun form(id: Int) = forms[id]
     fun prob(id: Int) = probs[id]
     fun offensive(id: Int) = offensive[id]
+    /** Everyday swearing, allowed or not: never put in place of a word that was right as typed. */
+    fun swear(id: Int) = id in swears
 
     /** Every form stored under [k] (a [key]). */
     fun formsOf(k: String): List<Int> {

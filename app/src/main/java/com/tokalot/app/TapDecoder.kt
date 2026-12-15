@@ -379,7 +379,7 @@ class TapDecoder(private val words: KeyboardWords, private val model: SentenceMo
         ac.fuzzy(k, if (fits) xs.toFloatArray() else null, if (fits) ys.toFloatArray() else null, reach) { w, cost ->
             val f = words.form(w)
             val prob = words.prob(w)
-            if (words.offensive(w) || prob < (if (cost == 0f) common ?: 0 else max(common ?: 0, COMMON))) return@fuzzy
+            if (words.offensive(w) || words.swear(w) || prob < (if (cost == 0f) common ?: 0 else max(common ?: 0, COMMON))) return@fuzzy
             // A letter by itself that is no word ("t", "m") may be a common two-letter word with a letter left out ("to", "me").
             val two = lone && f.length == 2 && cost <= LONE && prob >= BOTH_PROB
             if (cost > Autocorrect.budget(k.length) && !two && (f.length != k.length || prob < BOTH_PROB)) return@fuzzy
