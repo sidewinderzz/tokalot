@@ -3198,9 +3198,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     private fun gifError(e: Throwable, kind: GifKind): Pair<String, Boolean> {
         val code = (e as? HttpException)?.code
         return when {
-            code == 401 || code == 403 -> "KLIPY didn't accept the key. Check it in Tokalot › Settings › Keyboard." to false
-            code == 429 -> "This KLIPY key has reached its limit for now (a test key allows 100 searches an hour). Try again later." to true
-            code != null -> "KLIPY isn't answering right now (error $code)." to true
+            code != null -> Klipy.keyError(code, Klipy.shared(prefs)) ?: "KLIPY isn't answering right now (error $code)." to true
             e is KlipyException -> "KLIPY couldn't answer: ${e.message}" to true
             e is java.io.IOException -> "Couldn't reach KLIPY. Check your connection." to true
             else -> "Something went wrong loading ${kind.label.lowercase()}." to true
