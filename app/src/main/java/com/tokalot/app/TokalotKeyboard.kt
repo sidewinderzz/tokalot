@@ -1481,6 +1481,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
             // Names taken from the last screen leave the word list again, unless they were learned meanwhile.
             if (w != null) for (n in screenAdded) if (n !in userWords && (spoken?.count(n) ?: 0) == 0) w.remove(n)
         }
+        if (screenAdded.isNotEmpty()) glide?.refreshWords() // swiping can't find them any more either
         screenAdded = emptyList()
     }
 
