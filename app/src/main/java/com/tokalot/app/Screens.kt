@@ -1090,33 +1090,42 @@ class SettingsScreen(private val a: MainActivity) {
         }
         col.addView(kbSetup)
         col.addView(text("A keyboard in the style of Gboard, with autocorrect and swipe typing. The mic on its bar dictates like the floating button, and ✨ fixes what you typed with your AI cleanup (the selected text, or the whole box). The floating button hides while it's up. Hold the space bar to switch keyboards, or the comma to come back here.", 13f, C.SUB), lp().margins(this, t = 8))
-        val kb = card()
+        // The switches by what they're for, each group a card under its own small title.
+        var kb = card()
+        fun kbGroup(title: String) {
+            kb = card()
+            col.addView(text(title, 14f, C.SUB), lp().margins(this, t = 16, b = 8, l = 4))
+            col.addView(kb)
+        }
         fun kbSwitch(title: String, note: String, on: Boolean, set: (Boolean) -> Unit) {
             if (kb.childCount > 0) kb.addView(divider())
             kb.addView(switchRow(title, note, on, onChange = set))
         }
-        kbSwitch("Number row", "A row of digits above the letters, always showing.", prefs.kbNumberRow) { prefs.kbNumberRow = it }
-        kbSwitch("One-handed mode", "Narrower keys against one side, in reach of one thumb. The arrow beside them swaps sides, and the button above it goes back to full width. Upright only.", prefs.kbHand != Hand.OFF) { prefs.kbHand = if (it) prefs.kbHandSide else Hand.OFF }
+        kbGroup("Typing")
         kbSwitch("Autocorrect", "Fixes a mistyped word when you type a space or punctuation. Backspace straight after puts back what you typed.", prefs.kbAutocorrect) { prefs.kbAutocorrect = it }
         kbSwitch("Swipe typing", "Slide your finger from letter to letter instead of tapping.", prefs.kbSwipe) { prefs.kbSwipe = it }
         kbSwitch("Capitalize sentences", "A capital letter at the start of each sentence, where the app asks for one.", prefs.kbAutoCaps) { prefs.kbAutoCaps = it }
         kbSwitch("Double space for a period", "Two taps on the space bar type a period and a space.", prefs.kbDoubleSpace) { prefs.kbDoubleSpace = it }
+        kbGroup("Suggestions and learning")
         kbSwitch("Learn from my typing", "Remembers the words you use and what follows what, on this phone only, for better suggestions. A word the keyboard doesn't know goes into your dictionary once you've kept it three times on two different days, or saved it from the bar, so it syncs. Hold a word on the bar to stop it being suggested.", prefs.kbLearn) { prefs.kbLearn = it }
         kbSwitch("Learn from my dictations (beta)", "Autocorrect and suggestions follow what you say: your names and terms count as words, typos near them are fixed to them, the bar offers what you usually say next, and something you just dictated ranks higher. Worked out from your dictation history on this phone; nothing new is saved or sent.", prefs.kbSpoken) { prefs.kbSpoken = it }
         kbSwitch("Check new words with AI", "Before a word you keep typing goes into your dictionary, your AI cleanup is asked whether it's a typo, so slips don't get learned. Only that word is sent, never what you were writing. A word you save yourself is never checked. Needs AI cleanup; Dictionary has a button to check the words already learned.", prefs.kbCheckWords) { prefs.kbCheckWords = it }
         kbSwitch("Suggest emoji", "A word that has an emoji shows it on the bar: “pizza” offers 🍕. Tapped while you're on the word it takes the word's place (backspace brings the word back); after a space it goes in after it. Looked up on this phone.", prefs.kbEmojiWords) { prefs.kbEmojiWords = it }
+        kbGroup("Keys")
+        kbSwitch("Number row", "A row of digits above the letters, always showing.", prefs.kbNumberRow) { prefs.kbNumberRow = it }
+        kbSwitch("One-handed mode", "Narrower keys against one side, in reach of one thumb. The arrow beside them swaps sides, and the button above it goes back to full width. Upright only.", prefs.kbHand != Hand.OFF) { prefs.kbHand = if (it) prefs.kbHandSide else Hand.OFF }
         kbSwitch("Symbols on letters", "Each letter shows the symbol a long press gives.", prefs.kbSymbolHints) { prefs.kbSymbolHints = it }
         kbSwitch("Show key on press", "The key pops up bigger above your finger.", prefs.kbPopup) { prefs.kbPopup = it }
         kbSwitch("Vibrate on key press", "", prefs.kbVibrate) { prefs.kbVibrate = it }
         kbSwitch("Sound on key press", "Follows your phone's touch sound volume.", prefs.kbSound) { prefs.kbSound = it }
+        kbGroup("Clipboard and pasting")
         kbSwitch("Clipboard", "Keeps what you copy for an hour (pin anything to keep it), on this phone only. Open it with the clipboard button on the bar. Nothing from password boxes, and nothing an app marks as private.", prefs.kbClipboard) {
             prefs.kbClipboard = it
             if (!it) TokalotKeyboard.clearClips(this)
         }
+        kbSwitch("Suggest what I copied", "Something you just copied shows on the bar, ready to paste. A link, email address or phone number in it gets its own button.", prefs.kbClipSuggest) { prefs.kbClipSuggest = it }
         kbSwitch("Offer new screenshots", "A screenshot you just took shows on the bar as a small picture; tap it to paste it into apps that take pictures, like texting apps. Needs Paste new screenshots above.", prefs.kbScreenshots) { prefs.kbScreenshots = it }
         kbSwitch("Offer codes from texts and emails", "A sign-in code that just came in a text, or in an email whose notification shows it, is on the bar for a few minutes, ready to paste. Needs Codes from texts and emails above. Tokalot only looks for the code, keeps nothing and sends nothing.", prefs.kbCodes) { prefs.kbCodes = it }
-        kbSwitch("Suggest what I copied", "Something you just copied shows on the bar, ready to paste. A link, email address or phone number in it gets its own button.", prefs.kbClipSuggest) { prefs.kbClipSuggest = it }
-        col.addView(kb)
         smartAutocorrectCard(col)
         keyCalibrationCard(col)
         donateCard(col)
