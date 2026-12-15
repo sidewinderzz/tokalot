@@ -671,6 +671,10 @@ class Prefs(ctx: Context) {
     var kbSwipe: Boolean
         get() = sp.safeBoolean("kb_swipe", true)
         set(v) = sp.edit().putBoolean("kb_swipe", v).apply()
+    /** Swiped words are also read by the small network (see [SwipeNet]). Not synced: how quick it is depends on the phone. */
+    var kbSwipeNet: Boolean
+        get() = sp.safeBoolean("kb_swipe_net", false)
+        set(v) = sp.edit().putBoolean("kb_swipe_net", v).apply()
     /** Capital letter at the start of each sentence. */
     var kbAutoCaps: Boolean
         get() = sp.safeBoolean("kb_autocap", true)
