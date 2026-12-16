@@ -38,6 +38,14 @@ keto	105
 vegan	105
 ur	110
 u	120
+r	110
+k	105
+ppl	95
+abt	90
+ik	85
+ye	90
+cya	90
+obv	85
 ya	100	ok
 yea	110
 prolly	85

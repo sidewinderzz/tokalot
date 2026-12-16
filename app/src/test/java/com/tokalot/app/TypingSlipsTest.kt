@@ -106,6 +106,35 @@ class MissedSpaceTest {
     }
 }
 
+/**
+ * Texting short forms typed on purpose stay as typed: "u" was read again as the "I" on the key beside it (1.89).
+ * The bench's `real data/keep.txt clean` checks the whole list in sentences.
+ */
+class ShorthandTest {
+    private fun decoder() = TapDecoder(SmartAutocorrectTest.words, SmartAutocorrectTest.model, SmartAutocorrectTest.ac())
+    private fun pieces(s: String) = s.split(' ').map { TapDecoder.Piece(if (it == "I") "i" else it, it) }
+    private fun read(before: String, typed: String) =
+        decoder().decode(if (before.isEmpty()) emptyList() else before.split(' '), pieces(typed))
+    private val check = SentenceCheck(SmartAutocorrectTest.words, SmartAutocorrectTest.model, SmartAutocorrectTest.ac())
+    private fun fixes(sentence: String) = check.check(sentence.split(' ').map { SentenceCheck.Typed(it) }, 0, true).joinToString { "${it.from}>${it.to}" }
+
+    @Test fun uIsNotReadAsI() {
+        for (s in listOf("did u see the", "are u ok", "can u call me", "let me know if u need", "where are u now")) {
+            val w = s.split(' ')
+            assertNull(s, read(w.dropLast(4).joinToString(" "), w.takeLast(4).joinToString(" ")))
+            assertEquals(s, "", fixes(s))
+        }
+    }
+
+    @Test fun shortFormsAreNotSwappedForWords() {
+        for (s in listOf("r u home yet", "what r u doing", "k see u then", "it was abt an hour", "ppl are crazy", "cya later")) {
+            assertEquals(s, "", fixes(s))
+            val w = s.split(' ')
+            assertNull(s, read(w.dropLast(4).joinToString(" "), w.takeLast(4).joinToString(" ")))
+        }
+    }
+}
+
 /** The model keeps most contexts as a state and one number, and works a word's probability out again from them. */
 class SentenceModelCacheTest {
     private val model get() = SmartAutocorrectTest.model

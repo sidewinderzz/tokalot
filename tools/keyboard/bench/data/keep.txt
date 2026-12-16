@@ -1,0 +1,91 @@
+# Texting short forms typed on purpose, in everyday messages. Typed with `real <file> clean`: every word should come
+# out exactly as typed. Anything changed is the keyboard swapping a short form for another word (as "u" became "I"
+# in 1.89). Written for this bench.
+are u coming tonight
+did u see the game
+thank u so much
+see u later
+i love u
+can u call me back
+u know what i mean
+where are u now
+what do u think
+are u ok
+let me know if u need anything
+u should come over
+r u home yet
+r we still going
+what r u doing
+is that ur car
+ur the best
+ur mom called
+thx for the ride
+thx again
+pls call me back
+can u pls grab milk
+plz text me
+bc i was late
+i left early bc of the rain
+see u tmrw
+ppl are crazy
+i'm at work rn
+can't talk rn
+it was abt an hour
+got ur msg
+k see u then
+ok kk
+ya i know
+ya that works
+yea sounds good
+yea i can
+ye i'm here
+yup on my way
+nah i'm good
+nah not today
+idk what happened
+idk maybe later
+ik right
+ikr that was wild
+lol that's funny
+lmao no way
+omg i forgot
+btw the store closed
+tbh i liked it
+imo it's too much
+ty for dinner
+np any time
+nvm i found it
+jk i'm kidding
+i'm late cuz of traffic
+it was good tho
+we went thru the park
+smh at that game
+fyi the door is open
+brb grabbing food
+gtg talk later
+ttyl have fun
+wyd tonight
+hbu what are you up to
+i'm good wbu
+hmu when you're free
+omw be there soon
+ily see you soon
+see you tmr
+ofc i'll come
+it was rly good
+obv we should go
+hey bro what's up
+bruh that's wild
+yall coming over
+gonna be late
+wanna get food
+gotta go now
+it's kinda cold
+it's sorta far
+dunno what to do
+lemme check
+gimme a minute
+i'll prolly be there
+see you tonite
+good nite
+cya later

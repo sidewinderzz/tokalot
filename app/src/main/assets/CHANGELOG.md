@@ -6,6 +6,10 @@ the text of each GitHub release. Add a "## <versionName>" section, newest first,
 versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per change.
 -->
 
+## 1.90 · 2026-12-16
+- Keyboard: "u" for "you" stays "u". It was being changed to "I" (the key next to it) a moment after you typed the next word.
+- Keyboard: other texting short forms stay as you typed them too: r, k, ur, ppl, abt, ik, ye, cya, idk, tbh, btw and more. The keyboard's second look at earlier words never swaps one of them for a regular word.
+
 ## 1.89 · 2026-12-15
 - AI models now keep themselves current. Once a day Tokalot asks each service you have a key for which models it has, and uses the newest of the right kind: OpenAI's newest transcribe model (gpt-transcribe now) and newest Luna for cleanup, Claude's newest Haiku, Google's newest Flash-Lite. If a service ever says a model is gone, Tokalot checks right away and tries again with the new one, so dictation doesn't stop working when a model is retired.
 - New built-in models: OpenAI speech is gpt-transcribe (gpt-4o-transcribe is being retired), OpenAI cleanup is GPT-6 Luna (GPT-4.1 nano was retired), Gemini cleanup is Gemini 3.5 Flash-Lite (the 3.1 preview was retired), Claude cleanup is Haiku 5.5.

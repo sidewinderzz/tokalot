@@ -91,6 +91,12 @@ class TapDecoder(private val words: KeyboardWords, private val model: SentenceMo
         private const val EACH = 4f
         /** Words this short may have every letter a key off; how far that search reaches, and how common the word found must be. */
         private const val SHORT = 3
+        /**
+         * The letters that are words by themselves: "a", "I", and "u" for "you" in a text. Typed alone, each is left as it
+         * is and isn't taken for part of a word split by a space. ("r" and "k" are kept as typed by [Autocorrect.SHORTHAND]
+         * but may still be a letter of a split word: "the I k" is "ink".)
+         */
+        private val WORD_LETTERS = setOf("a", "i", "u")
         private const val BOTH = 1.7f
         private const val BOTH_PROB = 140
         private const val JOINED = 1.3f
@@ -207,7 +213,9 @@ class TapDecoder(private val words: KeyboardWords, private val model: SentenceMo
                 val lastPiece = i + span
                 if (lastPiece >= n || (i..lastPiece).any { locked[it] || !wordy(it) }) break
                 // Two words side by side are two words: one of the pieces has to be none, or a letter by itself.
-                if (held { (i..lastPiece).none { pieces[it].typed.let { t -> if (t.length == 1) t.lowercase() !in setOf("a", "i") else max(words.probOf(t), words.probOf(t.lowercase())) < COMMON } } }) continue
+                if (held { (i..lastPiece).none { pieces[it].typed.let { t -> if (t.length == 1) t.lowercase() !in WORD_LETTERS else max(words.probOf(t), words.probOf(t.lowercase())) < COMMON } } }) continue
+                // Texting short forms side by side ("r u") were typed as they are, not one word with a space hit by mistake.
+                if ((i..lastPiece).all { pieces[it].typed.lowercase() in Autocorrect.SHORTHAND }) continue
                 if (span == 2 && pieces[i + 1].typed.length > 3) break
                 if (end[lastPiece] - start[i] > 22) break
                 val spaces = (i until lastPiece).map { end[it] }
@@ -361,7 +369,9 @@ class TapDecoder(private val words: KeyboardWords, private val model: SentenceMo
         val id = k + '|' + (common ?: 0) + '|' + (if (fits) xs.hashCode() * 31 + ys.hashCode() else 0)
         cache[id]?.let { return@held it }
         val found = HashMap<String, Cand>()
-        val lone = k.length == 1 && common == null && k != "a" && k != "i"
+        val lone = k.length == 1 && common == null && k !in WORD_LETTERS
+        // A texting short form the word list knows, typed as one piece: kept to itself below.
+        val shorthand = fill == null && text in Autocorrect.SHORTHAND && words.probOf(text) > 0
         // A short word can be wrong at every letter and still be a word ("hi" for "go"): those are tried too.
         val short = k.length <= SHORT
         // Pieces put together have paid for the space already: the word they make has to be close.
@@ -373,11 +383,14 @@ class TapDecoder(private val words: KeyboardWords, private val model: SentenceMo
             // A letter by itself that is no word ("t", "m") may be a common two-letter word with a letter left out ("to", "me").
             val two = lone && f.length == 2 && cost <= LONE && prob >= BOTH_PROB
             if (cost > Autocorrect.budget(k.length) && !two && (f.length != k.length || prob < BOTH_PROB)) return@fuzzy
-            // Otherwise a letter by itself is only ever the "a" or "I" on the key next door.
-            if (k.length == 1 && cost > 0f && !two && (f.length != 1 || cost > 0.6f)) return@fuzzy
+            // Otherwise a letter by itself is only ever the "a" or "I" on the key next door, and a letter that is a
+            // word already stays itself ("u" is not the "I" beside it).
+            if (k.length == 1 && cost > 0f && !two && (f.length != 1 || cost > 0.6f || k in WORD_LETTERS)) return@fuzzy
             // Putting pieces together or taking them apart never makes a name.
             if (common != null && f != "I" && f.any { it.isUpperCase() }) return@fuzzy
             val low = f.lowercase()
+            // A texting short form typed as one piece is that short form, never a word a key or two away.
+            if (shorthand && low != text) return@fuzzy
             val was = found[low]
             if (was == null || cost < was.cost || cost == was.cost && prob > was.prob) found[low] = Cand(f, low, cost, prob)
         }

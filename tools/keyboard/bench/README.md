@@ -45,6 +45,10 @@ corpus), so it is under the repository's licence.
 - `swipe_holdout.txt`: 89 everyday sentences written after the swipe constants were tuned and never used to tune them.
 - `tune.txt`: about 150 everyday messages the `real` bench was tuned on. `holdout2.txt`: about 150 more, written at the
   same time and only ever used for a final number (never searched for misses).
+- `keep.txt`: texting short forms (u, r, k, ur, idk, ppl...) in everyday messages. Run with
+  `BOPTS="-Ddecoder=1 -Dshow=40" ./bench.sh retro real data/keep.txt clean 1 2`: `clean` types every word as meant
+  with taps near the middle of its keys, so any word changed is the keyboard's doing. Every short form should come
+  out as typed (in 1.89 "u" came out "I" in most of them). Add a line here whenever a word typed on purpose gets swapped.
 - `misspell.txt`: common misspellings (spelling mistakes, not slips). `twins2.txt`: ill/I'll, id/I'd, lets/let's,
   shed/she'd, hell/he'll, shell/she'll, wed/we'd, cant/can't and wont/won't sentences for `twins`.
 

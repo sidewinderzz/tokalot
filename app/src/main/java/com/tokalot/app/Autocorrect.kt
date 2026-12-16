@@ -129,6 +129,18 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         /** Texting short forms and what a formal style writes instead. Only ever applied with [formal]. */
         val WRITTEN_OUT = mapOf("u" to "you", "ur" to "your", "r" to "are", "thx" to "thanks", "pls" to "please", "plz" to "please",
             "bc" to "because", "tmrw" to "tomorrow", "ppl" to "people", "rn" to "right now", "abt" to "about", "msg" to "message")
+        /**
+         * Texting short forms typed on purpose ("u", "r", "k", "idk"): the second look at earlier words and the tap
+         * decoder never swap one for another word, however well that other word would read. Being short, each is a
+         * key or two away from a common word ("u" from "I", "r" from "e", "k" from "j"), so a sentence that reads a
+         * little better with that word is no evidence of a slip. Autocorrect at the space still decides with
+         * the word list, which knows them, and a formal style still writes them out ([WRITTEN_OUT]).
+         */
+        val SHORTHAND: Set<String> = WRITTEN_OUT.keys + setOf(
+            "k", "kk", "ya", "yea", "ye", "yup", "nah", "idk", "ik", "ikr", "lol", "lmao", "omg", "btw", "tbh", "imo", "ty",
+            "np", "nvm", "jk", "cuz", "cus", "tho", "thru", "smh", "fyi", "brb", "gtg", "ttyl", "wyd", "hbu", "wbu", "hmu",
+            "omw", "ily", "tmr", "tmw", "ofc", "rly", "obv", "bro", "bruh", "yall", "y'all", "gonna", "wanna", "gotta",
+            "kinda", "sorta", "dunno", "lemme", "gimme", "prolly", "tonite", "nite", "cya", "b4", "2day", "2nite", "w/", "w/o")
         const val ROW_ASPECT = 1.35f
         private const val EDIT = 3.5f
         private const val INS = 1.0f
