@@ -1,7 +1,6 @@
 package com.tokalot.app;
 public final class R {
   public static final class drawable {
-    public static final int ic_checklist=9501;
     public static final int ic_keyboard=9001;
     public static final int ic_settings=9002;
     public static final int ic_back=1;
@@ -54,9 +53,6 @@ public final class R {
     public static final int ic_checklist=9003;
   }
   public static final class id {
-    public static final int flick_reminder=9504;
-    public static final int flick_note=9503;
-    public static final int flick_list=9502;
     public static final int selectAll=43;
     public static final int flick_note=9101;
     public static final int flick_reminder=9102;

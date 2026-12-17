@@ -6,6 +6,10 @@ the text of each GitHub release. Add a "## <versionName>" section, newest first,
 versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per change.
 -->
 
+## 1.91 · 2026-12-17
+- Keyboard: a new "Allow strong language" switch in Settings › Keyboard. On, typos of everyday swear words get fixed and those words can be swiped and show on the bar. Off (the default), they stay as you type them but are never suggested. Slurs are never suggested either way, a word you hid stays hidden, and a real word is never swapped for a swear word ("duck" stays "duck"). The switch follows you to your other phones through sync.
+- Thanks to tester flyboy-byte for the strong language switch.
+
 ## 1.90 · 2026-12-16
 - Keyboard: "u" for "you" stays "u". It was being changed to "I" (the key next to it) a moment after you typed the next word.
 - Keyboard: other texting short forms stay as you typed them too: r, k, ur, ppl, abt, ik, ye, cya, idk, tbh, btw and more. The keyboard's second look at earlier words never swaps one of them for a regular word.
