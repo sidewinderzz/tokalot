@@ -3521,7 +3521,7 @@
    "release": "desktop"
   },
   "887725018": {
-   "count": 52,
+   "count": 59,
    "name": "releases.win.json",
    "release": "desktop"
   },
@@ -3566,6 +3566,6 @@
    "release": "android-beta"
   }
  },
- "total": 2636,
- "updated": "2026-12-17T16:36:24Z"
+ "total": 2643,
+ "updated": "2026-12-17T21:14:26Z"
 }
