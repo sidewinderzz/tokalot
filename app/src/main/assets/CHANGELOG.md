@@ -6,6 +6,10 @@ the text of each GitHub release. Add a "## <versionName>" section, newest first,
 versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per change.
 -->
 
+## 1.92 · 2026-12-17
+- Keyboard: letters of an abbreviation typed in lower case stay as you typed them: "ai" isn't turned into "air" and "ttf" isn't swapped for another word, either as you type or by the keyboard's second look a few words later. Only a slip the sentence plainly wants fixed ("the ai is cold") still becomes the word.
+- Keyboard: a word you put back stays put back. Undoing a fix (backspace straight after it, Undo on the bar, or deleting the fix and typing your word again) now holds in that app for 3 hours. Before, many chat apps reset their text box now and then, and the keyboard forgot, so the same fix came back a few words later.
+
 ## 1.91 · 2026-12-17
 - Keyboard: a new "Allow strong language" switch in Settings › Keyboard. On, typos of everyday swear words get fixed and those words can be swiped and show on the bar. Off (the default), they stay as you type them but are never suggested. Slurs are never suggested either way, a word you hid stays hidden, and a real word is never swapped for a swear word ("duck" stays "duck"). The switch follows you to your other phones through sync.
 - Thanks to tester flyboy-byte for the strong language switch.
