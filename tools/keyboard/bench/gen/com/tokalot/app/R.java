@@ -50,9 +50,13 @@ public final class R {
     public static final int whatsnew_kb_material=40;
     public static final int whatsnew_kb_ocean=41;
     public static final int whatsnew_kb_sunset=42;
+    public static final int ic_checklist=9003;
   }
   public static final class id {
     public static final int selectAll=43;
+    public static final int flick_note=9101;
+    public static final int flick_reminder=9102;
+    public static final int flick_list=9103;
   }
   public static final class color {
     public static final int system_accent1_200=44;

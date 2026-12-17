@@ -209,7 +209,7 @@ class Prefs(ctx: Context) {
             "notesBeta" to "notes_beta", "holdToTalk" to "hold", "haptics" to "haptics", "fitSentence" to "fit_sentence",
             "noteSkipSilence" to "note_skip_silence", "noteSkipUms" to "note_skip_ums", "noteAutoSpeed" to "note_auto_speed",
             "keyboardAutocorrect" to "kb_autocorrect", "keyboardSwipe" to "kb_swipe", "keyboardAutoCaps" to "kb_autocap",
-            "keyboardDoubleSpace" to "kb_double_space", "keyboardLearn" to "kb_learn", "keyboardSpoken" to "kb_spoken", "keyboardCheckWords" to "kb_check_words", "keyboardNumberRow" to "kb_number_row",
+            "keyboardDoubleSpace" to "kb_double_space", "keyboardLearn" to "kb_learn", "keyboardSpoken" to "kb_spoken", "keyboardCheckWords" to "kb_check_words", "keyboardNumberRow" to "kb_number_row", "keyboardSwears" to "kb_swears",
             "keyboardSymbolHints" to "kb_symbol_hints", "keyboardSound" to "kb_sound", "keyboardVibrate" to "kb_vibrate",
             "keyboardPopup" to "kb_popup", "keyboardClipboard" to "kb_clipboard", "keyboardClipSuggest" to "kb_clip_suggest",
             "keyboardScreenshots" to "kb_screenshots", "keyboardCodes" to "kb_codes",
@@ -497,6 +497,7 @@ class Prefs(ctx: Context) {
             "keyboardHidden" to JSONArray(kbHidden.toList().sorted()),
             "keyboardLearned" to JSONArray(kbLearned.toList().sorted()),
             "keyboardNumberRow" to kbNumberRow,
+            "keyboardSwears" to kbSwears,
             "keyboardSymbolHints" to kbSymbolHints,
             "keyboardSound" to kbSound,
             "keyboardVibrate" to kbVibrate,
@@ -790,6 +791,10 @@ class Prefs(ctx: Context) {
     /** The side one-handed mode was last on, for turning it back on. */
     val kbHandSide: Hand
         get() = Hand.of(sp.getString("kb_hand_side", null)).let { if (it == Hand.OFF) Hand.RIGHT else it }
+    /** Everyday swear words may be suggested, swiped and corrected to (synced as keyboardSwears). Slurs never are. */
+    var kbSwears: Boolean
+        get() = sp.safeBoolean("kb_swears", false)
+        set(v) = sp.edit().putBoolean("kb_swears", v).apply()
     /** The bar offers an emoji for a word that has one (see [EmojiWords]); this phone only, not synced. */
     var kbEmojiWords: Boolean
         get() = sp.safeBoolean("kb_emoji_words", true)

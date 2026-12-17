@@ -137,6 +137,8 @@ class SentenceCheck(private val words: KeyboardWords, private val model: Sentenc
         // anything with a digit. (A capital the keyboard put at the start of the sentence says nothing.)
         if (w.length > 24 || w.any { it.isDigit() } || w.drop(1).any { it.isUpperCase() } || (i > 0 && w[0].isUpperCase() && w != "I")) return null
         if (held { keep(lower) }) return null
+        // A texting short form was typed on purpose: nothing earns swapping it.
+        if (lower in Autocorrect.SHORTHAND) return null
         val net = model.net
         if (!net.knows(lower)) return null
         val left = held { model.after(plain.subList(0, i)) }
@@ -160,7 +162,7 @@ class SentenceCheck(private val words: KeyboardWords, private val model: Sentenc
             held { ac.fuzzy(k, typed.xs?.takeIf { it.size == k.length }, typed.ys?.takeIf { it.size == k.length }, reach) { id, cost ->
                 val f = words.form(id)
                 if ((cost <= 1.05f || short && f.length == k.length && words.prob(id) >= BOTH_PROB) && f.isNotEmpty() && !Autocorrect.named(f)) {
-                    if (words.prob(id) >= NEAR_PROB && !words.offensive(id) && KeyboardWords.key(f) != k) {
+                    if (words.prob(id) >= NEAR_PROB && !words.offensive(id) && !words.swear(id) && KeyboardWords.key(f) != k) {
                         val was = tries[f]
                         if (was == null || cost < was) tries[f] = cost
                     }

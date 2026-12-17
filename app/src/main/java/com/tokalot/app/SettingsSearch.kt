@@ -37,6 +37,7 @@ object SettingsSearch {
         "update" to listOf("beta updates", "check for updates", "changelog"), "version" to listOf("check for updates", "about"),
         "pause" to listOf("skip silence"), "pauses" to listOf("skip silence"), "gaps" to listOf("skip silence"),
         "um" to listOf("skip ums"), "uh" to listOf("skip ums"), "filler" to listOf("skip ums"),
+        "offensive" to listOf("swear"), "profanity" to listOf("swear"), "curse" to listOf("swear"), "cuss" to listOf("swear"), "bad" to listOf("swear"),
         "fast" to listOf("speed", "playback speed", "auto speed"), "slow" to listOf("speed", "playback speed", "auto speed"),
         "wpm" to listOf("auto speed aims"), "words" to listOf("auto speed aims"),
         "summary" to listOf("summary length"), "whatsapp" to listOf("voice notes"), "note" to listOf("voice notes", "note phrases"),

@@ -129,6 +129,18 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         /** Texting short forms and what a formal style writes instead. Only ever applied with [formal]. */
         val WRITTEN_OUT = mapOf("u" to "you", "ur" to "your", "r" to "are", "thx" to "thanks", "pls" to "please", "plz" to "please",
             "bc" to "because", "tmrw" to "tomorrow", "ppl" to "people", "rn" to "right now", "abt" to "about", "msg" to "message")
+        /**
+         * Texting short forms typed on purpose ("u", "r", "k", "idk"): the second look at earlier words and the tap
+         * decoder never swap one for another word, however well that other word would read. Being short, each is a
+         * key or two away from a common word ("u" from "I", "r" from "e", "k" from "j"), so a sentence that reads a
+         * little better with that word is no evidence of a slip. Autocorrect at the space still decides with
+         * the word list, which knows them, and a formal style still writes them out ([WRITTEN_OUT]).
+         */
+        val SHORTHAND: Set<String> = WRITTEN_OUT.keys + setOf(
+            "k", "kk", "ya", "yea", "ye", "yup", "nah", "idk", "ik", "ikr", "lol", "lmao", "omg", "btw", "tbh", "imo", "ty",
+            "np", "nvm", "jk", "cuz", "cus", "tho", "thru", "smh", "fyi", "brb", "gtg", "ttyl", "wyd", "hbu", "wbu", "hmu",
+            "omw", "ily", "tmr", "tmw", "ofc", "rly", "obv", "bro", "bruh", "yall", "y'all", "gonna", "wanna", "gotta",
+            "kinda", "sorta", "dunno", "lemme", "gimme", "prolly", "tonite", "nite", "cya", "b4", "2day", "2nite", "w/", "w/o")
         const val ROW_ASPECT = 1.35f
         private const val EDIT = 3.5f
         private const val INS = 1.0f
@@ -370,7 +382,9 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         val pickForm = if (auto && !leave && typed.length >= 1) choose(typed, typedForm, typedScore, cands.values, prev, prev2) else null
 
         val pickWord = pickForm?.let { matchCase(it, typed) }
-        val offer = cands.values.filter { words.form(it.id) != pickForm && !words.offensive(it.id) && words.prob(it.id) > 0 }
+        val offer = cands.values.filter { words.form(it.id) != pickForm && !words.offensive(it.id) && words.prob(it.id) > 0 &&
+            // Beside a word that's right as typed, a swear word only shows as its ending ("dam", "damn"), never as a near miss ("duck").
+            !(known && words.swear(it.id) && (typed.length < 3 || !words.form(it.id).startsWith(lowerTyped))) }
         // One or two letters fit a great many words, and how common a word is says little about which: with the
         // sentence model, the bar offers the words the sentence most expects of those that fit (likelihood, less
         // what reading the letters that way costs). From three letters on the letters themselves say more, and
@@ -620,7 +634,8 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
             if ((spoken?.count(typed) ?: 0) >= 2) return null
             // A word the list barely has may be a common one with a letter left out ("py" for "pay").
             val reach = if (typedProb < RARE_WORD) 1.0f else if (typed.length == 2) TWO_LETTERS else 0.65f
-            val best = whole.filter { it.id != typedForm && it.whole!! <= reach }.maxByOrNull { it.wholeScore } ?: return null
+            // A swear word is never put in place of a real word ("duck", "shot").
+            val best = whole.filter { it.id != typedForm && it.whole!! <= reach && !words.swear(it.id) }.maxByOrNull { it.wholeScore } ?: return null
             // Saying the other word a lot is no reason to swap a real word for it; only what came before is.
             val lead = best.wholeScore - (typedScore ?: 0f) - max(0f, said(best.id) - said(typedForm))
             trace?.invoke("real word $typed ($typedProb, ${"%.2f".format(typedScore)}): best ${words.form(best.id)} cost=${"%.2f".format(best.whole)} score=${"%.2f".format(best.wholeScore)} lead=${"%.2f".format(lead)}")

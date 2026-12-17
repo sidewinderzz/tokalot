@@ -27,6 +27,8 @@ object Real {
                    val misspell: Float, val apos: Float, val join: Float, val noise: Float, val low: Float, val spaceSd: Float)
 
     val SCENARIOS = listOf(
+        // Every word typed as meant, the taps near the middle of their keys: anything changed is the keyboard's doing ("keep" check).
+        Scenario("clean", 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0.5f, 0f, 0.10f),
         Scenario("careful", 0.003f, 0.002f, 0.002f, 0.002f, 0.05f, 0.2f, 0.003f, 0.85f, 0.02f, 0.16f),
         Scenario("typical", 0.010f, 0.004f, 0.006f, 0.005f, 0.15f, 0.5f, 0.010f, 1.0f, 0.05f, 0.20f),
         Scenario("hurried", 0.022f, 0.010f, 0.014f, 0.012f, 0.25f, 0.7f, 0.025f, 1.3f, 0.10f, 0.26f),

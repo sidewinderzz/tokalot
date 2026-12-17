@@ -1,8 +1,8 @@
 # Tokalot keyboard: additions on top of en_US.txt.gz (which is generated from the AOSP list, see
 # tools/keyboard/make_wordlist.py). Edited by hand. A word here is added, or raised to this probability
 # (0-255; nothing is lowered). After it, "ok" clears the list's "possibly offensive" mark and "x" sets it
-# (the word is accepted as typed, never suggested).
-#   word<TAB>probability[<TAB>ok|x]
+# (the word is accepted as typed, never suggested); "s" sets it unless "Allow strong language" is on.
+#   word<TAB>probability[<TAB>ok|x|s]
 # Then "=shortcuts": typed<TAB>replacement<TAB>strength (14+ always replaces something that isn't a word),
 # and "=next": word<TAB>next<TAB>next... (what commonly follows a word, likeliest first; these go in front of
 # the generated list's own).
@@ -38,6 +38,14 @@ keto	105
 vegan	105
 ur	110
 u	120
+r	110
+k	105
+ppl	95
+abt	90
+ik	85
+ye	90
+cya	90
+obv	85
 ya	100	ok
 yea	110
 prolly	85
@@ -300,6 +308,90 @@ vibes	100
 # Spelled with two l's in America too.
 cancelled	125
 cancelling	100
+# Everyday swearing: typed as it is, and suggested or corrected to only with "Allow strong language" on. Slurs and
+# sexual words aren't here on purpose: those stay "x".
+arse	70	s
+arsehole	62	s
+arseholes	45	s
+ass	0	s
+asses	0	s
+asshole	0	s
+assholes	0	s
+badass	90	s
+badasses	50	s
+bastard	0	s
+bastards	0	s
+bitch	0	s
+bitches	0	s
+bitching	0	s
+bitchy	0	s
+bollocks	65	s
+bugger	0	s
+bullshit	0	s
+bullshitting	0	s
+butt	0	s
+butts	0	s
+cock	0	s
+cocks	0	s
+dammit	0	s
+damn	0	s
+damned	0	s
+damning	0	s
+damnit	85	s
+dick	0	s
+dickhead	68	s
+dickheads	50	s
+dicks	0	s
+dipshit	62	s
+dumbass	85	s
+dumbasses	55	s
+fart	0	s
+farted	0	s
+farting	0	s
+farts	0	s
+fuck	0	s
+fucked	0	s
+fucker	0	s
+fuckers	0	s
+fuckin	95	s
+fucking	0	s
+fucks	0	s
+goddamn	0	s
+goddamned	0	s
+goddamnit	70	s
+horseshit	0	s
+motherfucker	0	s
+motherfuckers	0	s
+motherfucking	0	s
+nasty	0	s
+pee	0	s
+peed	0	s
+piss	0	s
+pissed	0	s
+pisses	0	s
+pissing	0	s
+poop	0	s
+prick	0	s
+pricks	0	s
+screw	0	s
+screwed	0	s
+screwing	0	s
+screws	0	s
+shit	0	s
+shithead	0	s
+shitheads	0	s
+shithole	65	s
+shits	0	s
+shitting	0	s
+shitty	0	s
+suck	0	s
+sucking	0	s
+sucks	0	s
+tits	75	s
+twat	0	s
+wank	0	s
+wanker	0	s
+wankers	0	s
 =shortcuts
 definatly	definitely	15
 definately	definitely	15
