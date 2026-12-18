@@ -2711,7 +2711,7 @@
    "release": "desktop"
   },
   "712190409": {
-   "count": 16,
+   "count": 17,
    "name": "Tokalot-v1.56.apk",
    "release": "v1.56"
   },
@@ -2826,7 +2826,7 @@
    "release": "desktop-v1.25.0"
   },
   "776854647": {
-   "count": 2,
+   "count": 3,
    "name": "Tokalot-win-arm64-Portable.zip",
    "release": "desktop-v1.25.0"
   },
@@ -2886,7 +2886,7 @@
    "release": "desktop"
   },
   "776855913": {
-   "count": 5,
+   "count": 6,
    "name": "Tokalot-v1.57.apk",
    "release": "v1.57"
   },
@@ -2931,7 +2931,7 @@
    "release": "mac-v0.17.0"
   },
   "776874008": {
-   "count": 25,
+   "count": 26,
    "name": "Tokalot-v1.63.apk",
    "release": "v1.63"
   },
@@ -3281,7 +3281,7 @@
    "release": "desktop-v1.28.0"
   },
   "847445365": {
-   "count": 21,
+   "count": 22,
    "name": "Tokalot-v1.70.apk",
    "release": "v1.70"
   },
@@ -3431,7 +3431,7 @@
    "release": "desktop-v1.34.0"
   },
   "887722052": {
-   "count": 1,
+   "count": 2,
    "name": "Tokalot-win-Portable.zip",
    "release": "desktop-v1.34.0"
   },
@@ -3446,17 +3446,17 @@
    "release": "desktop-v1.34.0"
   },
   "887722078": {
-   "count": 1,
+   "count": 2,
    "name": "Tokalot-win-arm64-Portable.zip",
    "release": "desktop-v1.34.0"
   },
   "887722082": {
-   "count": 1,
+   "count": 2,
    "name": "TokalotSetup-arm64.exe",
    "release": "desktop-v1.34.0"
   },
   "887722215": {
-   "count": 1,
+   "count": 2,
    "name": "TokalotSetup.exe",
    "release": "desktop-v1.34.0"
   },
@@ -3521,7 +3521,7 @@
    "release": "desktop"
   },
   "887725018": {
-   "count": 70,
+   "count": 78,
    "name": "releases.win.json",
    "release": "desktop"
   },
@@ -3541,7 +3541,7 @@
    "release": "desktop"
   },
   "887727878": {
-   "count": 8,
+   "count": 9,
    "name": "Tokalot-v1.89.apk",
    "release": "v1.89"
   },
@@ -3556,7 +3556,7 @@
    "release": "mac-v0.26.0"
   },
   "894609442": {
-   "count": 5,
+   "count": 7,
    "name": "Tokalot-v1.91.apk",
    "release": "v1.91"
   },
@@ -3576,6 +3576,6 @@
    "release": "android-beta"
   }
  },
- "total": 2659,
- "updated": "2026-12-18T06:36:52Z"
+ "total": 2679,
+ "updated": "2026-12-18T13:54:04Z"
 }
