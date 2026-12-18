@@ -56,6 +56,8 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         private var loading = false
         /** The small language model that reads the sentence (see [SentenceModel]); null if it didn't load. */
         private var model: SentenceModel? = null
+        /** The neural judge's weights, read once the test switch is first on ([loadJudge]). */
+        private var judge: Judge? = null
         /** The swipe network, while "Sharper swipe typing" is on. */
         private var swipeNet: SwipeNet? = null
         private var swipeNetLoading = false
@@ -282,6 +284,8 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     private var smart = false
     /** Earlier words may be fixed here, and the sentence read again on a pause. */
     private var fixBack = false
+    /** The neural judge ([Judge], "Neural autocorrect check (test)") is on here: a change it doesn't believe is left out. */
+    private var judgeHere = false
     private var proof = false
     /** Corrections here go in the diary, and count for this app. */
     private var diary = false
@@ -730,6 +734,8 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         useSwipeNet()
         fixBack = smart && autocorrect && prefs.kbRetro
         phrases = fixBack && prefs.kbPhrase
+        judgeHere = smart && prefs.kbJudge
+        if (judgeHere && judge == null) loadJudge()
         proof = smart && plainBox && prefs.kbProof
         diary = personal && prefs.kbDiary
         donate = personal && prefs.kbDonate
@@ -1294,7 +1300,8 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         val fix = res?.correction
         val overrode = overrodeFix(ic, typed)
         val chosen = typed == keepAsTyped || overrode
-        if (correct && autocorrect && !chosen && fix != null) final = fix
+        if (correct && autocorrect && !chosen && fix != null &&
+            judged(Judge.Source.SPACE, wordSentence, typed, fix, emptyList(), false, xs.toFloatArray(), ys.toFloatArray())) final = fix
         ic.commitText(final + sep, 1)
         lastCorrection = if (final != typed) {
             val entry = synchronized(LOCK) {
@@ -1597,6 +1604,28 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
      * to go on, and one that is clearly a different word ("I need to by a new phone") is changed, with a flash
      * and Undo on the bar. Worked out off the main thread; dropped if the text has moved on.
      */
+    /** Reads the judge's weights (assets/keyboard/judge.txt) off the main thread; the switch takes effect once read. */
+    private fun loadJudge() {
+        val app = applicationContext
+        Thread {
+            val text = runCatching { app.assets.open("keyboard/judge.txt").bufferedReader().use { it.readText() } }
+                .onFailure { android.util.Log.w("TokalotKeyboard", "judge didn't load", it) }.getOrNull()
+            main.post { val w = words; if (judge == null && w != null && text != null) judge = Judge.load(w, model, text) }
+        }.start()
+    }
+
+    /**
+     * Whether the judge lets a change through (always, when it's off). [locked]: called on the main thread inside
+     * [typing]'s lock already, or (false) from the reader, which takes it here.
+     */
+    private fun judged(src: Judge.Source, left: List<String>, from: String, to: String, right: List<String>, ended: Boolean,
+                       xs: FloatArray?, ys: FloatArray?, locked: Boolean = true): Boolean {
+        val j = judge?.takeIf { judgeHere } ?: return true
+        val ok = runCatching { if (locked) typing { j.ok(src, left, from, to, right, ended, xs, ys) } else synchronized(LOCK) { j.ok(src, left, from, to, right, ended, xs, ys) } }
+            .onFailure { android.util.Log.w("TokalotKeyboard", "judge failed", it) }.getOrDefault(true)
+        return ok
+    }
+
     private fun lookBack() {
         swipeLookBack()
         val c = check ?: return
@@ -1629,7 +1658,9 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
                 d.lock = LOCK; d.stop = { gen != backGen }; d.busy = { typing > 0 }
                 val r = runCatching { d.decode(lead, window) }
                     .onFailure { android.util.Log.w("TokalotKeyboard", "reading the taps again failed", it) }.getOrNull()
-                if (r != null) {
+                val rLeft = r?.let { lead + window.take(it.first).map { p -> p.shown } }
+                val rRight = r?.let { window.drop(it.last + 1).map { p -> p.shown } }.orEmpty()
+                if (r != null && judged(Judge.Source.DECODER, rLeft!!, r.from, r.to, rRight, ended, null, null, locked = false)) {
                     main.post {
                         if (gen != backGen || box != session || instance !== this || busy()) return@post
                         val span = spans[spans.size - m + r.first]
@@ -1641,6 +1672,9 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
             // Once the sentence is finished its last word is read too, with the end of the sentence after it.
             val fix = read(c, sentence, maxOf(0, spans.size - 1 - SentenceCheck.AFTER) until (if (ended) spans.size else spans.size - 1), gen, ended)
                 ?.filter { it.sure }?.maxByOrNull { it.gain } ?: return@execute
+            val t = sentence.getOrNull(fix.index)
+            if (!judged(Judge.Source.CHECK, sentence.take(fix.index).map { it.word }, fix.from, fix.to,
+                    sentence.drop(fix.index + 1).take(3).map { it.word }, ended, t?.xs, t?.ys, locked = false)) return@execute
             main.post {
                 if (gen != backGen || box != session || instance !== this || busy()) return@post
                 val span = spans[fix.index]
