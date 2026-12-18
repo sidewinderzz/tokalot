@@ -81,6 +81,68 @@ object Real {
 
     class Tally { var n = 0; var right = 0 }
 
+    /**
+     * `gen <n> <seed> <out>`: [n] sentences written by the sentence model itself (top 40, temperature 0.8), for
+     * training the judge on text no bench file holds. Each word in the word list's own spelling (apostrophes back).
+     */
+    /** Words people type on purpose that a keyboard is tempted to change: three pools, drawn from equally. */
+    private val deliberate: List<List<String>> by lazy {
+        val w = B.words
+        val abbr = ArrayList<String>(); val rare = ArrayList<String>()
+        for (id in 0 until w.size) {
+            val f = w.form(id)
+            if (w.offensive(id) || w.swear(id)) continue
+            val low = f.lowercase()
+            if (f.length in 2..4 && f.all { it.isUpperCase() } && B.ac.abbreviation(low) != null) abbr += low
+            else if (f.length >= 3 && f.all { it.isLowerCase() } && w.prob(id) in 60..140) rare += f
+        }
+        listOf(abbr.distinct(), Autocorrect.SHORTHAND.filter { it.all { c -> c.isLetter() } }, rare)
+            .also { println("gen: deliberate pools ${it.map { p -> p.size }}") }
+    }
+
+    fun gen(n: Int, seed: Int, out: String) {
+        val model = B.model ?: error("gen needs the model (lm)")
+        val rnd = Random(seed)
+        val bench = File("../tools/keyboard/bench/data").listFiles()!!.filter { it.name.endsWith(".txt") }
+            .flatMap { it.readLines() }.map { it.trim().lowercase() }.toHashSet()
+        val seen = HashSet<String>()
+        File(out).printWriter().use { w ->
+            var made = 0; var tries = 0
+            while (made < n && tries < n * 20) {
+                tries++
+                val ctx = ArrayList<String>()
+                val sent = ArrayList<String>()
+                var ended = false
+                while (sent.size < 20) {
+                    val nw = model.after(ctx)
+                    // The sentence ends where the model would end it (its own chance of ending, sharpened like the words).
+                    if (sent.size >= 4 && rnd.nextDouble() < Math.exp(nw.endLogProb() / 0.8).coerceAtMost(1.0)) { ended = true; break }
+                    val top = nw.top(40).filter { k -> B.words.formsOf(KeyboardWords.key(k)).any { B.words.prob(it) > 0 && !B.words.offensive(it) } }
+                    if (top.isEmpty()) break
+                    val ws = top.map { Math.exp(((nw.logProb(it) ?: -30f) / 0.8f).toDouble()) }
+                    var r = rnd.nextDouble() * ws.sum(); var pick = top.last()
+                    for ((i, x) in ws.withIndex()) { r -= x; if (r <= 0) { pick = top[i]; break } }
+                    val id = B.words.formsOf(KeyboardWords.key(pick)).filter { B.words.prob(it) > 0 }.maxByOrNull { B.words.prob(it) }!!
+                    val form = B.words.form(id)
+                    sent += if (form.any { it.isUpperCase() } && form != "I" && !form.startsWith("I'")) form else form.lowercase()
+                    ctx += pick
+                }
+                if (!ended) continue
+                // About one sentence in three gets a word typed on purpose that the keyboard may not expect there: an
+                // abbreviation's letters ("ai", "pdf"), a texting short form, or a rarer real word. The judge has to
+                // learn to leave these alone, and plain model text almost never has them.
+                if (rnd.nextFloat() < 0.33f) {
+                    val pool = deliberate[rnd.nextInt(deliberate.size)]
+                    sent[1 + rnd.nextInt(sent.size - 1)] = pool[rnd.nextInt(pool.size)]
+                }
+                val line = sent.joinToString(" ")
+                if (line.lowercase() in bench || !seen.add(line)) continue
+                w.println(line); made++
+            }
+            println("gen: $made sentences ($tries tries) -> $out")
+        }
+    }
+
     fun run(file: String, scenarioName: String, seed: Int, reps: Int) {
         val sc = SCENARIOS[scenarioName] ?: error("scenario: ${SCENARIOS.keys}")
         val rnd = Random(seed)
@@ -140,6 +202,7 @@ object Real {
                 }
                 // ---- the keyboard
                 val kb = Keys(rnd)
+                kb.meant = m.map { it.word }
                 for ((t, wi) in taps) {
                     if (t.x.isNaN()) { kb.letter(t.c, Float.NaN, Float.NaN); continue }
                     val (k, over) = keyAt(t.x, t.y, kb.word.isNotEmpty(), kb.word.toString(), kb.ctx, kb.ctx.isNotEmpty())
@@ -246,6 +309,9 @@ object Real {
         var suggestNs = 0L; var suggests = 0; var lookNs = 0L; var looks = 0; var slowest = 0L
         var decNs = 0L; var decs = 0; var chkNs = 0L; var chks = 0; var decScored = 0
         val lookTimes = ArrayList<Long>()
+        /** The words meant, for labelling proposals ([B.record]). */
+        var meant: List<String> = emptyList()
+        private fun meantAt(a: Int, n: Int): String? = if (a >= 0 && a + n <= meant.size) meant.subList(a, a + n).joinToString(" ") else null
 
         fun letter(c: Char, x: Float, y: Float) {
             word.append(c); xs += x; ys += y
@@ -273,7 +339,11 @@ object Real {
             val s0 = System.nanoTime()
             val r = B.suggest(t, ctx, wx, wy, start)
             val dt = System.nanoTime() - s0; suggestNs += dt; suggests++; slowest = maxOf(slowest, dt)
-            val out = r.correction ?: t
+            var out = r.correction ?: t
+            if (out != t) {
+                B.record(Judge.Source.SPACE, ctx, t, out, emptyList(), false, wx, wy, meantAt(ctx.size, out.split(' ').size).takeIf { out.lowercase() == it?.lowercase() } ?: meantAt(ctx.size, 1))
+                if (!B.allowed(Judge.Source.SPACE, ctx, t, out, emptyList(), false, wx, wy)) out = t
+            }
             lastOut = out
             val parts = out.split(' ')
             for (p in parts) { ctx += p; raw += t }
@@ -323,7 +393,11 @@ object Real {
                     decNs += System.nanoTime() - d0; decs++; decScored += (B.model?.scored ?: 0) - s0c
                     if (System.getProperty("slow") != null && System.nanoTime() - d0 > 120_000_000L)
                         println("SLOW decode ${(System.nanoTime() - d0) / 1000000} ms, new contexts ${(B.model?.scored ?: 0) - s0c}: ${window.joinToString(" ") { it.typed + (if (it.shown != it.typed) "(" + it.shown + ")" else "") }}")
-                    if (d != null) {
+                    val dl = d?.let { ctx.size - m + it.first }
+                    val dRight = d?.let { ctx.subList(ctx.size - m + it.last + 1, ctx.size).toList() } ?: emptyList()
+                    if (d != null) B.record(Judge.Source.DECODER, ctx.subList(0, dl!!), d.from, d.to, dRight, ended, null, null,
+                        meantAt(dl, d.to.split(' ').size).takeIf { d.to.lowercase() == it?.lowercase() } ?: meantAt(dl, d.from.split(' ').size))
+                    if (d != null && B.allowed(Judge.Source.DECODER, ctx.subList(0, dl!!), d.from, d.to, dRight, ended, null, null)) {
                         val a = ctx.size - m + d.first; val b = ctx.size - m + d.last
                         val rawA = raw[a]
                         repeat(b - a + 1) { ctx.removeAt(a); raw.removeAt(a); if (a < typed.size) typed.removeAt(a) }
@@ -338,6 +412,10 @@ object Real {
                 val fixes = (from until (if (ended) ctx.size else ctx.size - 1)).mapNotNull { B.check.checkAt(typed, it, ended) }
                 chkNs += System.nanoTime() - c0; chks++
                 val fix = fixes.filter { it.sure }.maxByOrNull { it.gain } ?: return
+                val fRight = ctx.subList(fix.index + 1, ctx.size).toList()
+                val tx = typed.getOrNull(fix.index)
+                B.record(Judge.Source.CHECK, ctx.subList(0, fix.index), fix.from, fix.to, fRight, ended, tx?.xs, tx?.ys, meantAt(fix.index, 1))
+                if (!B.allowed(Judge.Source.CHECK, ctx.subList(0, fix.index), fix.from, fix.to, fRight, ended, tx?.xs, tx?.ys)) return
                 ctx[fix.index] = fix.to; typed[fix.index] = SentenceCheck.Typed(fix.to)
                 val pi = pieces.size - (ctx.size - fix.index)
                 if (pi >= 0 && pi < pieces.size) pieces[pi] = TapDecoder.Piece(pieces[pi].typed, fix.to, pieces[pi].xs, pieces[pi].ys, pieces[pi].endX, pieces[pi].endY)

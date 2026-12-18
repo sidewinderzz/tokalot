@@ -255,6 +255,12 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
          */
         const val SUBJECT_LP = -4f
         /** At the start of a sentence these are always the short form ("Ill be there" is "I'll be there"). */
+        /** Longest abbreviation [abbreviation] knows by its letters. */
+        const val ABBR_MAX = 4
+        /** How much likelier (natural log) the sentence must find a near word than typed abbreviation letters to swap them. */
+        var ABBR_GAP = 4f
+        /** What the sentence model is taken to give abbreviation letters it doesn't know. */
+        const val ABBR_UNKNOWN = -14f
         val START_SHORT = mapOf("ill" to "I'll", "id" to "I'd", "lets" to "let's")
 
         /** Typing that autocorrect leaves alone whatever it looks like. */
@@ -618,6 +624,22 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
             }
         }
         val whole = cands.filter { it.whole != null && !words.offensive(it.id) && words.prob(it.id) > 0 }
+        // The exact letters of an abbreviation, typed in lower case ("ai", "ttf", "pdf"): typed on purpose far more
+        // often than they are a slip, however rarely the list offers the abbreviation. Left as typed, with the
+        // near words on the bar, unless the sentence expects one of them far more than these letters ("the ai is
+        // cold" is "air", "sorry I missed your call ws" is "was"): the sentence model is the judge, not the list.
+        // Without the sentence model there is no judge, and the usual rules below decide.
+        val n = next
+        if (typedForm == null && n != null) abbreviation(typed)?.let { abbr ->
+            val best = whole.filter { it.id != abbr && it.whole!! <= 1.0f && !words.swear(it.id) }
+                .maxByOrNull { (n.logProb(words.form(it.id).lowercase()) ?: -20f) - EDIT * it.whole!! } ?: return null
+            val form = words.form(best.id)
+            val gap = (n.logProb(form.lowercase()) ?: return null) - EDIT * best.whole!! - (n.logProb(typed.lowercase()) ?: ABBR_UNKNOWN)
+            trace?.invoke("abbreviation $typed: best $form gap=${"%.2f".format(gap)}")
+            if (gap < ABBR_GAP) return null
+            reason = Why.SENTENCE
+            return form
+        }
         if (typedForm != null) {
             // Already a word. Only the same word written properly ("i" -> "I", "toyota" -> "Toyota" when only the
             // capitalised one exists is handled below), or a rare word where context strongly wants a near miss.
@@ -764,6 +786,27 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         if (!abbreviation && form.length > 3) return true
         return (n.logProb(form.lowercase()) ?: return false) >= NAME_LP
     }
+
+    /**
+     * The abbreviation (2 to [ABBR_MAX] capitals, "AI", "TTF") whose letters [typed] is, typed in lower case or
+     * with only a first capital; null if there is none. The list's own marks don't count: AOSP's list has some
+     * as "never offer", and it doesn't matter here, as nothing is offered: it only stops a swap.
+     */
+    fun abbreviation(typed: String): Int? {
+        if (typed.length !in 2..ABBR_MAX || !typed.all { it.isLetter() } || typed.drop(1).any { it.isUpperCase() }) return null
+        val lower = typed.lowercase()
+        if (lower in SHORTHAND) return null
+        val forms = words.formsOf(KeyboardWords.key(typed))
+        // An ordinary word with these letters ("us", "ok") is that word.
+        if (forms.any { words.form(it) == lower }) return null
+        return forms.firstOrNull { id ->
+            val f = words.form(id)
+            f.length == typed.length && f.all { it.isUpperCase() } && f.lowercase() == lower && !words.swear(id)
+        }
+    }
+
+    /** How common the abbreviation [typed] spells is in the list ([abbreviation]), or -1. */
+    fun abbreviationProb(typed: String): Int = abbreviation(typed)?.let { words.prob(it) } ?: -1
 
     /** One letter changed, added or left out. */
     private fun oneOff(a: String, b: String): Boolean {

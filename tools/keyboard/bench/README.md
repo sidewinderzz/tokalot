@@ -49,6 +49,8 @@ corpus), so it is under the repository's licence.
   `BOPTS="-Ddecoder=1 -Dshow=40" ./bench.sh retro real data/keep.txt clean 1 2`: `clean` types every word as meant
   with taps near the middle of its keys, so any word changed is the keyboard's doing. Every short form should come
   out as typed (in 1.89 "u" came out "I" in most of them). Add a line here whenever a word typed on purpose gets swapped.
+  1.92 added abbreviations typed in lower case (ai, ttf, pdf, usb): in 1.91 the look back turned "ai" into "air" (4 of
+  the 12 misses on this list); in 1.92 none of them change.
 - `misspell.txt`: common misspellings (spelling mistakes, not slips). `twins2.txt`: ill/I'll, id/I'd, lets/let's,
   shed/she'd, hell/he'll, shell/she'll, wed/we'd, cant/can't and wont/won't sentences for `twins`.
 
