@@ -795,6 +795,10 @@ class Prefs(ctx: Context) {
     var kbSwears: Boolean
         get() = sp.safeBoolean("kb_swears", false)
         set(v) = sp.edit().putBoolean("kb_swears", v).apply()
+    /** Test switch: a small neural network ([Judge]) checks each change autocorrect wants to make and stops ones it doesn't believe. This phone only. */
+    var kbJudge: Boolean
+        get() = sp.safeBoolean("kb_judge", false)
+        set(v) = sp.edit().putBoolean("kb_judge", v).apply()
     /** The bar offers an emoji for a word that has one (see [EmojiWords]); this phone only, not synced. */
     var kbEmojiWords: Boolean
         get() = sp.safeBoolean("kb_emoji_words", true)

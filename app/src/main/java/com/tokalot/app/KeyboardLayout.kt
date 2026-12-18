@@ -240,7 +240,7 @@ object Layouts {
 
     fun symbols(): KeyboardPage = KeyboardPage(PageKind.SYMBOLS, listOf(
         KeyRow(chars("1234567890")),
-        KeyRow(chars("@#\$_&-+()/")),
+        KeyRow(chars("@#\$_&-+") + Key('('.code, "(", popup = listOf("<", "[", "{")) + Key(')'.code, ")", popup = listOf(">", "]", "}")) + chars("/")),
         KeyRow(listOf(Key(KeyCode.MORE_SYMBOLS, "=\\<", 1.5f)) + chars("*\"':;!?") + Key(KeyCode.DELETE, "delete", 1.5f)),
         bottomRow(PageKind.SYMBOLS),
     ))
@@ -248,7 +248,7 @@ object Layouts {
     fun moreSymbols(): KeyboardPage = KeyboardPage(PageKind.MORE_SYMBOLS, listOf(
         KeyRow(chars("~`|•√π÷×¶∆")),
         KeyRow(chars("£¢€¥^°={}\\")),
-        KeyRow(listOf(Key(KeyCode.SYMBOLS, "?123", 1.5f)) + chars("%©®™✓[]") + Key(KeyCode.DELETE, "delete", 1.5f)),
+        KeyRow(listOf(Key(KeyCode.SYMBOLS, "?123", 1.5f)) + chars("%<>") + Key('™'.code, "™", popup = listOf("©", "®"), hint = "©") + chars("✓[]") + Key(KeyCode.DELETE, "delete", 1.5f)),
         bottomRow(PageKind.MORE_SYMBOLS),
     ))
 
