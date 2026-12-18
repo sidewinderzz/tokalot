@@ -6,6 +6,9 @@ the text of each GitHub release. Add a "## <versionName>" section, newest first,
 versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per change.
 -->
 
+## 1.94 · 2026-12-18
+- Keyboard: < and > are on the second symbols page (tap =\<), next to %. Long-press ( or ) on the ?123 page for < > [ ] { } too. © and ® moved into a long press on ™.
+
 ## 1.93 · 2026-12-18
 - Keyboard: a new test switch, "Neural autocorrect check (test)" in Settings › Keyboard, off by default. On, a small neural network on the phone looks at each change autocorrect wants to make, as you type and in its second look at earlier words, and stops the ones it is fairly sure are wrong, so words you typed on purpose stay. It was trained on simulated typing, not on anyone's messages. Nothing leaves the phone.
 
