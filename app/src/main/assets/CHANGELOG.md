@@ -6,6 +6,11 @@ the text of each GitHub release. Add a "## <versionName>" section, newest first,
 versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per change.
 -->
 
+## 1.96 · 2026-12-19
+- Big WhatsApp chats: the chat shows on Home right away, and its voice messages fill in as they're transcribed, with a card that shows how many are done.
+- A chat with more than 2 hours of voice messages asks first. It says how much audio there is, about how long a free Groq key would take, and what a paid Groq plan or an OpenAI API key would cost for that chat. Pick "Use my free key", add a paid key, or leave the voice messages out.
+- At Groq's limit, transcribing pauses and carries on by itself at the time Groq gives, even after Tokalot is restarted. Without internet it tries again each minute. Stop is always there.
+
 ## 1.95 · 2026-12-19
 - WhatsApp chats: in a chat, tap ⋮ › More › Export chat and pick Tokalot. The chat becomes one note on Home, a line per message with a heading for each day, and every voice message is transcribed where it was sent. A long chat shows how many voice messages are done, and Try again picks up where it stopped. It syncs to your computers like any note.
 - Messages copied from WhatsApp on a computer and shared to Tokalot are tidied into "Sam, 3:45 PM: hi" lines.

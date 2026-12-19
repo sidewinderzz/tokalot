@@ -224,6 +224,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         AutoModels.refreshSoon(prefs)
+        NoteImport.resumeChats(this) // WhatsApp chats that were transcribing when the app was closed
         History.onChange = { if (onHomeList()) render() }
         AppMic.onChange = { if (!isDestroyed && onHomeList()) render() }
         Notes.onChange = { refreshNotes() }
@@ -1226,6 +1227,9 @@ class MainActivity : Activity() {
         // Shared voice notes still being transcribed (or that failed) wait at the top.
         val waiting = NoteImport.waiting(this).filter { it.home }
         if (waiting.isNotEmpty() && q.isEmpty()) box.addView(waitingCard(waiting), lp().margins(this, t = 16))
+        // WhatsApp chats whose voice messages are waiting for a choice, transcribing or stopped.
+        val jobs = NoteImport.voiceJobs(this)
+        if (jobs.isNotEmpty() && q.isEmpty()) box.addView(voiceCard(jobs), lp().margins(this, t = 16))
         val shared = Notes.all(this).filter { it.home && it.id != pendingDelete }.map { HomeItem(it.time, note = it, info = NoteImport.info(this, it.id)) }
         val all = (History.all(this).map { HomeItem(it.time, entry = it) } + shared).sortedByDescending { it.time }
         val list = if (q.isEmpty()) all else all.filter { item ->

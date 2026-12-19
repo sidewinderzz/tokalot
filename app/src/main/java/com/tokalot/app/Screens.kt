@@ -457,6 +457,53 @@ class StyleScreen(private val a: MainActivity) {
  * Shared voice notes still being transcribed, or that failed or were stopped, each with Remove and Try again. On Home
  * for shares, and on Notes for ones shared before Home held them.
  */
+/**
+ * WhatsApp chats whose voice messages need something: a big one (over 2 hours of audio) asks first, with what it
+ * would take on the person's keys; one being transcribed shows how far it got and any pause; one that stopped says why.
+ */
+internal fun MainActivity.voiceCard(jobs: List<NoteImport.Info>): View {
+    val c = card()
+    val groq = prefs.key(SttChoice.GROQ.service).isNotEmpty()
+    val openai = prefs.key(SttChoice.OPENAI.service).isNotEmpty()
+    jobs.forEachIndexed { i, j ->
+        if (i > 0) c.addView(divider())
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(14), dp(12), dp(10))
+        }
+        val name = j.o.optString("name").ifEmpty { "WhatsApp chat" }
+        val buttons = ArrayList<View>()
+        fun add(label: String, filled: Boolean = false, onClick: () -> Unit) {
+            if (buttons.isNotEmpty()) buttons.add(spacer(wDp = 8))
+            buttons.add(pill(label, filled = filled) { onClick() })
+        }
+        when (j.voiceState) {
+            "ask" -> {
+                box.addView(text("Transcribe the voice messages in $name?", 16f, bold = true))
+                box.addView(text(NoteImport.advice(prefs, j), 14f, C.SUB), lp().margins(this, t = 2))
+                add("Leave them out") { NoteImport.chooseVoice(this, j.id, false) }
+                if (groq && !openai) add("Add a paid key") { openSettings(SettingsScreen.KEYS) }
+                if (!groq && !openai) add("Add a key", filled = true) { openSettings(SettingsScreen.KEYS) }
+                else add(if (groq && !openai) "Use my free key" else "Transcribe them", filled = true) { NoteImport.chooseVoice(this, j.id, true) }
+            }
+            "failed" -> {
+                box.addView(text(name, 16f, bold = true))
+                box.addView(text(NoteImport.voiceStatus(j) + ". Stopped: " + j.error.ifEmpty { "unknown error" }, 14f, C.SUB), lp().margins(this, t = 2))
+                add("Leave the rest out") { NoteImport.chooseVoice(this, j.id, false) }
+                add("Try again", filled = true) { NoteImport.chooseVoice(this, j.id, true) }
+            }
+            else -> {
+                box.addView(text(name, 16f, bold = true))
+                box.addView(text(NoteImport.voiceStatus(j) + if (NoteImport.isRunning(j.id)) "" else " · starting…", 14f, C.SUB), lp().margins(this, t = 2))
+                add("Stop") { NoteImport.chooseVoice(this, j.id, false) }
+            }
+        }
+        box.addView(row(weightSpacer(), *buttons.toTypedArray()), lp().margins(this, t = 6))
+        c.addView(box)
+    }
+    return c
+}
+
 internal fun MainActivity.waitingCard(waiting: List<NoteImport.Info>): View {
     val c = card()
     waiting.forEachIndexed { i, w ->

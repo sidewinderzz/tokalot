@@ -40,6 +40,8 @@ object NoteImport {
         /** A WhatsApp chat being read in: the export's file in the folder, and how far transcribing its voice messages got. */
         val chat: String? get() = o.optString("chat").takeIf { it.isNotEmpty() }
         val progress: String get() = o.optString("progress")
+        /** A chat's voice messages: ask (waiting for the person's choice), run, done, off (left out) or failed. */
+        val voiceState: String get() = o.optString("voiceState")
         /** The app it was shared from ("WhatsApp"), if known. */
         val source: String? get() = o.optString("source").takeIf { it.isNotEmpty() }
         /** Where the recording has no voice, once it's been listened for (see [findSilence]). */
@@ -118,8 +120,10 @@ object NoteImport {
 
     /**
      * Reads in a chat exported from WhatsApp (Export chat: a .zip, or a .txt without media), copied in from [uri]
-     * (blocking, while the sharing app's permission lasts). It becomes one note on Home with each voice message
-     * transcribed where it was sent; Try again picks up where it stopped. False if it isn't a chat Tokalot can read.
+     * (blocking, while the sharing app's permission lasts). The note is made on Home right away, with each voice
+     * message marked where it was sent; transcripts fill in as they come back (see [runVoice]). A chat with more than
+     * [ASK_ABOVE_SECONDS] of voice audio waits for the person to choose how (see [advice]). False if it isn't a chat.
+     * The same rules as the desktop apps' NoteImport.AddChat.
      */
     fun addChat(ctx: Context, uri: Uri, display: String?): Boolean {
         val app = ctx.applicationContext
@@ -136,61 +140,197 @@ object NoteImport {
         }
         val file = File(folder, if (WhatsAppChat.isZip(tmp)) "chat.zip" else "chat.txt")
         tmp.renameTo(file)
-        val voices = chat.messages.count { WhatsAppChat.isAudio(it.attachment) }
-        update(app, id) {
-            it.put("status", "pending").put("chat", file.name).put("home", true).put("source", "WhatsApp")
-                .put("name", if (chat.name.isNotEmpty()) "WhatsApp chat with ${chat.name}" else "WhatsApp chat")
-                .put("progress", if (voices > 0) "0 of $voices voice messages" else "")
+        val files = voiceFiles(chat)
+        val lengths = WhatsAppChat.durations(file, files)
+        val name = if (chat.name.isNotEmpty()) "WhatsApp chat with ${chat.name}" else "WhatsApp chat"
+        val total = lengths.values.sum()
+        val state = if (lengths.isEmpty()) "done" else if (total > ASK_ABOVE_SECONDS) "ask" else "run"
+        update(app, id) { o ->
+            o.put("status", "done").put("chat", file.name).put("home", true).put("source", "WhatsApp")
+                .put("name", name).put("title", name).put("voiceState", state)
+                .put("voiceCount", lengths.size).put("voiceSeconds", Math.round(total).toDouble())
+                .put("voiceBilled", Math.round(lengths.values.sumOf { maxOf(10.0, it) }).toDouble()) // Groq bills at least 10 s a recording
+            // Voice messages the export doesn't have (saved without media) say so in the note.
+            val missing = files.filter { it !in lengths }
+            if (missing.isNotEmpty()) o.put("voice", JSONObject().also { v -> missing.forEach { v.put(it, WhatsAppChat.MISSING) } })
         }
-        transcribe(app, id)
+        Notes.add(app, WhatsAppChat.format(chat.messages, voiceOf(info(app, id)), if (state == "run") LATER else NOT_YET), id, home = true)
+        if (state == "run") runVoice(app, id)
+        changed()
         return true
     }
 
-    /** Transcribes the voice messages of chat [id] that aren't done yet (blocking), then makes the note. */
-    private fun readChat(app: Context, id: Long, info: Info) {
-        val export = File(folder(app, id), info.chat!!)
-        if (!export.exists()) throw IOException("The chat file is missing")
-        val chat = WhatsAppChat.read(export, info.o.optString("name"))
-        val voice = HashMap<String, String>()
-        info.o.optJSONObject("voice")?.let { v -> v.keys().forEach { k -> voice[k] = v.optString(k) } }
-        val todo = chat.messages.mapNotNull { it.attachment }.filter { WhatsAppChat.isAudio(it) }.distinct()
-        val prefs = Prefs(app)
-        var missing = 0
-        for (f in todo) {
-            update(app, id) { it.put("progress", "${todo.count { x -> x in voice }} of ${todo.size} voice messages") }
-            changed()
-            if (f in voice) continue
-            val ext = when (val e = f.substringAfterLast('.').lowercase()) { "opus", "oga" -> "ogg"; "aac" -> "m4a"; else -> e }
-            val tmp = File(folder(app, id), "voice.$ext")
-            if (!WhatsAppChat.extract(export, f, tmp)) { missing++; continue } // exported without media
-            try {
-                var said: String? = null
-                // A free Groq key allows 20 recordings a minute, so a long chat waits now and then.
-                var attempt = 0
-                while (said == null) {
-                    try {
-                        val (segments, timed) = cloudTranscribe(prefs, tmp, null, durationOf(tmp))
-                        said = NoteMedia.text(NoteMedia.align(segments, timed)).trim()
-                    } catch (e: Exception) {
-                        if (attempt++ >= 4 || "429" !in e.message.orEmpty()) throw e
-                        Thread.sleep(20_000)
-                    }
-                }
-                val got = said.orEmpty()
-                voice[f] = got
-                update(app, id) { o -> (o.optJSONObject("voice") ?: JSONObject().also { o.put("voice", it) }).put(f, got) }
-            } finally { tmp.delete() }
-        }
-        val text = WhatsAppChat.format(chat.messages, voice).ifBlank { throw IOException("There are no messages in this chat") }
-        val title = info.o.optString("name")
-        update(app, id) { o ->
-            o.put("status", "done").remove("error")
-            o.put("progress", if (missing > 0) "$missing voice messages weren't in the export (it was saved without media)" else "")
-            if (o.optString("title").isEmpty() && !o.optBoolean("titleOff", false) && title.isNotEmpty()) o.put("title", title)
-        }
-        // Dated now, not by its last message, so it's at the top of Home where it's looked for.
-        Notes.add(app, text, id, home = true)
+    /** Voice audio above this (2 hours) asks first: a free Groq key allows only so much an hour and a day. */
+    const val ASK_ABOVE_SECONDS = 2 * 3600.0
+    private const val LATER = "(voice message, transcribing…)"
+    private const val NOT_YET = "(voice message, not transcribed)"
+
+    private fun voiceFiles(chat: WhatsAppChat.Chat) = chat.messages.mapNotNull { it.attachment }.filter { WhatsAppChat.isAudio(it) }.distinct()
+
+    /** Transcripts so far, by file name ("" no speech; WhatsAppChat.UNREADABLE and MISSING mark the ones that can't be). */
+    fun voiceOf(i: Info?): Map<String, String> = i?.o?.optJSONObject("voice")?.let { v -> v.keys().asSequence().associateWith { v.optString(it) } } ?: emptyMap()
+
+    /** Chats whose voice messages are waiting for a choice, being transcribed, paused or stopped by an error. */
+    fun voiceJobs(ctx: Context): List<Info> = ids(ctx).mapNotNull { info(ctx, it) }
+        .filter { it.chat != null && it.voiceState in setOf("ask", "run", "failed") }.sortedByDescending { it.id }
+
+    /** The person's choice on a big chat: transcribe the voice messages ([go]) or leave them out. */
+    fun chooseVoice(ctx: Context, id: Long, go: Boolean) {
+        val app = ctx.applicationContext
+        update(app, id) { it.put("voiceState", if (go) "run" else "off").remove("error"); it.remove("resumeAt"); it.remove("waitWhy") }
+        if (go) runVoice(app, id) else flushChat(app, id)
+        changed()
     }
+
+    /** When the app opens: carries on with every chat that was transcribing when it was closed. */
+    fun resumeChats(ctx: Context) {
+        val app = ctx.applicationContext
+        runCatching {
+            for (i in ids(app).mapNotNull { info(app, it) }) {
+                if (i.chat != null && i.voiceState == "run") runVoice(app, i.id)
+                // Read in by 1.95, which made the note only at the end.
+                else if (i.chat != null && i.voiceState.isEmpty() && (i.status == "pending" || i.status == "failed")) transcribe(app, i.id)
+            }
+        }
+    }
+
+    /** The note's text from what's been transcribed so far. */
+    private fun flushChat(app: Context, id: Long) {
+        val cur = info(app, id) ?: return
+        val file = cur.chat ?: return
+        runCatching {
+            val chat = WhatsAppChat.read(File(folder(app, id), file), cur.o.optString("name"))
+            val text = WhatsAppChat.format(chat.messages, voiceOf(cur), if (cur.voiceState == "run") LATER else NOT_YET)
+            if (Notes.has(app, id)) Notes.updatePlan(app, id, text) { it } else Notes.add(app, text, id, home = true)
+        }
+    }
+
+    /**
+     * Transcribes chat [id]'s voice messages one by one on a thread of its own, saving each as it comes back and
+     * refreshing the note every couple of minutes. At Groq's limit it pauses until the time Groq gives and carries on
+     * by itself; without internet it tries again each minute. A refused key stops it with the reason.
+     */
+    fun runVoice(ctx: Context, id: Long) {
+        val app = ctx.applicationContext
+        if (!running.add(id)) return
+        changed()
+        Thread {
+            try {
+                var cur = info(app, id) ?: return@Thread
+                val export = File(folder(app, id), cur.chat ?: return@Thread)
+                val chat = WhatsAppChat.read(export, cur.o.optString("name"))
+                val prefs = Prefs(app)
+                var flushed = System.currentTimeMillis()
+                var sinceFlush = 0
+                for (f in voiceFiles(chat)) {
+                    while (true) {
+                        cur = info(app, id) ?: return@Thread
+                        if (cur.voiceState != "run" || !Notes.has(app, id)) return@Thread
+                        if (f in voiceOf(cur)) break
+                        val at = cur.o.optLong("resumeAt", 0)
+                        if (at > System.currentTimeMillis()) {
+                            if (sinceFlush > 0) { flushChat(app, id); sinceFlush = 0; flushed = System.currentTimeMillis() }
+                            Thread.sleep((at - System.currentTimeMillis()).coerceIn(1000, 30_000))
+                            continue
+                        }
+                        val ext = when (val e = f.substringAfterLast('.').lowercase()) { "opus", "oga" -> "ogg"; "aac" -> "m4a"; else -> e }
+                        val tmp = File(folder(app, id), "voice.$ext")
+                        var said: String? = null
+                        try {
+                            if (!WhatsAppChat.extract(export, f, tmp)) said = WhatsAppChat.MISSING // exported without media
+                            else {
+                                val (segments, timed) = cloudTranscribe(prefs, tmp, null, durationOf(tmp))
+                                said = NoteMedia.text(NoteMedia.align(segments, timed)).trim()
+                                update(app, id) { it.remove("resumeAt"); it.remove("waitWhy") }
+                            }
+                        } catch (e: LimitException) {
+                            val wait = (e.wait ?: 60.0).coerceIn(20.0, 6 * 3600.0)
+                            update(app, id) { it.put("resumeAt", System.currentTimeMillis() + (wait * 1000).toLong()).put("waitWhy", "limit") }
+                        } catch (e: HttpException) {
+                            if (e.code == 401 || e.code == 403) {
+                                update(app, id) { it.put("voiceState", "failed").put("error", "The transcription service refused your key: ${e.message}") }
+                                return@Thread
+                            }
+                            if (e.code in 400..499) said = WhatsAppChat.UNREADABLE // this one recording can't be read; go on
+                            else update(app, id) { it.put("resumeAt", System.currentTimeMillis() + 60_000).put("waitWhy", "offline") }
+                        } catch (e: Exception) {
+                            if (e.message.orEmpty().startsWith("Add a Groq key")) {
+                                update(app, id) { it.put("voiceState", "failed").put("error", e.message) }
+                                return@Thread
+                            }
+                            // No internet, or the service is down: try again in a minute.
+                            update(app, id) { it.put("resumeAt", System.currentTimeMillis() + 60_000).put("waitWhy", "offline") }
+                        } finally { tmp.delete() }
+                        changed()
+                        val got = said ?: continue
+                        update(app, id) { o -> (o.optJSONObject("voice") ?: JSONObject().also { o.put("voice", it) }).put(f, got) }
+                        sinceFlush++
+                        break
+                    }
+                    // The note is rewritten every couple of minutes, not after every message: a big chat is a big note to sync.
+                    if (sinceFlush > 0 && System.currentTimeMillis() - flushed > 120_000) { flushChat(app, id); sinceFlush = 0; flushed = System.currentTimeMillis() }
+                }
+                update(app, id) { it.put("voiceState", "done").remove("error"); it.remove("resumeAt"); it.remove("waitWhy") }
+                flushChat(app, id)
+            } catch (e: Exception) {
+                update(app, id) { it.put("voiceState", "failed").put("error", e.message ?: "Couldn't transcribe them") }
+                flushChat(app, id)
+            } finally {
+                running.remove(id)
+                changed()
+            }
+        }.start()
+    }
+
+    /**
+     * What a big chat's voice messages would take, for the card that asks before starting: how much audio, roughly how
+     * long on a free Groq key, and what a paid key would cost (prices checked December 2026: Groq whisper-large-v3
+     * $0.111 an hour of audio with 10 s billed at least per recording, OpenAI whisper-1 $0.006 a minute).
+     */
+    fun advice(prefs: Prefs, i: Info): String {
+        val secs = i.o.optDouble("voiceSeconds", 0.0)
+        val billed = i.o.optDouble("voiceBilled", 0.0)
+        val count = i.o.optInt("voiceCount", 0)
+        val groq = prefs.key(SttChoice.GROQ.service).isNotEmpty()
+        val openai = prefs.key(SttChoice.OPENAI.service).isNotEmpty()
+        val groqCost = money(billed / 3600 * 0.111)
+        val openaiCost = money(secs / 60 * 0.006)
+        val days = maxOf(1, Math.ceil(secs / 3600 / 2).toInt())
+        val sb = StringBuilder("${"%,d".format(count)} voice messages, about ${hours(secs)} of audio. ")
+        when {
+            !groq && !openai -> sb.append("Add a Groq key (free) or an OpenAI key in Settings to transcribe them.")
+            openai && !groq -> sb.append("With your OpenAI key that's done in minutes and costs about $openaiCost.")
+            else -> {
+                sb.append("A free Groq key only allows so much audio an hour and a day (about 2 hours a day), so with it Tokalot works through them a bit at a time, every hour or two, for about $days day${if (days == 1) "" else "s"}. ")
+                sb.append(if (openai) "When Groq says stop, your OpenAI key takes over, so it's done in minutes for at most about $openaiCost."
+                    else "To have it all in minutes: Groq's paid Developer plan (about $groqCost for this chat), or an OpenAI API key (about $openaiCost). A ChatGPT subscription doesn't include the API: it's set up and billed separately at platform.openai.com.")
+            }
+        }
+        return sb.toString()
+    }
+
+    fun hours(seconds: Double) = when {
+        seconds >= 5400 -> "${"%.1f".format(seconds / 3600).removeSuffix(".0")} hours"
+        seconds >= 3600 -> "an hour"
+        else -> "${maxOf(1, Math.round(seconds / 60))} minutes"
+    }
+
+    private fun money(d: Double) = when { d < 0.01 -> "$0.01"; d < 10 -> "$" + "%.2f".format(d); else -> "$" + "%,d".format(Math.round(d)) }
+
+    /** The line under a chat that's transcribing: how far it got, and why it's paused if it is. */
+    fun voiceStatus(i: Info): String {
+        val done = voiceOf(i).values.count { it != WhatsAppChat.MISSING }
+        var line = "${"%,d".format(done)} of ${"%,d".format(i.o.optInt("voiceCount", 0))} voice messages transcribed"
+        val at = i.o.optLong("resumeAt", 0)
+        if (at > System.currentTimeMillis())
+            line += if (i.o.optString("waitWhy") == "limit")
+                " · paused at Groq's limit, carries on at " + java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(at))
+            else " · waiting for the internet"
+        return line
+    }
+
+    /** A service said to slow down (HTTP 429), and how long to wait if it said. */
+    class LimitException(message: String, val wait: Double?) : IOException(message)
 
     /**
      * Copies a shared recording into the app (blocking, so the sharing app's permission to read it is still
@@ -236,7 +376,14 @@ object NoteImport {
         changed()
         worker.execute {
             try {
-                info(app, id)?.takeIf { it.chat != null }?.let { readChat(app, id, it); return@execute }
+                if (info(app, id)?.chat != null) {
+                    // A chat read in by 1.95 that hadn't finished: make its note now and transcribe the rest the new way.
+                    update(app, id) { o -> o.put("status", "done").remove("error"); o.put("voiceState", "run"); if (o.optString("title").isEmpty()) o.put("title", o.optString("name")) }
+                    flushChat(app, id)
+                    running.remove(id)
+                    runVoice(app, id)
+                    return@execute
+                }
                 val file = audioFile(app, id) ?: throw IOException("The recording is missing")
                 val (segments, timed) = cloudTranscribe(Prefs(app), file, info(app, id)?.o?.optString("mime"), (info(app, id)?.duration ?: 0.0))
                 val words = NoteMedia.align(segments, timed)
@@ -379,12 +526,14 @@ object NoteImport {
             .filter { prefs.key(it.first.service).isNotEmpty() }
         if (order.isEmpty()) throw IOException("Add a Groq key in Settings to transcribe voice notes")
         var last: Exception? = null
+        var limit: LimitException? = null
         for ((c, model) in order) {
             try {
                 return parseTimed(send(c.baseUrl, prefs.key(c.service), model, file, mime, prefs.autoLanguage, duration))
-            } catch (e: Exception) { last = e }
+            } catch (e: LimitException) { limit = e; last = e } catch (e: Exception) { last = e }
         }
-        throw last ?: IOException("Couldn't transcribe it")
+        // Groq's limit counts for more than why the other service failed: waiting it out will work.
+        throw limit ?: last ?: IOException("Couldn't transcribe it")
     }
 
     private fun send(baseUrl: String, key: String, model: String, file: File, mime: String?, autoLanguage: Boolean, duration: Double): JSONObject {
@@ -413,7 +562,12 @@ object NoteImport {
             file.inputStream().use { it.copyTo(out) }
             out.write(tail)
         }
-        return Net.readResponse(conn)
+        try {
+            return Net.readResponse(conn)
+        } catch (e: HttpException) {
+            if (e.code == 429) throw LimitException(e.message ?: "HTTP 429", conn.getHeaderField("Retry-After")?.trim()?.toDoubleOrNull())
+            throw e
+        }
     }
 
     /** The segments and timed words of a verbose_json reply. With no segments, the whole text is one. */
