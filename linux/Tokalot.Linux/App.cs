@@ -172,6 +172,7 @@ public sealed partial class App : Application
             Sh.Notify("Tokalot", "Couldn't listen for Ctrl+Super. Open Tokalot to see how to fix it.");
 
         _ = Sync.Run(); // no-op unless sync is on
+        NoteImport.ResumeChats(Settings.Current); // WhatsApp chats that were transcribing when Tokalot closed
         _ = CheckForUpdatesLoop();
     }
 

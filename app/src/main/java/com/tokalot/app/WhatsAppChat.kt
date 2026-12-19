@@ -32,6 +32,10 @@ object WhatsAppChat {
     private val leadingMarks = Regex("^$MARKS+")
     private val anyMarks = Regex(MARKS)
 
+    /** Kept in place of a transcript: the recording couldn't be transcribed, or the export doesn't have it. */
+    const val UNREADABLE = "\u0001"
+    const val MISSING = "\u0002"
+
     /** Audio a voice message (or a sent recording) comes in. */
     val audioExtensions = setOf("opus", "ogg", "oga", "m4a", "aac", "mp3", "wav", "amr")
 
@@ -133,6 +137,40 @@ object WhatsAppChat {
         LocalDateTime.of(y, mo, d, h, min, sec)
     }.getOrNull()
 
+    /**
+     * How long each of [files] in the export (a .zip) plays, in seconds; files that aren't there are left out. An Ogg
+     * file (WhatsApp's voice messages) says so at its end; anything else is guessed from its size.
+     */
+    fun durations(export: File, files: List<String>): Map<String, Double> {
+        val d = HashMap<String, Double>()
+        if (!isZip(export)) return d
+        runCatching {
+            ZipFile(export).use { z ->
+                val byName = HashMap<String, java.util.zip.ZipEntry>()
+                z.entries().toList().forEach { byName.putIfAbsent(it.name.substringAfterLast('/').lowercase(), it) }
+                for (f in files) {
+                    val e = byName[f.lowercase()] ?: continue
+                    var secs = maxOf(0L, e.size) * 8 / 24000.0
+                    runCatching {
+                        val b = z.getInputStream(e).use { it.readBytes() }
+                        var k = b.size - 27
+                        while (k >= 0 && k >= b.size - 70000) {
+                            if (b[k] == 'O'.code.toByte() && b[k + 1] == 'g'.code.toByte() && b[k + 2] == 'g'.code.toByte() && b[k + 3] == 'S'.code.toByte()) {
+                                var granule = 0L
+                                for (x in 7 downTo 0) granule = (granule shl 8) or (b[k + 6 + x].toLong() and 0xFF)
+                                if (granule > 0) secs = granule / 48000.0 // Opus always counts at 48 kHz
+                                break
+                            }
+                            k--
+                        }
+                    }
+                    d[f] = secs
+                }
+            }
+        }
+        return d
+    }
+
     /** Copies media file [name] out of the export (a .zip) to [to]. False if it isn't there. */
     fun extract(export: File, name: String, to: File): Boolean {
         if (!isZip(export)) return false
@@ -151,7 +189,7 @@ object WhatsAppChat {
      * "Sam, 3:45 PM (voice): what was said", from [voice] (file name to what was said; "" for no speech, missing for
      * not transcribed). WhatsApp's own lines (the encryption notice and such) are left out.
      */
-    fun format(messages: List<Message>, voice: Map<String, String> = emptyMap()): String {
+    fun format(messages: List<Message>, voice: Map<String, String> = emptyMap(), notDone: String = "(voice message, not transcribed)"): String {
         val sb = StringBuilder()
         var day: java.time.LocalDate? = null
         for (m in messages) {
@@ -166,7 +204,13 @@ object WhatsAppChat {
             val body = when {
                 m.attachment != null && isAudio(m.attachment) -> {
                     who += " (voice)"
-                    val said = voice[m.attachment]?.let { it.ifEmpty { "(no speech)" } } ?: "(voice message, not transcribed)"
+                    val said = when (val v = voice[m.attachment]) {
+                        null -> notDone
+                        "" -> "(no speech)"
+                        UNREADABLE -> "(voice message Tokalot couldn't read)"
+                        MISSING -> "(voice message, not in the export)"
+                        else -> v
+                    }
                     said + if (m.text.isNotEmpty()) "\n" + m.text else ""
                 }
                 m.attachment != null -> "[${m.attachment}]" + if (m.text.isNotEmpty()) " " + m.text else ""

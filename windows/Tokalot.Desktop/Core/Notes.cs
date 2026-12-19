@@ -117,6 +117,19 @@ public static class Notes
         Sync.Queue();
     }
 
+    /** Replaces note [id]'s text (a WhatsApp chat as its voice messages are transcribed). Syncs. */
+    public static void SetText(long id, string text)
+    {
+        lock (Gate)
+        {
+            var n = Load().FirstOrDefault(x => x.Id == id);
+            if (n == null || n.Text == text) return;
+            n.Text = text;
+            Save();
+            Sync.Queue();
+        }
+    }
+
     /** Moves note [id] to Home ([home] true) or files it on the Notes page. Syncs. */
     public static void SetHome(long id, bool home)
     {

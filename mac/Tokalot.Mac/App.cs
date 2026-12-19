@@ -193,6 +193,7 @@ public sealed partial class App : Application
             Sh.Notify("Tokalot", "Tokalot can't see Ctrl+Cmd yet. Open Tokalot to see how to allow it.");
 
         _ = Sync.Run(); // no-op unless sync is on
+        NoteImport.ResumeChats(Settings.Current); // WhatsApp chats that were transcribing when Tokalot closed
         _ = CheckForUpdatesLoop();
     }
 
