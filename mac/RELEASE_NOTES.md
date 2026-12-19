@@ -2,6 +2,11 @@
 
 **Mac testers wanted:** if you try it, please comment on the ["Mac testers wanted" issue](https://github.com/sidewinderzz/tokalot/issues/6), even if everything works.
 
+## New in 0.27.0
+
+- WhatsApp chats: export a chat on your phone (in the chat, ⋮ › More › Export chat), get the .zip or .txt onto this computer and drag it onto Tokalot, or use Add a recording or chat on Notes. It becomes one note on Home, a line per message with a heading for each day, and every voice message is transcribed where it was sent. A long chat shows how many voice messages are done, and Try again picks up where it stopped.
+- Single messages: right-click a message in WhatsApp, pick Copy, click Tokalot and press ⌘V. Copied messages are tidied into "Sam, 3:45 PM: hi" lines. Text, a chat export or a saved voice message dropped anywhere on the window lands on Home too.
+
 ## New in 0.26.0
 
 - AI models now keep themselves current. Once a day Tokalot asks each service you have a key for which models it has, and uses the newest of the right kind: OpenAI's newest transcribe model (gpt-transcribe now) and newest Luna for cleanup, Claude's newest Haiku, Google's newest Flash-Lite. If a service ever says a model is gone, Tokalot checks right away and tries again with the new one, so dictation doesn't stop working when a model is retired.
