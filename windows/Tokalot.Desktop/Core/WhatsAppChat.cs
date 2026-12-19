@@ -89,14 +89,14 @@ public static class WhatsAppChat
     /** The messages in a chat's text. Lines that don't start a message belong to the one before. Empty if it isn't a chat. */
     public static List<Message> Parse(string text)
     {
-        var raw = new List<(string Date, string Clock, string Rest)>();
+        var raw = new List<(string Date, string Clock, string Body)>();
         foreach (var line0 in text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n'))
         {
             var line = Regex.Replace(line0, "^" + Marks + "+", "");
             var m = DateFirst.Match(line);
             if (!m.Success) m = TimeFirst.Match(line);
             if (m.Success) raw.Add((m.Groups["d"].Value, m.Groups["t"].Value, m.Groups["rest"].Value));
-            else if (raw.Count > 0) raw[^1] = (raw[^1].Date, raw[^1].Clock, raw[^1].Rest + "\n" + line0);
+            else if (raw.Count > 0) raw[^1] = (raw[^1].Date, raw[^1].Clock, raw[^1].Body + "\n" + line0);
         }
         var order = DateOrder(raw.Select(r => r.Date));
         var list = new List<Message>();
