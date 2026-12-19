@@ -104,6 +104,14 @@ jobs:
             END { for (i = 1; i <= n; i++) { if (n > 1) printf "%s### %s\n\n", (i > 1 ? "\n" : ""), heads[i]; printf "%s", lines[i] } }
           ' app/src/main/assets/CHANGELOG.md > notes.md
           if [ -s notes.md ]; then
+            # A short "which file" note for people who land here from GitHub. The app leaves out
+            # everything from the <!-- download --> line on (Changelog.DOWNLOAD_MARK).
+            {
+              echo
+              echo "<!-- download -->"
+              echo "---"
+              echo "**To install:** open this page on your Android phone and tap **Tokalot-v$VERSION.apk** under Assets. Looking for Windows, Mac or Linux? Use the [download page](https://sidewinderzz.github.io/tokalot/), which picks the right file for your device."
+            } >> notes.md
             NOTES=(--notes-file notes.md)
           else
             echo "::warning::No '## $VERSION' section in app/src/main/assets/CHANGELOG.md; using generated notes."

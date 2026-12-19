@@ -103,4 +103,9 @@ jobs:
             echo "$TAG is already released; nothing to publish."
             exit 0
           fi
-          gh release create "$TAG" "Tokalot-linux-x64-$VERSION.tar.gz" "Tokalot-linux-arm64-$VERSION.tar.gz" --target "$GITHUB_SHA" --prerelease --latest=false             --title "Tokalot for Linux $VERSION (beta)" --notes-file linux/RELEASE_NOTES.md
+          {
+            echo "**Which file?** Most PCs (Intel or AMD): **Tokalot-linux-x64-$VERSION.tar.gz**. ARM64, such as a Raspberry Pi 4/5: **Tokalot-linux-arm64-$VERSION.tar.gz**. Install steps are under Install below. Other devices: [download page](https://sidewinderzz.github.io/tokalot/)."
+            echo
+            cat linux/RELEASE_NOTES.md
+          } > release-notes.md
+          gh release create "$TAG" "Tokalot-linux-x64-$VERSION.tar.gz" "Tokalot-linux-arm64-$VERSION.tar.gz" --target "$GITHUB_SHA" --prerelease --latest=false             --title "Tokalot for Linux $VERSION (beta)" --notes-file release-notes.md
