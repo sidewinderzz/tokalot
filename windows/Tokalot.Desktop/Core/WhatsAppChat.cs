@@ -33,6 +33,9 @@ public static class WhatsAppChat
     // "<attached: 00000012-AUDIO-2026-12-19-15-45-12.opus>" (iPhone) and "PTT-20261219-WA0001.opus (file attached)" (Android).
     private static readonly Regex Attached = new(@"<[^<>:]+:" + Space + @"?(?<f>[^<>]+\.\w{2,5})>|^(?<f>\S+\.\w{2,5})" + Space + @"\([^()]+\)$");
 
+    /** Kept in place of a transcript: the recording couldn't be transcribed, or the export doesn't have it. */
+    public const string Unreadable = "\u0001", Missing = "\u0002";
+
     /** Audio a voice message (or a sent recording) comes in. */
     public static readonly string[] AudioExtensions = { ".opus", ".ogg", ".oga", ".m4a", ".aac", ".mp3", ".wav", ".amr" };
 
@@ -160,6 +163,45 @@ public static class WhatsAppChat
         catch { return null; }
     }
 
+    /**
+     * How long each of [files] in the export (a .zip) plays, in seconds; files that aren't there are left out. An Ogg
+     * file (WhatsApp's voice messages) says so at its end; anything else is guessed from its size.
+     */
+    public static Dictionary<string, double> Durations(string zipPath, IEnumerable<string> files)
+    {
+        var d = new Dictionary<string, double>();
+        if (!Path.GetExtension(zipPath).Equals(".zip", StringComparison.OrdinalIgnoreCase)) return d;
+        try
+        {
+            using var z = ZipFile.OpenRead(zipPath);
+            var byName = new Dictionary<string, ZipArchiveEntry>(StringComparer.OrdinalIgnoreCase);
+            foreach (var e in z.Entries) byName.TryAdd(e.Name, e);
+            foreach (var f in files)
+            {
+                if (!byName.TryGetValue(f, out var e)) continue;
+                double secs = e.Length * 8 / 24000.0;
+                try
+                {
+                    using var ms = new MemoryStream();
+                    using (var st = e.Open()) st.CopyTo(ms);
+                    var b = ms.GetBuffer();
+                    var n = (int)ms.Length;
+                    for (var k = n - 27; k >= 0 && k >= n - 70000; k--)
+                    {
+                        if (b[k] != 'O' || b[k + 1] != 'g' || b[k + 2] != 'g' || b[k + 3] != 'S') continue;
+                        var granule = BitConverter.ToInt64(b, k + 6);
+                        if (granule > 0) secs = granule / 48000.0; // Opus always counts at 48 kHz
+                        break;
+                    }
+                }
+                catch { }
+                d[f] = secs;
+            }
+        }
+        catch { }
+        return d;
+    }
+
     /** Copies media file [name] out of the export (a .zip) to [to]. False if it isn't there. */
     public static bool Extract(string zipPath, string name, string to)
     {
@@ -176,7 +218,7 @@ public static class WhatsAppChat
      * "Sam, 3:45 PM (voice): what was said", from [voice] (file name to what was said; "" for no speech, missing for
      * not transcribed). WhatsApp's own lines (the encryption notice and such) are left out.
      */
-    public static string Format(List<Message> messages, IReadOnlyDictionary<string, string>? voice = null)
+    public static string Format(List<Message> messages, IReadOnlyDictionary<string, string>? voice = null, string notDone = "(voice message, not transcribed)")
     {
         var sb = new StringBuilder();
         DateTime? day = null;
@@ -193,7 +235,9 @@ public static class WhatsAppChat
             string body;
             if (m.Attachment != null && IsAudio(m.Attachment))
             {
-                var said = voice != null && voice.TryGetValue(m.Attachment, out var v) ? (v.Length > 0 ? v : "(no speech)") : "(voice message, not transcribed)";
+                var said = voice != null && voice.TryGetValue(m.Attachment, out var v)
+                    ? v switch { "" => "(no speech)", Unreadable => "(voice message Tokalot couldn't read)", Missing => "(voice message, not in the export)", _ => v }
+                    : notDone;
                 who += " (voice)";
                 body = said + (m.Text.Length > 0 ? "\n" + m.Text : "");
             }

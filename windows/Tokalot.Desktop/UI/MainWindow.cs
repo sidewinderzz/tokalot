@@ -634,6 +634,8 @@ public sealed class MainWindow : Window
 
         WaitingCards(col, home: true);
 
+        VoiceCards(col);
+
         if (!SetupComplete)
         {
             var c = Ui.Stack(
@@ -1139,6 +1141,55 @@ public sealed class MainWindow : Window
                 Ui.Text(w.Name.Length > 0 ? w.Name : w.ChatFile != null ? "WhatsApp chat" : "Recording", 15.5, bold: true),
                 Spaced(Ui.Text(status, 13.5, running ? C.Sub : C.Amber), 0, 2, 0, actions.Count > 0 ? 10 : 0),
                 Ui.Row(actions.ToArray())), 20), 0, 0, 0, 16));
+        }
+    }
+
+    /**
+     * WhatsApp chats whose voice messages need something: a big one (over 2 hours of audio) asks first, with what it
+     * would take on the person's keys; one being transcribed shows how far it got and any pause; one that stopped says why.
+     */
+    private void VoiceCards(StackPanel col)
+    {
+        foreach (var j in NoteImport.VoiceJobs())
+        {
+            var groq = S.Key(Catalog.Stt.First(o => o.Id == "GROQ").Service).Length > 0;
+            var openai = S.Key(Catalog.Stt.First(o => o.Id == "OPENAI").Service).Length > 0;
+            var buttons = new List<UIElement>();
+            void Add(string label, Action a, bool filled = false)
+            {
+                var b = Ui.Button(label, a, filled: filled);
+                b.Margin = new Thickness(0, 0, 8, 0);
+                buttons.Add(b);
+            }
+            string head, body;
+            var color = C.Sub;
+            if (j.VoiceState == "ask")
+            {
+                head = "Transcribe the voice messages in " + j.Name + "?";
+                body = NoteImport.Advice(S, j);
+                if (!groq && !openai) Add("Add a key", () => OpenSettingsAt(KeysPage), filled: true);
+                else Add(groq && !openai ? "Use my free key" : "Transcribe them", () => NoteImport.ChooseVoice(S, j.Id, true), filled: true);
+                if (groq && !openai) Add("Add a paid key", () => OpenSettingsAt(KeysPage));
+                Add("Leave them out", () => NoteImport.ChooseVoice(S, j.Id, false));
+            }
+            else if (j.VoiceState == "failed")
+            {
+                head = j.Name;
+                body = NoteImport.VoiceStatus(j) + ". Stopped: " + (j.Error.Length > 0 ? j.Error : "unknown error");
+                color = C.Amber;
+                Add("Try again", () => NoteImport.ChooseVoice(S, j.Id, true), filled: true);
+                Add("Leave the rest out", () => NoteImport.ChooseVoice(S, j.Id, false));
+            }
+            else
+            {
+                head = j.Name;
+                body = NoteImport.VoiceStatus(j) + (NoteImport.IsRunning(j.Id) ? "" : " · starting…");
+                Add("Stop", () => NoteImport.ChooseVoice(S, j.Id, false));
+            }
+            col.Children.Add(Spaced(Ui.Card(Ui.Stack(
+                Ui.Text(head, 15.5, bold: true),
+                Spaced(Ui.Text(body, 13.5, color), 0, 2, 0, 10),
+                Ui.Row(buttons.ToArray())), 20), 0, 0, 0, 16));
         }
     }
 
