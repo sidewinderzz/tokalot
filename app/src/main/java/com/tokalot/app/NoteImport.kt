@@ -37,6 +37,9 @@ object NoteImport {
         val duration get() = o.optDouble("duration", 0.0)
         /** Shared in, so it becomes a note kept on Home. Older shares, made before Home held them, say false. */
         val home get() = o.optBoolean("home", false)
+        /** A WhatsApp chat being read in: the export's file in the folder, and how far transcribing its voice messages got. */
+        val chat: String? get() = o.optString("chat").takeIf { it.isNotEmpty() }
+        val progress: String get() = o.optString("progress")
         /** The app it was shared from ("WhatsApp"), if known. */
         val source: String? get() = o.optString("source").takeIf { it.isNotEmpty() }
         /** Where the recording has no voice, once it's been listened for (see [findSilence]). */
@@ -108,9 +111,85 @@ object NoteImport {
 
     // ---------- bringing things in ----------
 
-    /** Shared text is saved as it is, as a note kept on Home. */
+    /** Shared text is saved as a note kept on Home. Messages copied from WhatsApp on a computer are tidied into lines. */
     fun addText(ctx: Context, text: String) {
-        Notes.add(ctx, text.trim(), home = true)
+        Notes.add(ctx, WhatsAppChat.tidyShared(text), home = true)
+    }
+
+    /**
+     * Reads in a chat exported from WhatsApp (Export chat: a .zip, or a .txt without media), copied in from [uri]
+     * (blocking, while the sharing app's permission lasts). It becomes one note on Home with each voice message
+     * transcribed where it was sent; Try again picks up where it stopped. False if it isn't a chat Tokalot can read.
+     */
+    fun addChat(ctx: Context, uri: Uri, display: String?): Boolean {
+        val app = ctx.applicationContext
+        val id = freshId(app)
+        val folder = folder(app, id).apply { mkdirs() }
+        val tmp = File(folder, "chat.tmp")
+        val chat = try {
+            val input = app.contentResolver.openInputStream(uri) ?: throw IOException("nothing to read")
+            input.use { inp -> tmp.outputStream().use { inp.copyTo(it) } }
+            WhatsAppChat.read(tmp, display).takeIf { it.messages.isNotEmpty() } ?: throw IOException("not a chat")
+        } catch (e: Exception) {
+            folder.deleteRecursively()
+            return false
+        }
+        val file = File(folder, if (WhatsAppChat.isZip(tmp)) "chat.zip" else "chat.txt")
+        tmp.renameTo(file)
+        val voices = chat.messages.count { WhatsAppChat.isAudio(it.attachment) }
+        update(app, id) {
+            it.put("status", "pending").put("chat", file.name).put("home", true).put("source", "WhatsApp")
+                .put("name", if (chat.name.isNotEmpty()) "WhatsApp chat with ${chat.name}" else "WhatsApp chat")
+                .put("progress", if (voices > 0) "0 of $voices voice messages" else "")
+        }
+        transcribe(app, id)
+        return true
+    }
+
+    /** Transcribes the voice messages of chat [id] that aren't done yet (blocking), then makes the note. */
+    private fun readChat(app: Context, id: Long, info: Info) {
+        val export = File(folder(app, id), info.chat!!)
+        if (!export.exists()) throw IOException("The chat file is missing")
+        val chat = WhatsAppChat.read(export, info.o.optString("name"))
+        val voice = HashMap<String, String>()
+        info.o.optJSONObject("voice")?.let { v -> v.keys().forEach { k -> voice[k] = v.optString(k) } }
+        val todo = chat.messages.mapNotNull { it.attachment }.filter { WhatsAppChat.isAudio(it) }.distinct()
+        val prefs = Prefs(app)
+        var missing = 0
+        for (f in todo) {
+            update(app, id) { it.put("progress", "${todo.count { x -> x in voice }} of ${todo.size} voice messages") }
+            changed()
+            if (f in voice) continue
+            val ext = when (val e = f.substringAfterLast('.').lowercase()) { "opus", "oga" -> "ogg"; "aac" -> "m4a"; else -> e }
+            val tmp = File(folder(app, id), "voice.$ext")
+            if (!WhatsAppChat.extract(export, f, tmp)) { missing++; continue } // exported without media
+            try {
+                var said: String? = null
+                // A free Groq key allows 20 recordings a minute, so a long chat waits now and then.
+                var attempt = 0
+                while (said == null) {
+                    try {
+                        val (segments, timed) = cloudTranscribe(prefs, tmp, null, durationOf(tmp))
+                        said = NoteMedia.text(NoteMedia.align(segments, timed)).trim()
+                    } catch (e: Exception) {
+                        if (attempt++ >= 4 || "429" !in e.message.orEmpty()) throw e
+                        Thread.sleep(20_000)
+                    }
+                }
+                val got = said.orEmpty()
+                voice[f] = got
+                update(app, id) { o -> (o.optJSONObject("voice") ?: JSONObject().also { o.put("voice", it) }).put(f, got) }
+            } finally { tmp.delete() }
+        }
+        val text = WhatsAppChat.format(chat.messages, voice).ifBlank { throw IOException("There are no messages in this chat") }
+        val title = info.o.optString("name")
+        update(app, id) { o ->
+            o.put("status", "done").remove("error")
+            o.put("progress", if (missing > 0) "$missing voice messages weren't in the export (it was saved without media)" else "")
+            if (o.optString("title").isEmpty() && !o.optBoolean("titleOff", false) && title.isNotEmpty()) o.put("title", title)
+        }
+        // Dated now, not by its last message, so it's at the top of Home where it's looked for.
+        Notes.add(app, text, id, home = true)
     }
 
     /**
@@ -157,6 +236,7 @@ object NoteImport {
         changed()
         worker.execute {
             try {
+                info(app, id)?.takeIf { it.chat != null }?.let { readChat(app, id, it); return@execute }
                 val file = audioFile(app, id) ?: throw IOException("The recording is missing")
                 val (segments, timed) = cloudTranscribe(Prefs(app), file, info(app, id)?.o?.optString("mime"), (info(app, id)?.duration ?: 0.0))
                 val words = NoteMedia.align(segments, timed)
