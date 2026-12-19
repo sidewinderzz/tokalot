@@ -3521,7 +3521,7 @@
    "release": "desktop"
   },
   "887725018": {
-   "count": 89,
+   "count": 93,
    "name": "releases.win.json",
    "release": "desktop"
   },
@@ -3531,7 +3531,7 @@
    "release": "desktop"
   },
   "887725435": {
-   "count": 13,
+   "count": 14,
    "name": "releases.win-arm64.json",
    "release": "desktop"
   },
@@ -3581,6 +3581,6 @@
    "release": "android-beta"
   }
  },
- "total": 2696,
- "updated": "2026-12-18T22:48:43Z"
+ "total": 2701,
+ "updated": "2026-12-19T02:12:55Z"
 }
