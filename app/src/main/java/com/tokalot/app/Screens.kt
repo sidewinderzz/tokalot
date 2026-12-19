@@ -468,8 +468,10 @@ internal fun MainActivity.waitingCard(waiting: List<NoteImport.Info>): View {
         val going = NoteImport.isRunning(w.id)
         val length = if (w.duration > 0) " · ${NoteMedia.clock(w.duration)}" else ""
         val listen = Listen.isListen(w)
-        box.addView(text(if (listen) Listen.label(w) else "Shared voice note$length", 16f, bold = true))
+        val chat = w.chat != null
+        box.addView(text(if (listen) Listen.label(w) else if (chat) w.o.optString("name").ifEmpty { "WhatsApp chat" } else "Shared voice note$length", 16f, bold = true))
         box.addView(text(when {
+            going && chat -> if (w.progress.isNotEmpty()) "Transcribing ${w.progress}…" else "Reading the chat…"
             going -> if (listen) Listen.step(w) else "Transcribing…"
             w.status == "failed" -> if (listen) w.error else "Couldn't transcribe it: ${w.error}"
             else -> "Stopped before it finished."
@@ -477,7 +479,7 @@ internal fun MainActivity.waitingCard(waiting: List<NoteImport.Info>): View {
         if (!going) box.addView(row(
             weightSpacer(),
             pill("Remove") {
-                confirm(if (listen) "Remove this? Nothing has been saved from it yet." else "Remove this voice note? Its recording is deleted.", "Remove") { NoteImport.deleteMedia(this, w.id); render() }
+                confirm(if (listen || chat) "Remove this? Nothing has been saved from it yet." else "Remove this voice note? Its recording is deleted.", "Remove") { NoteImport.deleteMedia(this, w.id); render() }
             },
             spacer(wDp = 8),
             pill("Try again", filled = true) { if (listen) Listen.run(this, w.id) else NoteImport.transcribe(this, w.id) },

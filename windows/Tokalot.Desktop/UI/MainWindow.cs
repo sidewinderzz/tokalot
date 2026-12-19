@@ -231,8 +231,35 @@ public sealed class MainWindow : Window
             else if (e.Key == Key.Escape && openNoteId != null) { e.Handled = true; CloseNote(); }
             else if (e.Key == Key.Escape && CurrentPage == Page.Home && search.Text.Length > 0) { e.Handled = true; search.Text = ""; }
         };
+        // A WhatsApp chat export, a voice message or copied text dropped anywhere on the window, or pasted with Ctrl+V
+        // when no text box has the cursor, goes on Home.
+        AllowDrop = true;
+        PreviewDragOver += (_, e) =>
+        {
+            if (e.OriginalSource is DependencyObject d && FindTextBox(d) != null) return; // a text box takes its own drops
+            e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) || e.Data.GetDataPresent(DataFormats.UnicodeText) ? DragDropEffects.Copy : DragDropEffects.None;
+            e.Handled = true;
+        };
+        PreviewDrop += (_, e) =>
+        {
+            if (e.OriginalSource is DependencyObject d && FindTextBox(d) != null) return;
+            e.Handled = TakeData(e.Data);
+        };
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key != Key.V || Keyboard.Modifiers != ModifierKeys.Control || Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase) return;
+            if (CurrentPage is not (Page.Home or Page.Notes) || openNoteId != null) return;
+            try { e.Handled = TakeData(Clipboard.GetDataObject()); } catch { }
+        };
         SizeChanged += (_, _) => { if (IsLoaded && IsWide != wideLayout) Render(); };
         Render();
+    }
+
+    private static System.Windows.Controls.Primitives.TextBoxBase? FindTextBox(DependencyObject d)
+    {
+        for (DependencyObject? x = d; x != null; x = x is Visual or System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(x) : LogicalTreeHelper.GetParent(x))
+            if (x is System.Windows.Controls.Primitives.TextBoxBase t) return t;
+        return null;
     }
 
     // ---------- frame ----------
@@ -604,6 +631,8 @@ public sealed class MainWindow : Window
         SpelledCard(col);
 
         WhatsNewCard(col);
+
+        WaitingCards(col, home: true);
 
         if (!SetupComplete)
         {
@@ -1083,13 +1112,43 @@ public sealed class MainWindow : Window
         col.Children.Add(Spaced(Ui.List(rows.ToArray()), 0, 0, 0, 16));
     }
 
+    /** Recordings and chats still being transcribed, or that failed: they become notes once they're done. Home shows the ones headed there. */
+    private void WaitingCards(StackPanel col, bool home)
+    {
+        foreach (var w in NoteImport.Waiting().Where(w => w.Home == home))
+        {
+            var running = NoteImport.IsRunning(w.Id);
+            var status = running ? (w.Progress.Length > 0 ? "Transcribing " + w.Progress + "…" : w.ChatFile != null ? "Reading the chat…" : "Transcribing…")
+                : w.Status == "pending" ? "Tokalot closed before this was transcribed."
+                : "Couldn't transcribe it: " + (w.Error.Length > 0 ? w.Error : "unknown error");
+            var actions = new List<UIElement>();
+            if (!running)
+            {
+                var again = Ui.Button("Try again", () => { _ = NoteImport.Transcribe(S, w.Id); Render(); }, filled: true);
+                again.Margin = new Thickness(0, 0, 8, 0);
+                actions.Add(again);
+            }
+            if (!running)
+                actions.Add(Ui.Button("Remove", () =>
+                {
+                    if (!Ui.Dialog(this, w.ChatFile != null ? "Remove this chat? It can't be brought back." : "Remove this recording? It can't be brought back.", "Remove")) return;
+                    NoteImport.DeleteMedia(w.Id);
+                    Render();
+                }));
+            col.Children.Add(Spaced(Ui.Card(Ui.Stack(
+                Ui.Text(w.Name.Length > 0 ? w.Name : w.ChatFile != null ? "WhatsApp chat" : "Recording", 15.5, bold: true),
+                Spaced(Ui.Text(status, 13.5, running ? C.Sub : C.Amber), 0, 2, 0, actions.Count > 0 ? 10 : 0),
+                Ui.Row(actions.ToArray())), 20), 0, 0, 0, 16));
+        }
+    }
+
     // ---------- Notes (beta) ----------
 
     private void BuildNotes(StackPanel col)
     {
         if (openNoteId is { } open) { BuildNote(col, open); return; }
-        Intro(col, "Notes", "Dictate without a text box: hold Ctrl+Shift+Win, or pick New voice note in the tray menu. Each dictation is saved here as its own note and copied to the clipboard. You can also add a recording, like a WhatsApp voice message saved to this PC, and it's transcribed into a note.");
-        col.Children.Add(Spaced(Ui.Button("Add a recording", AddRecording, filled: true), 0, 0, 0, 16));
+        Intro(col, "Notes", "Dictate without a text box: hold Ctrl+Shift+Win, or pick New voice note in the tray menu. Each dictation is saved here as its own note and copied to the clipboard. You can also add a recording, like a WhatsApp voice message saved to this PC, and it's transcribed into a note. A chat exported from WhatsApp goes on Home with its voice messages transcribed.");
+        col.Children.Add(Spaced(Ui.Button("Add a recording or chat", AddRecording, filled: true), 0, 0, 0, 16));
         if (!S.NotesFeedbackDone)
         {
             // The beta asks whether it's worth keeping: a short public form on GitHub, nothing sent from here.
@@ -1103,32 +1162,7 @@ public sealed class MainWindow : Window
                 Spaced(Ui.Text("Opens a short form on GitHub (a free account is needed). It's public, so your notes aren't in it.", 13.5, C.Sub), 0, 2, 0, 10),
                 Ui.Row(useful, Ui.Button("Not for me", () => { Open(NotesFeedbackUrl("not for me")); Done(); }))), 20), 0, 0, 0, 16));
         }
-        // Recordings still being transcribed, or that failed: they become notes once they're done.
-        foreach (var w in NoteImport.Waiting())
-        {
-            var running = NoteImport.IsRunning(w.Id);
-            var status = running ? "Transcribing…"
-                : w.Status == "pending" ? "Tokalot closed before this was transcribed."
-                : "Couldn't transcribe it: " + (w.Error.Length > 0 ? w.Error : "unknown error");
-            var actions = new List<UIElement>();
-            if (!running)
-            {
-                var again = Ui.Button("Try again", () => { _ = NoteImport.Transcribe(S, w.Id); Render(); }, filled: true);
-                again.Margin = new Thickness(0, 0, 8, 0);
-                actions.Add(again);
-            }
-            if (!running)
-                actions.Add(Ui.Button("Remove", () =>
-                {
-                    if (!Ui.Dialog(this, "Remove this recording? It can't be brought back.", "Remove")) return;
-                    NoteImport.DeleteMedia(w.Id);
-                    Render();
-                }));
-            col.Children.Add(Spaced(Ui.Card(Ui.Stack(
-                Ui.Text(w.Name.Length > 0 ? w.Name : "Recording", 15.5, bold: true),
-                Spaced(Ui.Text(status, 13.5, running ? C.Sub : C.Amber), 0, 2, 0, actions.Count > 0 ? 10 : 0),
-                Ui.Row(actions.ToArray())), 20), 0, 0, 0, 16));
-        }
+        WaitingCards(col, home: false);
         // Notes kept on Home (shared in on the phone) aren't filed here.
         var notes = Notes.All().Where(n => !n.Home && n.Id != pendingDelete).ToList();
         if (notes.Count == 0)
@@ -1367,13 +1401,53 @@ public sealed class MainWindow : Window
     {
         var dlg = new Microsoft.Win32.OpenFileDialog
         {
-            Title = "Add a recording", Multiselect = true,
-            Filter = "Recordings|" + string.Join(";", NoteImport.Extensions.Select(e => "*" + e)) + "|All files|*.*",
+            Title = "Add a recording or chat", Multiselect = true,
+            Filter = "Recordings and WhatsApp chats|" + string.Join(";", NoteImport.Extensions.Concat(new[] { ".zip", ".txt" }).Select(e => "*" + e)) +
+                "|All files|*.*",
         };
         if (dlg.ShowDialog(this) != true) return;
-        var added = dlg.FileNames.Count(f => NoteImport.AddRecording(S, f));
-        if (added < dlg.FileNames.Length) Toast(added == 0 ? "Couldn't read that file" : "Some files couldn't be read");
+        AddFiles(dlg.FileNames, home: false);
+    }
+
+    /**
+     * Files added, dropped or pasted in: a WhatsApp chat export (.zip or .txt) becomes a note on Home, a recording is
+     * transcribed. [home]: dropped or pasted, so recordings go on Home too, like something shared in on the phone.
+     */
+    private void AddFiles(IReadOnlyCollection<string> files, bool home)
+    {
+        var chats = 0;
+        var added = files.Count(f =>
+        {
+            if (WhatsAppChat.IsChatFile(f)) { var ok = NoteImport.AddChat(S, f); if (ok) chats++; return ok; }
+            return NoteImport.Extensions.Contains(System.IO.Path.GetExtension(f).ToLowerInvariant()) && NoteImport.AddRecording(S, f, home);
+        });
+        if (added < files.Count) Toast(added == 0 ? "Tokalot can't read that file" : "Some files couldn't be read");
+        else if (chats > 0 && CurrentPage != Page.Home) Toast("The chat is on Home");
         Render();
+    }
+
+    /** Text dropped or pasted in: a note on Home. */
+    private void AddDroppedText(string text)
+    {
+        if (NoteImport.AddText(text) == null) return;
+        if (CurrentPage != Page.Home) Toast("Added to Home");
+        Render();
+    }
+
+    /** Ctrl+V outside a text box, or a drop on the window: files (a chat export, a voice message) or text, such as a copied message. */
+    private bool TakeData(IDataObject data)
+    {
+        if (data.GetDataPresent(DataFormats.FileDrop) && data.GetData(DataFormats.FileDrop) is string[] { Length: > 0 } files)
+        {
+            AddFiles(files, home: true);
+            return true;
+        }
+        if (data.GetDataPresent(DataFormats.UnicodeText) && data.GetData(DataFormats.UnicodeText) is string { Length: > 0 } text && text.Trim().Length > 0)
+        {
+            AddDroppedText(text);
+            return true;
+        }
+        return false;
     }
 
     /** Per note: what's being asked for (a summary or the timeline) right now, and the last error. */
@@ -2825,16 +2899,14 @@ public sealed class MainWindow : Window
     // ---------- What's new ----------
 
     /** The update the What's new card is about. Raise it (and change the slides) to show a new one. */
-    private const string WhatsNewVersion = "notes-1.56";
+    private const string WhatsNewVersion = "whatsapp-1.35";
     private int whatsNewAt;
 
     private static readonly (string Title, string Text)[] WhatsNewSlides =
     {
-        ("Shared messages land on Home", "Voice messages and text you share on your phone now show up on Home with your dictations. Move to Notes files one."),
-        ("A speed wheel for voice notes", "Click the speed button under a voice note and scroll the wheel, from 0.5× to 4×. Auto speed brings slow talkers up to the pace you pick."),
-        ("Copy what you need", "Copy text copies the whole note in one click. The Summary and Timeline each have their own Copy button too."),
-        ("Find any setting", "Settings has a search box that knows everyday words. Your note defaults have their own Notes page."),
-        ("New on your phone", "The Android app can now read articles, PDFs and Word files aloud, and its keyboard fixes run-together words and common misspellings. Have a look if you like, or skip it."),
+        ("WhatsApp chats on this PC", "Export a chat on your phone (in the chat, ⋮ › More › Export chat), get the .zip onto this PC and drag it onto Tokalot, or use Add a recording or chat on Notes. It lands on Home with every voice message transcribed where it was sent."),
+        ("One message at a time", "In WhatsApp, right-click a message and pick Copy, then click Tokalot and press Ctrl+V. It lands on Home. A voice message you saved can be dragged onto the window too."),
+        ("New on your phone", "On Android, share an exported chat to Tokalot and it lands on Home the same way, and syncs here."),
     };
 
     /** Shown once on Home after updating (a new install skips it): a few short slides, Back / Next, then Done. */

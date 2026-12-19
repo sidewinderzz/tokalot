@@ -241,6 +241,29 @@ public sealed partial class MainWindow : Window
             else if (e.Key == Key.Escape && (editing != null || editingNew)) { e.Handled = true; editing = null; editingNew = false; Render(); }
             else if (e.Key == Key.Escape && openNoteId != null) { e.Handled = true; if (noteRenaming) { noteRenaming = false; Render(); } else CloseNote(); }
             else if (e.Key == Key.Escape && CurrentPage == Page.Home && !string.IsNullOrEmpty(search.Text)) { e.Handled = true; search.Text = ""; }
+            else if (e.Key == Key.V && (e.KeyModifiers == KeyModifiers.Control || (OperatingSystem.IsMacOS() && e.KeyModifiers == KeyModifiers.Meta))
+                && FocusManager?.GetFocusedElement() is not TextBox && CurrentPage is Page.Home or Page.Notes && openNoteId == null)
+            {
+                e.Handled = true;
+                PasteIn();
+            }
+        }, RoutingStrategies.Tunnel);
+        // A WhatsApp chat export, a voice message or copied text dropped on the window goes on Home. A text box takes its own drops.
+        DragDrop.SetAllowDrop(this, true);
+        AddHandler(DragDrop.DragOverEvent, (_, e) =>
+        {
+            if ((e.Source as Visual)?.FindAncestorOfType<TextBox>(true) != null) return;
+#pragma warning disable CS0618
+            e.DragEffects = e.Data.Contains(DataFormats.Files) || e.Data.Contains(DataFormats.Text) ? DragDropEffects.Copy : DragDropEffects.None;
+#pragma warning restore CS0618
+            e.Handled = true;
+        }, RoutingStrategies.Tunnel);
+        AddHandler(DragDrop.DropEvent, (_, e) =>
+        {
+            if ((e.Source as Visual)?.FindAncestorOfType<TextBox>(true) != null) return;
+#pragma warning disable CS0618
+            e.Handled = TakeDrop(e.Data);
+#pragma warning restore CS0618
         }, RoutingStrategies.Tunnel);
         SizeChanged += (_, _) => { if (IsLoaded && IsWide != wideLayout) Render(); };
         Render();
@@ -686,6 +709,8 @@ public sealed partial class MainWindow : Window
 
         WhatsNewCard(col);
 
+        WaitingCards(col, home: true);
+
         if (!SetupComplete)
         {
             var c = Ui.Stack(
@@ -1113,13 +1138,42 @@ public sealed partial class MainWindow : Window
         col.Children.Add(Ui.List(rows));
     }
 
+    /** Recordings and chats still being transcribed, or that failed: they become notes once they're done. Home shows the ones headed there. */
+    private void WaitingCards(StackPanel col, bool home)
+    {
+        foreach (var w in NoteImport.Waiting().Where(w => w.Home == home))
+        {
+            var running = NoteImport.IsRunning(w.Id);
+            var status = running ? (w.Progress.Length > 0 ? "Transcribing " + w.Progress + "…" : w.ChatFile != null ? "Reading the chat…" : "Transcribing…")
+                : w.Status == "pending" ? "Tokalot closed before this was transcribed."
+                : "Couldn't transcribe it: " + (w.Error.Length > 0 ? w.Error : "unknown error");
+            var actions = new List<Control>();
+            if (!running)
+            {
+                var again = Ui.Button("Try again", () => { _ = NoteImport.Transcribe(S, w.Id); Render(); }, filled: true);
+                again.Margin = new Thickness(0, 0, 8, 0);
+                actions.Add(again);
+                actions.Add(Ui.Button("Remove", async () =>
+                {
+                    if (!await Ui.Dialog(this, w.ChatFile != null ? "Remove this chat? It can't be brought back." : "Remove this recording? It can't be brought back.", "Remove")) return;
+                    NoteImport.DeleteMedia(w.Id);
+                    Render();
+                }));
+            }
+            col.Children.Add(Spaced(Ui.Card(Ui.Stack(
+                Ui.Text(w.Name.Length > 0 ? w.Name : w.ChatFile != null ? "WhatsApp chat" : "Recording", 15.5, bold: true),
+                Spaced(Ui.Text(status, 13.5, running ? C.Sub : C.Warn), 0, 2, 0, actions.Count > 0 ? 10 : 0),
+                Ui.Row(actions.ToArray())), 20), 0, 0, 0, 16));
+        }
+    }
+
     // ---------- Notes (beta) ----------
 
     private void BuildNotes(StackPanel col)
     {
         if (openNoteId is { } open) { BuildNote(col, open); return; }
         Intro(col, "Notes", "Voice notes from your other devices show up here when sync is set up. You can also add a recording, like a WhatsApp voice message saved to this computer, and it's transcribed into a note you can summarize.");
-        col.Children.Add(Spaced(Ui.Button("Add a recording", AddRecording, filled: true), 0, 0, 0, 16));
+        col.Children.Add(Spaced(Ui.Button("Add a recording or chat", AddRecording, filled: true), 0, 0, 0, 16));
         if (!S.NotesFeedbackDone)
         {
             // The beta asks whether it's worth keeping: a short public form on GitHub, nothing sent from here.
@@ -1132,31 +1186,7 @@ public sealed partial class MainWindow : Window
                 Spaced(Ui.Text("Opens a short form on GitHub (a free account is needed). It's public, so your notes aren't in it.", 13.5, C.Sub), 0, 2, 0, 10),
                 Ui.Row(useful, Ui.Button("Not for me", () => { Open(NotesFeedbackUrl("not for me")); Done(); }))), 20), 0, 0, 0, 16));
         }
-        // Recordings still being transcribed, or that failed: they become notes once they're done.
-        foreach (var w in NoteImport.Waiting())
-        {
-            var running = NoteImport.IsRunning(w.Id);
-            var status = running ? "Transcribing…"
-                : w.Status == "pending" ? "Tokalot closed before this was transcribed."
-                : "Couldn't transcribe it: " + (w.Error.Length > 0 ? w.Error : "unknown error");
-            var actions = new List<Control>();
-            if (!running)
-            {
-                var again = Ui.Button("Try again", () => { _ = NoteImport.Transcribe(S, w.Id); Render(); }, filled: true);
-                again.Margin = new Thickness(0, 0, 8, 0);
-                actions.Add(again);
-                actions.Add(Ui.Button("Remove", async () =>
-                {
-                    if (!await Ui.Dialog(this, "Remove this recording? It can't be brought back.", "Remove")) return;
-                    NoteImport.DeleteMedia(w.Id);
-                    Render();
-                }));
-            }
-            col.Children.Add(Spaced(Ui.Card(Ui.Stack(
-                Ui.Text(w.Name.Length > 0 ? w.Name : "Recording", 15.5, bold: true),
-                Spaced(Ui.Text(status, 13.5, running ? C.Sub : C.Warn), 0, 2, 0, actions.Count > 0 ? 10 : 0),
-                Ui.Row(actions.ToArray())), 20), 0, 0, 0, 16));
-        }
+        WaitingCards(col, home: false);
         // Notes kept on Home (shared in on the phone) aren't filed here.
         var notes = Notes.All().Where(n => !n.Home && n.Id != pendingDelete).ToList();
         if (notes.Count == 0)
@@ -1391,20 +1421,74 @@ public sealed partial class MainWindow : Window
         {
             var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
             {
-                Title = "Add a recording", AllowMultiple = true,
+                Title = "Add a recording or chat", AllowMultiple = true,
                 FileTypeFilter = new[]
                 {
-                    new FilePickerFileType("Recordings") { Patterns = NoteImport.Extensions.Select(e => "*" + e).ToArray() },
+                    new FilePickerFileType("Recordings and WhatsApp chats") { Patterns = NoteImport.Extensions.Concat(new[] { ".zip", ".txt" }).Select(e => "*" + e).ToArray() },
                     FilePickerFileTypes.All,
                 },
             });
             if (files.Count == 0) return;
-            var added = files.Count(f => f.TryGetLocalPath() is { } path && NoteImport.AddRecording(S, path));
-            if (added < files.Count) Toast(added == 0 ? "Couldn't read that file" : "Some files couldn't be read");
-            Render();
+            AddFiles(files.Select(f => f.TryGetLocalPath()).ToList(), home: false);
         }
         catch (Exception e) { await Ui.Dialog(this, "Couldn't open the file chooser: " + e.Message, cancel: null); }
     }
+
+    /**
+     * Files added, dropped or pasted in: a WhatsApp chat export (.zip or .txt) becomes a note on Home, a recording is
+     * transcribed. [home]: dropped or pasted, so recordings go on Home too, like something shared in on the phone.
+     */
+    private void AddFiles(IReadOnlyCollection<string?> files, bool home)
+    {
+        var chats = 0;
+        var added = files.Count(f =>
+        {
+            if (f == null) return false;
+            if (WhatsAppChat.IsChatFile(f)) { var ok = NoteImport.AddChat(S, f); if (ok) chats++; return ok; }
+            return NoteImport.Extensions.Contains(System.IO.Path.GetExtension(f).ToLowerInvariant()) && NoteImport.AddRecording(S, f, home);
+        });
+        if (added < files.Count) Toast(added == 0 ? "Tokalot can't read that file" : "Some files couldn't be read");
+        else if (chats > 0 && CurrentPage != Page.Home) Toast("The chat is on Home");
+        Render();
+    }
+
+    /** Text dropped or pasted in (a message copied from WhatsApp, say): a note on Home. */
+    private void AddDroppedText(string text)
+    {
+        if (NoteImport.AddText(text) == null) return;
+        if (CurrentPage != Page.Home) Toast("Added to Home");
+        Render();
+    }
+
+#pragma warning disable CS0618 // Avalonia 11.3's older drag-and-drop and clipboard calls, still the ones that work everywhere
+    /** A drop on the window: files (a chat export, a voice message) or text, such as a copied message. */
+    private bool TakeDrop(IDataObject data)
+    {
+        if (data.GetFiles() is { } items && items.Any())
+        {
+            AddFiles(items.Select(i => i.TryGetLocalPath()).ToList(), home: true);
+            return true;
+        }
+        if (data.GetText() is { } text && text.Trim().Length > 0) { AddDroppedText(text); return true; }
+        return false;
+    }
+
+    /** Ctrl+V (⌘V on a Mac) outside a text box on Home or Notes: the same as a drop. */
+    private async void PasteIn()
+    {
+        try
+        {
+            if (Clipboard is not { } cb) return;
+            if (await cb.GetDataAsync(DataFormats.Files) is IEnumerable<IStorageItem> items && items.Any())
+            {
+                AddFiles(items.Select(i => i.TryGetLocalPath()).ToList(), home: true);
+                return;
+            }
+            if (await cb.GetTextAsync() is { } text && text.Trim().Length > 0) AddDroppedText(text);
+        }
+        catch { }
+    }
+#pragma warning restore CS0618
 
     /**
      * The beta's feedback form on GitHub (.github/ISSUE_TEMPLATE/voice-notes-feedback.yml), with the vote in the
@@ -2923,16 +3007,16 @@ public sealed partial class MainWindow : Window
     // ---------- What's new ----------
 
     /** The update the What's new card is about. Raise it (and change the slides) to show a new one. */
-    private const string WhatsNewVersion = "notes-1.56";
+    private const string WhatsNewVersion = "whatsapp-1.35";
     private int whatsNewAt;
+
+    private static string PasteKeys => OperatingSystem.IsMacOS() ? "⌘V" : "Ctrl+V";
 
     private static readonly (string Title, string Text)[] WhatsNewSlides =
     {
-        ("Shared messages land on Home", "Voice messages and text you share on your phone now show up on Home with your dictations. Move to Notes files one."),
-        ("A speed wheel for voice notes", "Click the speed button under a voice note and scroll the wheel, from 0.5× to 4×. Auto speed brings slow talkers up to the pace you pick."),
-        ("Copy what you need", "Copy text copies the whole note in one click. The Summary and Timeline each have their own Copy button too."),
-        ("Find any setting", "Settings has a search box that knows everyday words. Your note defaults have their own Notes page."),
-        ("New on your phone", "The Android app can now read articles, PDFs and Word files aloud, and its keyboard fixes run-together words and common misspellings. Have a look if you like, or skip it."),
+        ("WhatsApp chats on this computer", "Export a chat on your phone (in the chat, ⋮ › More › Export chat), get the .zip onto this computer and drag it onto Tokalot, or use Add a recording or chat on Notes. It lands on Home with every voice message transcribed where it was sent."),
+        ("One message at a time", "In WhatsApp, right-click a message and pick Copy, then click Tokalot and press " + PasteKeys + ". It lands on Home. A voice message you saved can be dragged onto the window too."),
+        ("New on your phone", "On Android, share an exported chat to Tokalot and it lands on Home the same way, and syncs here."),
     };
 
     /** Shown once on Home after updating (a new install skips it): a few short slides, Back / Next, then Done. */

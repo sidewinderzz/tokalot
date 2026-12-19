@@ -6,6 +6,10 @@ the text of each GitHub release. Add a "## <versionName>" section, newest first,
 versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per change.
 -->
 
+## 1.95 · 2026-12-19
+- WhatsApp chats: in a chat, tap ⋮ › More › Export chat and pick Tokalot. The chat becomes one note on Home, a line per message with a heading for each day, and every voice message is transcribed where it was sent. A long chat shows how many voice messages are done, and Try again picks up where it stopped. It syncs to your computers like any note.
+- Messages copied from WhatsApp on a computer and shared to Tokalot are tidied into "Sam, 3:45 PM: hi" lines.
+
 ## 1.91 · 2026-12-17
 - Keyboard: a new "Allow strong language" switch in Settings › Keyboard. On, typos of everyday swear words get fixed and those words can be swiped and show on the bar. Off (the default), they stay as you type them but are never suggested. Slurs are never suggested either way, a word you hid stays hidden, and a real word is never swapped for a swear word ("duck" stays "duck"). The switch follows you to your other phones through sync.
 - Thanks to tester flyboy-byte for the strong language switch.
