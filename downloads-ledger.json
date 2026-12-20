@@ -3831,7 +3831,7 @@
    "release": "desktop"
   },
   "907521047": {
-   "count": 26,
+   "count": 33,
    "name": "releases.win.json",
    "release": "desktop"
   },
@@ -3861,6 +3861,6 @@
    "release": "mac-v0.28.0"
   }
  },
- "total": 2800,
- "updated": "2026-12-20T13:20:40Z"
+ "total": 2807,
+ "updated": "2026-12-20T18:23:38Z"
 }
