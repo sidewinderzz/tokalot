@@ -3576,7 +3576,7 @@
    "release": "android-beta"
   },
   "902128537": {
-   "count": 2,
+   "count": 3,
    "name": "Tokalot-beta.apk",
    "release": "android-beta"
   },
@@ -3791,7 +3791,7 @@
    "release": "desktop-v1.36.0"
   },
   "907518126": {
-   "count": 4,
+   "count": 5,
    "name": "Tokalot-1.36.0-full.nupkg",
    "release": "desktop"
   },
@@ -3831,7 +3831,7 @@
    "release": "desktop"
   },
   "907521047": {
-   "count": 15,
+   "count": 26,
    "name": "releases.win.json",
    "release": "desktop"
   },
@@ -3861,6 +3861,6 @@
    "release": "mac-v0.28.0"
   }
  },
- "total": 2787,
- "updated": "2026-12-20T06:21:43Z"
+ "total": 2800,
+ "updated": "2026-12-20T13:20:40Z"
 }
