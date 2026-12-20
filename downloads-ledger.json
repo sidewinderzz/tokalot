@@ -3791,7 +3791,7 @@
    "release": "desktop-v1.36.0"
   },
   "907518126": {
-   "count": 2,
+   "count": 4,
    "name": "Tokalot-1.36.0-full.nupkg",
    "release": "desktop"
   },
@@ -3831,7 +3831,7 @@
    "release": "desktop"
   },
   "907521047": {
-   "count": 4,
+   "count": 10,
    "name": "releases.win.json",
    "release": "desktop"
   },
@@ -3851,7 +3851,7 @@
    "release": "desktop"
   },
   "907523722": {
-   "count": 3,
+   "count": 4,
    "name": "Tokalot-v1.96.apk",
    "release": "v1.96"
   },
@@ -3861,6 +3861,6 @@
    "release": "mac-v0.28.0"
   }
  },
- "total": 2771,
- "updated": "2026-12-19T22:10:27Z"
+ "total": 2780,
+ "updated": "2026-12-20T00:58:46Z"
 }
