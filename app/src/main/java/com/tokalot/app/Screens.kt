@@ -463,8 +463,7 @@ class StyleScreen(private val a: MainActivity) {
  */
 internal fun MainActivity.voiceCard(jobs: List<NoteImport.Info>): View {
     val c = card()
-    val groq = prefs.key(SttChoice.GROQ.service).isNotEmpty()
-    val openai = prefs.key(SttChoice.OPENAI.service).isNotEmpty()
+    val (groq, openai) = NoteImport.cloudKeys(prefs)
     jobs.forEachIndexed { i, j ->
         if (i > 0) c.addView(divider())
         val box = LinearLayout(this).apply {
@@ -472,19 +471,22 @@ internal fun MainActivity.voiceCard(jobs: List<NoteImport.Info>): View {
             setPadding(dp(20), dp(14), dp(12), dp(10))
         }
         val name = j.o.optString("name").ifEmpty { "WhatsApp chat" }
-        val buttons = ArrayList<View>()
+        // The buttons wrap onto a second line when they don't fit side by side (three of them don't on a phone).
+        val buttons = FlowRow(this, dp(8))
         fun add(label: String, filled: Boolean = false, onClick: () -> Unit) {
-            if (buttons.isNotEmpty()) buttons.add(spacer(wDp = 8))
-            buttons.add(pill(label, filled = filled) { onClick() })
+            buttons.addView(pill(label, filled = filled) { onClick() })
         }
         when (j.voiceState) {
             "ask" -> {
                 box.addView(text("Transcribe the voice messages in $name?", 16f, bold = true))
-                box.addView(text(NoteImport.advice(prefs, j), 14f, C.SUB), lp().margins(this, t = 2))
+                box.addView(text(NoteImport.advice(this, prefs, j), 14f, C.SUB), lp().margins(this, t = 2))
+                // The Speech to text choice in Settings decides which way is the main (filled) button.
+                val phoneFirst = (prefs.importStt ?: prefs.stt) == SttChoice.LOCAL || (!groq && !openai)
                 add("Leave them out") { NoteImport.chooseVoice(this, j.id, false) }
                 if (groq && !openai) add("Add a paid key") { openSettings(SettingsScreen.KEYS) }
-                if (!groq && !openai) add("Add a key", filled = true) { openSettings(SettingsScreen.KEYS) }
-                else add(if (groq && !openai) "Use my free key" else "Transcribe them", filled = true) { NoteImport.chooseVoice(this, j.id, true) }
+                if (!groq && !openai) add("Add a key") { openSettings(SettingsScreen.KEYS) }
+                else add(if (groq && !openai) "Use my free key" else "Use my key", filled = !phoneFirst) { NoteImport.chooseVoice(this, j.id, true, "cloud") }
+                add("On this phone", filled = phoneFirst) { NoteImport.chooseVoice(this, j.id, true, "local") }
             }
             "failed" -> {
                 box.addView(text(name, 16f, bold = true))
@@ -498,7 +500,7 @@ internal fun MainActivity.voiceCard(jobs: List<NoteImport.Info>): View {
                 add("Stop") { NoteImport.chooseVoice(this, j.id, false) }
             }
         }
-        box.addView(row(weightSpacer(), *buttons.toTypedArray()), lp().margins(this, t = 6))
+        box.addView(buttons, lp().margins(this, t = 8))
         c.addView(box)
     }
     return c
@@ -945,7 +947,7 @@ class SettingsScreen(private val a: MainActivity) {
             SETUP to listOf("Setup"),
             PRIVACY to listOf("Privacy"),
             KEYBOARD to listOf("Keyboard"),
-            SPEECH to listOf("Speech to text", "On-device model", "AI cleanup", "Speed and bad signal", "API keys"),
+            SPEECH to listOf("Speech to text", "Voice notes and WhatsApp chats", "On-device model", "AI cleanup", "Speed and bad signal", "API keys"),
             NOTES to listOf("Notes"),
             RECORDING to listOf("Recording", "Microphone"),
             SHORTCUTS to listOf("Shortcuts"),
@@ -1566,6 +1568,24 @@ class SettingsScreen(private val a: MainActivity) {
             })
         }
         col.addView(stt)
+
+        // --- Voice notes and chats: their own service, so a long chat can't use up Groq's free allowance for dictation.
+        section(col, "Voice notes and WhatsApp chats")
+        val imp = card()
+        val impChoices = listOf<Pair<SttChoice?, String>>(
+            null to "Same as above, with your other keys and then the on-device model as backup.",
+            SttChoice.OPENAI to "Groq is kept for dictation and never used here. Falls back to the on-device model.",
+            SttChoice.LOCAL to "On this phone only. Free, private, no limits, slower: best while charging.",
+            SttChoice.GROQ to "Groq first, then OpenAI, then the on-device model.",
+        )
+        impChoices.forEachIndexed { i, (c, note) ->
+            if (i > 0) imp.addView(divider())
+            val needsKey = c?.service != null && prefs.key(c.service).isEmpty()
+            imp.addView(choiceRow(c?.label ?: "Same as dictation", note + if (needsKey) " Needs a key." else "", prefs.importStt == c) {
+                prefs.importStt = c; render()
+            })
+        }
+        col.addView(imp)
 
         // --- On-device model
         section(col, "On-device model")
