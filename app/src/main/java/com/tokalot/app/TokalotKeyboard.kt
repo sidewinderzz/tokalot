@@ -393,6 +393,11 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     /** A space was added after a picked suggestion; punctuation typed next takes its place. */
     private var autoSpaced = false
     private var lastSpaceAt = 0L
+    /**
+     * A full stop was just moved onto the word before ("as ." became "as. "): what stood there before, " ." when
+     * the space was typed, "." when the keyboard had put it in. See [letter]. Null otherwise.
+     */
+    private var dotMoved: String? = null
 
     /** The last autocorrection, which a backspace straight after undoes. */
     private class Correction(val typed: String, val corrected: String, val sep: String, val prev: String?, val prev2: String?,
@@ -687,7 +692,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         resetWord()
         settle() // the text box is done with: what was typed in it stood
         dropOffer()
-        lastCorrection = null; keepAsTyped = null; undone = null; reopened = null
+        lastCorrection = null; keepAsTyped = null; undone = null; reopened = null; dotMoved = null
         autoSpaced = false; phantomSpace = false
         emojiSwap = null
         main.removeCallbacks(proofTick)
@@ -994,6 +999,20 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         val ic = currentInputConnection ?: return
         val k = kv ?: return
         main.removeCallbacks(proofTick)
+        // "save it as .tap", "google.com": a full stop moved onto the word before, with a letter straight after it
+        // and no space, starts a file type or the rest of a web address. It goes back where it was typed (after the
+        // typed space, or right after the word when the space was the keyboard's), and the letter after it isn't a
+        // new sentence's capital.
+        val moved = dotMoved
+        if (moved != null && word.isEmpty() && c.isLetterOrDigit() && ic.getTextBeforeCursor(3, 0)?.toString()?.let { it.length == 3 && it.endsWith(". ") && it[0].isLetterOrDigit() } == true) {
+            ic.beginBatchEdit()
+            ic.deleteSurroundingText(2, 0)
+            ic.commitText(moved, 1)
+            ic.endBatchEdit()
+            autoSpaced = false
+            if (k.shift == KeyboardView.Shift.ON && shiftAuto) k.shift = KeyboardView.Shift.OFF
+        }
+        dotMoved = null
         if (glided || phantomSpace) {
             // A word typed after a swiped one starts with a space.
             val space = phantomSpace
@@ -1064,6 +1083,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         }
         // After "word." the automatic space stays put: "word. " is ready for the next sentence.
         autoSpaced = swapped
+        dotMoved = if (swapped && s == ".") (if (typedSpace) " ." else ".") else null
         phantomSpace = owed
         updateShift()
         showStrip()
@@ -1073,6 +1093,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     }
 
     private fun space() {
+        dotMoved = null
         val ic = currentInputConnection ?: return
         val now = SystemClock.uptimeMillis()
         spaceTyped = true
@@ -1150,6 +1171,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     }
 
     private fun delete() {
+        dotMoved = null
         val ic = currentInputConnection ?: return
         main.removeCallbacks(proofTick)
         backGen++ // a look back still running is for text that is changing
@@ -2043,7 +2065,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         if (typed.isNotEmpty()) emojiSwap = typed to e
         resetWord()
         pieces.clear(); taps.clear()
-        reach = null; lastCorrection = null; autoSpaced = false; spaceTyped = false; lastSpaceAt = 0
+        reach = null; lastCorrection = null; autoSpaced = false; spaceTyped = false; lastSpaceAt = 0; dotMoved = null
         phantomSpace = true // the next word starts with a space; punctuation doesn't
         recentEmoji(e)
         updateShift()

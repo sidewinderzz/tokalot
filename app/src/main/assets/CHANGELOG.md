@@ -7,6 +7,8 @@ versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per 
 -->
 
 ## 1.98 · 2026-12-21
+- Keyboard: words spelled the way they sound, texting style, stay as you typed them: "cud", "wud", "shud", "luv", "wat", "nite", "neva", "thanx" and about a hundred more. They were being swapped for a different word ("cud" became "did"), often a moment later. Where the word they stand for makes no sense ("on my wat") it's still fixed.
+- Keyboard: a dot typed after a space for a file type or web address stays put: "save it as .tap" no longer turns into "as. Tap". The dot still moves onto the word before when a space or nothing follows it, as at the end of a sentence.
 - Keyboard: < and > are on the second symbols page (tap =\<), next to %. Long-press ( or ) on the ?123 page for < > [ ] { } too. © and ® moved into a long press on ™.
 - Keyboard: a new test switch, "Neural autocorrect check (test)" in Settings › Keyboard, off by default. On, a small neural network on the phone looks at each change autocorrect wants to make, as you type and in its second look at earlier words, and stops the ones it is fairly sure are wrong, so words you typed on purpose stay. It was trained on simulated typing, not on anyone's messages. Nothing leaves the phone.
 - Keyboard: letters of an abbreviation typed in lower case stay as you typed them: "ai" isn't turned into "air" and "ttf" isn't swapped for another word, either as you type or by the keyboard's second look a few words later. Only a slip the sentence plainly wants fixed ("the ai is cold") still becomes the word.

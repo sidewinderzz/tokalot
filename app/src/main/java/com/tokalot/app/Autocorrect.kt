@@ -126,6 +126,32 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         /** About one chance in fifty: among the ten likeliest next words. */
         const val LED_MIN = -4f
         private const val LED_TRIES = 12
+        /** How texting respells a word by its sound: each part, wherever it stands in the word, and what it becomes. */
+        val SOUND_RULES = listOf("ould" to "ud", "ight" to "ite", "ough" to "u", "ough" to "o",
+            "ause" to "uz", "ks" to "x", "ph" to "f")
+        /** Rules for the start or the end of a word only: "wh" at the start ("wat", "wen"); "er" ("neva") and "ove" ("luv") at the end. */
+        val SOUND_START = listOf("wh" to "w")
+        val SOUND_END = listOf("er" to "a", "ove" to "uv")
+        /** Only words at least this common get texting spellings. */
+        const val SOUND_SOURCE = 140
+        /** How likely (natural log) the word a respelling spells must be after the words before for it to stay. */
+        var SOUND_FIT = -7.5f
+        /** A respelling this common as a word itself is that word. */
+        const val SOUND_TAKEN = 100
+
+        /** Every spelling of [w] that one or two of the sound rules make. */
+        fun respell(w: String): Set<String> {
+            fun once(x: String): List<String> {
+                val r = ArrayList<String>()
+                for ((a, b) in SOUND_RULES) { var i = x.indexOf(a); while (i >= 0) { r += x.substring(0, i) + b + x.substring(i + a.length); i = x.indexOf(a, i + 1) } }
+                for ((a, b) in SOUND_START) if (x.startsWith(a)) r += b + x.substring(a.length)
+                for ((a, b) in SOUND_END) if (x.endsWith(a) && x.length > a.length) r += x.substring(0, x.length - a.length) + b
+                return r
+            }
+            val one = once(w)
+            return (one + one.flatMap { once(it) }).toSet()
+        }
+
         /** Texting short forms and what a formal style writes instead. Only ever applied with [formal]. */
         val WRITTEN_OUT = mapOf("u" to "you", "ur" to "your", "r" to "are", "thx" to "thanks", "pls" to "please", "plz" to "please",
             "bc" to "because", "tmrw" to "tomorrow", "ppl" to "people", "rn" to "right now", "abt" to "about", "msg" to "message")
@@ -613,6 +639,9 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         val lowerTyped = typed.lowercase()
         // In an app with a formal style, texting short forms are written out.
         if (formal) WRITTEN_OUT[lowerTyped]?.let { reason = Why.STYLE; return it }
+        // A word spelled the way it sounds ("cud", "luv") where the word it spells fits was typed so on purpose; a
+        // formal style writes it out. Where that word makes no sense ("on my wat") it was a slip after all.
+        soundFits(typed, next)?.let { full -> if (formal) { reason = Why.STYLE; return if (typed[0].isUpperCase()) full.replaceFirstChar { it.uppercaseChar() } else full }; return null }
         val sc = words.shortcut(typed)
         if (sc != null && sc.second >= 14) {
             val typedProb = typedForm?.let { words.prob(it) } ?: -1
@@ -803,6 +832,45 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
             val f = words.form(id)
             f.length == typed.length && f.all { it.isUpperCase() } && f.lowercase() == lower && !words.swear(id)
         }
+    }
+
+    /**
+     * The common word [typed] spells the way it sounds, texting style ("cud" for could, "shud", "luv", "wat",
+     * "nite", "thru", "neva", "thanx"), or null. Worked out from the word list with a few sound rules
+     * ([SOUND_RULES]), not listed by hand, so every common word gets its texting spellings. Such a word was typed
+     * on purpose: autocorrect, the look back and the tap decoder leave it as it is (a formal style writes it out).
+     * A spelling that is itself a common word ("were" from "where", "rite" is fine, "lite" too) is left to the
+     * usual rules.
+     */
+    fun soundSpelling(typed: String): String? {
+        if (typed.length < 3 || typed.drop(1).any { it.isUpperCase() }) return null
+        return soundSpellings[typed.lowercase()]
+    }
+
+    /**
+     * [soundSpelling], where the sentence model finds the word it spells likely enough after the words before
+     * ([n], at least [SOUND_FIT]): "i cud" is "could", "on my wat" is a slip. Without the model, null: the usual rules.
+     */
+    fun soundFits(typed: String, n: SentenceModel.NextWords?): String? {
+        if (n == null) return null
+        val full = soundSpelling(typed) ?: return null
+        return full.takeIf { (n.logProb(it) ?: return null) >= SOUND_FIT }
+    }
+
+    internal val soundSpellings: Map<String, String> by lazy {
+        val out = HashMap<String, String>()
+        for (id in 0 until words.size) {
+            val w = words.form(id)
+            if (words.prob(id) < SOUND_SOURCE || w.length < 3 || !w.all { it in 'a'..'z' } || words.offensive(id)) continue
+            for (r in respell(w)) {
+                if (r.length < 3 || r == w) continue
+                // A real, common word in its own right is that word, not a respelling.
+                if (max(words.probOf(r), words.probOf(r.replaceFirstChar { it.uppercaseChar() })) >= SOUND_TAKEN) continue
+                val had = out[r]
+                if (had == null || words.probOf(had) < words.probOf(w)) out[r] = w
+            }
+        }
+        out
     }
 
     /** How common the abbreviation [typed] spells is in the list ([abbreviation]), or -1. */

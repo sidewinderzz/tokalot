@@ -330,6 +330,8 @@ class TapDecoder(private val words: KeyboardWords, private val model: SentenceMo
         val w = p.shown
         if (w.isEmpty() || w.length > 24 || w.any { it.isDigit() } || w.drop(1).any { it.isUpperCase() }) return true
         if (w[0].isUpperCase() && w != "I" && !(i == 0 && sentenceStart)) return true
+        // A word spelled the way it sounds ("cud", "luv"), left as typed, was typed so on purpose.
+        if (w == p.typed && ac.soundSpelling(w) != null) return true
         return keep(w.lowercase()) || keep(p.typed.lowercase())
     }
 

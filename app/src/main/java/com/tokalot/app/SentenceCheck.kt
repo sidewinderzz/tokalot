@@ -142,6 +142,8 @@ class SentenceCheck(private val words: KeyboardWords, private val model: Sentenc
         val net = model.net
         if (!net.knows(lower)) return null
         val left = held { model.after(plain.subList(0, i)) }
+        // A word spelled the way it sounds, where the word it spells fits ([Autocorrect.soundFits]), was typed so on purpose.
+        if (held { ac.soundFits(lower, left) } != null) return null
         val rest = plain.subList(i + 1, minOf(plain.size, i + 1 + AFTER))
         // The end of the sentence is within what is read: how likely it is to end there counts like a word.
         val end = ended && i + 1 + AFTER >= plain.size

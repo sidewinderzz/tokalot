@@ -71,6 +71,7 @@ fun main(args: Array<String>) {
             "sent" -> { sent(args[i + 1], args[i + 2].toFloat(), args[i + 3].toInt(), args[i + 4].toInt()); i += 5 }
             "list" -> { list(args[i + 1]); i += 2 }
             "expect" -> { expect(args[i + 1]); i += 2 }
+            "sounds" -> { for ((k, v) in B.ac.soundSpellings.entries.sortedBy { it.value }) println("$k $v"); i += 1 }
             "next" -> { next(args[i + 1]); i += 2 }
             "swap" -> { swap(args[i + 1]); i += 2 }
             "msent" -> { msent(args[i + 1], args[i + 2].toFloat(), args[i + 3].toFloat(), args[i + 4].toInt(), args[i + 5].toInt()); i += 6 }
