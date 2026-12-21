@@ -3861,76 +3861,216 @@
    "release": "mac-v0.28.0"
   },
   "913857801": {
-   "count": 0,
+   "count": 1,
    "name": "Tokalot-linux-x64-0.33.0.tar.gz",
    "release": "linux-v0.33.0"
   },
   "913857809": {
-   "count": 0,
+   "count": 1,
    "name": "Tokalot-linux-arm64-0.33.0.tar.gz",
    "release": "linux-v0.33.0"
   },
   "913862995": {
-   "count": 0,
+   "count": 1,
    "name": "Tokalot-1.37.0-full.nupkg",
    "release": "desktop-v1.37.0"
   },
   "913863000": {
-   "count": 0,
+   "count": 1,
    "name": "Tokalot-win-Portable.zip",
    "release": "desktop-v1.37.0"
   },
   "913863003": {
-   "count": 0,
+   "count": 1,
    "name": "RELEASES-win-arm64",
    "release": "desktop-v1.37.0"
   },
   "913863005": {
-   "count": 0,
+   "count": 1,
    "name": "RELEASES",
    "release": "desktop-v1.37.0"
   },
   "913863006": {
-   "count": 0,
+   "count": 1,
    "name": "Tokalot-1.37.0-win-arm64-full.nupkg",
    "release": "desktop-v1.37.0"
   },
   "913863055": {
-   "count": 0,
+   "count": 1,
    "name": "Tokalot-win-arm64-Portable.zip",
    "release": "desktop-v1.37.0"
   },
   "913863064": {
-   "count": 0,
+   "count": 1,
    "name": "TokalotSetup-arm64.exe",
    "release": "desktop-v1.37.0"
   },
   "913863192": {
-   "count": 0,
+   "count": 1,
    "name": "TokalotSetup.exe",
    "release": "desktop-v1.37.0"
   },
   "913863193": {
-   "count": 0,
+   "count": 1,
    "name": "assets.win-arm64.json",
    "release": "desktop-v1.37.0"
   },
   "913863206": {
-   "count": 0,
+   "count": 1,
    "name": "assets.win.json",
    "release": "desktop-v1.37.0"
   },
   "913863222": {
-   "count": 0,
+   "count": 1,
    "name": "releases.win-arm64.json",
    "release": "desktop-v1.37.0"
   },
   "913863229": {
-   "count": 0,
+   "count": 1,
    "name": "releases.win.json",
    "release": "desktop-v1.37.0"
+  },
+  "913863748": {
+   "count": 2,
+   "name": "Tokalot-1.37.0-full.nupkg",
+   "release": "desktop"
+  },
+  "913863934": {
+   "count": 0,
+   "name": "Tokalot-1.37.0-win-arm64-full.nupkg",
+   "release": "desktop"
+  },
+  "913864210": {
+   "count": 0,
+   "name": "Tokalot-win-Portable.zip",
+   "release": "desktop"
+  },
+  "913864545": {
+   "count": 0,
+   "name": "Tokalot-win-arm64-Portable.zip",
+   "release": "desktop"
+  },
+  "913864813": {
+   "count": 0,
+   "name": "TokalotSetup-arm64.exe",
+   "release": "desktop"
+  },
+  "913865193": {
+   "count": 0,
+   "name": "TokalotSetup.exe",
+   "release": "desktop"
+  },
+  "913865537": {
+   "count": 0,
+   "name": "assets.win-arm64.json",
+   "release": "desktop"
+  },
+  "913865650": {
+   "count": 0,
+   "name": "assets.win.json",
+   "release": "desktop"
+  },
+  "913865808": {
+   "count": 4,
+   "name": "releases.win.json",
+   "release": "desktop"
+  },
+  "913865927": {
+   "count": 0,
+   "name": "RELEASES",
+   "release": "desktop"
+  },
+  "913866060": {
+   "count": 0,
+   "name": "releases.win-arm64.json",
+   "release": "desktop"
+  },
+  "913866199": {
+   "count": 0,
+   "name": "RELEASES-win-arm64",
+   "release": "desktop"
+  },
+  "913869894": {
+   "count": 2,
+   "name": "Tokalot-v1.97.apk",
+   "release": "v1.97"
+  },
+  "913871480": {
+   "count": 1,
+   "name": "Tokalot-mac-arm64-0.29.0.zip",
+   "release": "mac-v0.29.0"
+  },
+  "914285582": {
+   "count": 0,
+   "name": "Tokalot-linux-arm64-0.34.0.tar.gz",
+   "release": "linux-v0.34.0"
+  },
+  "914285583": {
+   "count": 0,
+   "name": "Tokalot-linux-x64-0.34.0.tar.gz",
+   "release": "linux-v0.34.0"
+  },
+  "914291538": {
+   "count": 0,
+   "name": "Tokalot-win-Portable.zip",
+   "release": "desktop-v1.38.0"
+  },
+  "914291539": {
+   "count": 0,
+   "name": "Tokalot-1.38.0-win-arm64-full.nupkg",
+   "release": "desktop-v1.38.0"
+  },
+  "914291540": {
+   "count": 0,
+   "name": "Tokalot-1.38.0-full.nupkg",
+   "release": "desktop-v1.38.0"
+  },
+  "914291541": {
+   "count": 0,
+   "name": "RELEASES",
+   "release": "desktop-v1.38.0"
+  },
+  "914291542": {
+   "count": 0,
+   "name": "RELEASES-win-arm64",
+   "release": "desktop-v1.38.0"
+  },
+  "914291588": {
+   "count": 0,
+   "name": "TokalotSetup-arm64.exe",
+   "release": "desktop-v1.38.0"
+  },
+  "914291590": {
+   "count": 0,
+   "name": "Tokalot-win-arm64-Portable.zip",
+   "release": "desktop-v1.38.0"
+  },
+  "914291693": {
+   "count": 0,
+   "name": "TokalotSetup.exe",
+   "release": "desktop-v1.38.0"
+  },
+  "914291735": {
+   "count": 0,
+   "name": "assets.win-arm64.json",
+   "release": "desktop-v1.38.0"
+  },
+  "914291745": {
+   "count": 0,
+   "name": "assets.win.json",
+   "release": "desktop-v1.38.0"
+  },
+  "914291773": {
+   "count": 0,
+   "name": "releases.win-arm64.json",
+   "release": "desktop-v1.38.0"
+  },
+  "914291797": {
+   "count": 0,
+   "name": "releases.win.json",
+   "release": "desktop-v1.38.0"
   }
  },
- "total": 2821,
- "updated": "2026-12-21T03:48:44Z"
+ "total": 2844,
+ "updated": "2026-12-21T06:03:06Z"
 }
