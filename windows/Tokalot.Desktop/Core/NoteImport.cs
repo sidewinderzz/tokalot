@@ -47,6 +47,22 @@ public static class NoteImport
         public string? Summary(int level) => (string?)O["summaries"]?[level.ToString()] is { Length: > 0 } s ? s : null;
         public List<NoteMedia.Word> Words => (O["words"] as JsonArray)?.Select(w =>
             new NoteMedia.Word((string)w![0]!, (double)w[1]!, (double)w[2]!)).ToList() ?? new();
+        /** It goes on Home, not the Notes page, once it's a note (something shared or dropped in). */
+        public bool Home => (bool?)O["home"] ?? false;
+        /** A WhatsApp chat being read in: the export's file in the folder, and how far transcribing its voice messages got. */
+        public string? ChatFile => (string?)O["chat"] is { Length: > 0 } c ? c : null;
+        public string Progress => (string?)O["progress"] ?? "";
+        /** A chat's voice messages: ask (waiting for the person's choice), run, done, off (left out) or failed. */
+        public string VoiceState => (string?)O["voiceState"] ?? "";
+        public int VoiceCount => (int?)O["voiceCount"] ?? 0;
+        public double VoiceSeconds => (double?)O["voiceSeconds"] ?? 0;
+        public double VoiceBilled => (double?)O["voiceBilled"] ?? 0;
+        /** Transcripts so far, by file name ("" no speech; WhatsAppChat.Unreadable and Missing mark the ones that can't be). */
+        public Dictionary<string, string> Voice => (O["voice"] as JsonObject)?.Where(kv => kv.Value != null)
+            .ToDictionary(kv => kv.Key, kv => (string)kv.Value!) ?? new();
+        /** Paused until then: at Groq's limit ("limit") or without internet ("offline"). */
+        public DateTimeOffset? ResumeAt => (long?)O["resumeAt"] is { } ms ? DateTimeOffset.FromUnixTimeMilliseconds(ms) : null;
+        public string WaitWhy => (string?)O["waitWhy"] ?? "";
         /** The app a shared recording came from ("WhatsApp"), if known. */
         public string? Source => (string?)O["source"] is { Length: > 0 } src ? src : null;
         /** Bumped when how silence is found changes, so notes listened to before are listened to again. 2: even pauses. */
@@ -123,19 +139,24 @@ public static class NoteImport
         "wav" => "audio/wav", "webm" => "audio/webm", "flac" => "audio/flac", _ => "application/octet-stream",
     };
 
-    /** Copies a recording in and starts transcribing it in the background. False if it couldn't be read. */
-    public static bool AddRecording(Settings s, string path)
+    /** A new id with an empty folder. */
+    private static long NewFolder()
     {
-        long id;
-        string folder;
         lock (Gate)
         {
             var taken = Notes.All().Select(n => n.Id).ToHashSet();
-            id = DateTimeOffset.Now.ToUnixTimeMilliseconds();
+            var id = DateTimeOffset.Now.ToUnixTimeMilliseconds();
             while (taken.Contains(id) || Directory.Exists(Folder(id))) id++;
-            folder = Folder(id);
-            Directory.CreateDirectory(folder);
+            Directory.CreateDirectory(Folder(id));
+            return id;
         }
+    }
+
+    /** Copies a recording in and starts transcribing it in the background. False if it couldn't be read. [home]: dropped or pasted in, so it goes on Home. */
+    public static bool AddRecording(Settings s, string path, bool home = false)
+    {
+        var id = NewFolder();
+        var folder = Folder(id);
         var ext = Path.GetExtension(path).TrimStart('.').ToLowerInvariant() switch
         {
             "opus" or "oga" => "ogg", "aac" => "m4a", var e when e.Length > 0 => e, _ => "ogg",
@@ -147,9 +168,278 @@ public static class NoteImport
             if (new FileInfo(Path.Combine(folder, file)).Length == 0) throw new IOException("empty");
         }
         catch { DeleteMedia(id); return false; }
-        Update(id, o => { o["status"] = "pending"; o["audio"] = file; o["name"] = Path.GetFileName(path); });
+        Update(id, o => { o["status"] = "pending"; o["audio"] = file; o["name"] = Path.GetFileName(path); if (home) o["home"] = true; });
         _ = Transcribe(s, id);
         return true;
+    }
+
+    /**
+     * Reads in a chat exported from WhatsApp (.zip or .txt). The note is made on Home right away, with each voice
+     * message marked where it was sent; their transcripts are filled in as they come back (see [RunVoice]). A chat with
+     * more than [AskAboveSeconds] of voice audio waits for the person to choose how (see [Advice]). The export is kept
+     * in the note's folder so transcribing can carry on after a restart. False if it isn't a chat Tokalot can read.
+     */
+    public static bool AddChat(Settings s, string path, string? display = null)
+    {
+        WhatsAppChat.Chat chat;
+        try { chat = WhatsAppChat.Read(path, display); }
+        catch { return false; }
+        if (chat.Messages.Count == 0) return false;
+        var id = NewFolder();
+        var file = "chat" + Path.GetExtension(path).ToLowerInvariant();
+        var copy = Path.Combine(Folder(id), file);
+        try { File.Copy(path, copy); }
+        catch { DeleteMedia(id); return false; }
+        var lengths = WhatsAppChat.Durations(copy, VoiceFiles(chat));
+        var name = chat.Name.Length > 0 ? "WhatsApp chat with " + chat.Name : "WhatsApp chat";
+        var state = lengths.Count == 0 ? "done" : lengths.Values.Sum() > AskAboveSeconds ? "ask" : "run";
+        Update(id, o =>
+        {
+            o["status"] = "done"; o["chat"] = file; o["home"] = true; o["source"] = "WhatsApp";
+            o["name"] = name; o["title"] = name;
+            o["voiceState"] = state;
+            o["voiceCount"] = lengths.Count;
+            o["voiceSeconds"] = Math.Round(lengths.Values.Sum());
+            o["voiceBilled"] = Math.Round(lengths.Values.Sum(d => Math.Max(10, d))); // Groq bills at least 10 s a recording
+            // Voice messages the export doesn't have (saved without media) say so in the note.
+            var missing = VoiceFiles(chat).Where(f => !lengths.ContainsKey(f)).ToList();
+            if (missing.Count > 0) o["voice"] = new JsonObject(missing.Select(f => KeyValuePair.Create(f, (JsonNode?)WhatsAppChat.Missing)));
+        });
+        Notes.Add(WhatsAppChat.Format(chat.Messages, Get(id)?.Voice, state == "run" ? Later : NotYet), id, home: true);
+        if (state == "run") _ = RunVoice(s, id);
+        Changed?.Invoke();
+        return true;
+    }
+
+    /** Voice audio above this (2 hours) asks first: a free Groq key allows only so much an hour and a day. */
+    public const double AskAboveSeconds = 2 * 3600;
+    private const string Later = "(voice message, transcribing…)";
+    private const string NotYet = "(voice message, not transcribed)";
+
+    private static List<string> VoiceFiles(WhatsAppChat.Chat chat) =>
+        chat.Messages.Select(m => m.Attachment).Where(WhatsAppChat.IsAudio).Select(f => f!).Distinct().ToList();
+
+    /** Chats whose voice messages are waiting for a choice, being transcribed, paused or stopped by an error. */
+    public static List<Info> VoiceJobs() =>
+        Ids().Select(Get).Where(i => i is { ChatFile: not null, VoiceState: "ask" or "run" or "failed" }).Select(i => i!).OrderByDescending(i => i.Id).ToList();
+
+    /** The person's choice on a big chat: transcribe the voice messages ([go]) or leave them out, and how ([via]). */
+    public static void ChooseVoice(Settings s, long id, bool go, string? via = null)
+    {
+        Update(id, o =>
+        {
+            o["voiceState"] = go ? "run" : "off"; o.Remove("error"); o.Remove("resumeAt"); o.Remove("waitWhy"); o.Remove("modelPct");
+            if (via != null) o["voiceVia"] = via; // "local" (on this computer) or "cloud"; Try again keeps what was picked
+        });
+        if (go) _ = RunVoice(s, id);
+        else FlushChat(id);
+        Changed?.Invoke();
+    }
+
+    /** At start: carries on with every chat that was transcribing when Tokalot closed. */
+    public static void ResumeChats(Settings s)
+    {
+        try
+        {
+            foreach (var i in Ids().Select(Get))
+            {
+                if (i is { ChatFile: not null, VoiceState: "run" }) _ = RunVoice(s, i.Id);
+                // Read in by 1.35.0, which made the note only at the end.
+                else if (i is { ChatFile: not null, Status: "pending" or "failed" } && i.VoiceState.Length == 0) _ = Transcribe(s, i.Id);
+            }
+        }
+        catch { }
+    }
+
+    /** The note's text from what's been transcribed so far. */
+    private static void FlushChat(long id)
+    {
+        if (Get(id) is not { ChatFile: { } file } info) return;
+        try
+        {
+            var chat = WhatsAppChat.Read(Path.Combine(Folder(id), file), info.Name);
+            var text = WhatsAppChat.Format(chat.Messages, info.Voice, info.VoiceState is "run" ? Later : NotYet);
+            if (Notes.Has(id)) Notes.SetText(id, text);
+            else Notes.Add(text, id, home: true);
+        }
+        catch { }
+    }
+
+    /**
+     * Transcribes chat [id]'s voice messages one by one, saving each as it comes back and refreshing the note now and
+     * then. At Groq's limit it pauses until the time Groq gives and carries on by itself; without internet it tries
+     * again each minute. A refused key stops it with the reason. Runs until done, stopped or the note is deleted.
+     */
+    public static async Task RunVoice(Settings s, long id)
+    {
+        lock (Running) if (!Running.Add(id)) return;
+        Changed?.Invoke();
+        try
+        {
+            if (Get(id) is not { ChatFile: { } file } info) return;
+            var path = Path.Combine(Folder(id), file);
+            var chat = WhatsAppChat.Read(path, info.Name);
+            var via = (string?)info.O["voiceVia"];
+            var local = Order(s, via) is ["LOCAL"];
+            if (local && !ModelManager.IsReady)
+            {
+                // Picked On this computer without the model here: fetch it first, showing how far along it is.
+                Update(id, o => { o["waitWhy"] = "model"; o["modelPct"] = 0; });
+                Changed?.Invoke();
+                var last = -1;
+                var err = await ModelManager.Download(new Progress<int>(pct =>
+                {
+                    if (pct / 5 == last) return;
+                    last = pct / 5;
+                    Update(id, o => o["modelPct"] = pct);
+                    Changed?.Invoke();
+                }));
+                Update(id, o => { o.Remove("waitWhy"); o.Remove("modelPct"); });
+                if (err != null) throw new IOException("Couldn't download the on-device model: " + err);
+            }
+            var flushed = DateTime.UtcNow;
+            var sinceFlush = 0;
+            foreach (var f in VoiceFiles(chat))
+            {
+                while (true)
+                {
+                    info = Get(id);
+                    if (info is not { VoiceState: "run" } || !Notes.Has(id)) return;
+                    if (info.Voice.ContainsKey(f)) break;
+                    if (info.ResumeAt is { } at && at > DateTimeOffset.Now)
+                    {
+                        if (sinceFlush > 0) { FlushChat(id); sinceFlush = 0; flushed = DateTime.UtcNow; }
+                        await Task.Delay(TimeSpan.FromSeconds(Math.Min(30, Math.Max(1, (at - DateTimeOffset.Now).TotalSeconds))));
+                        continue;
+                    }
+                    var tmp = Path.Combine(Folder(id), "voice" + Path.GetExtension(f).ToLowerInvariant() switch { ".opus" or ".oga" => ".ogg", ".aac" => ".m4a", var e => e });
+                    string? said = null;
+                    try
+                    {
+                        if (!WhatsAppChat.Extract(path, f, tmp)) said = WhatsAppChat.Missing; // exported without media
+                        else if (local)
+                        {
+                            try { said = string.Concat((await LocalSegments(tmp)).Select(g => g.Text)).Trim(); }
+                            catch (InvalidOperationException e)
+                            {
+                                Update(id, o => { o["voiceState"] = "failed"; o["error"] = e.Message; });
+                                return;
+                            }
+                            catch { said = WhatsAppChat.Unreadable; } // this one recording can't be decoded; go on
+                        }
+                        else
+                        {
+                            var (segments, timed, _) = await CloudTranscribe(s, tmp, via);
+                            said = NoteMedia.Text(NoteMedia.Align(segments, timed)).Trim();
+                            Update(id, o => { o.Remove("resumeAt"); o.Remove("waitWhy"); });
+                        }
+                    }
+                    catch (HttpFail e) when (e.Code == 429)
+                    {
+                        var wait = Math.Clamp(e.RetryAfter ?? 60, 20, 6 * 3600);
+                        Update(id, o => { o["resumeAt"] = DateTimeOffset.Now.AddSeconds(wait).ToUnixTimeMilliseconds(); o["waitWhy"] = "limit"; });
+                    }
+                    catch (HttpFail e) when (e.Code is 401 or 402 or 403)
+                    {
+                        Update(id, o => { o["voiceState"] = "failed"; o["error"] = "The transcription service refused your key: " + e.Message; });
+                        return;
+                    }
+                    catch (HttpFail e) when (e.Code is >= 400 and < 500)
+                    {
+                        said = WhatsAppChat.Unreadable; // this one recording can't be read; go on to the next
+                    }
+                    catch (Exception e) when (e.Message.StartsWith("Add a "))
+                    {
+                        Update(id, o => { o["voiceState"] = "failed"; o["error"] = e.Message; });
+                        return;
+                    }
+                    catch
+                    {
+                        // No internet, or the service is down: try again in a minute.
+                        Update(id, o => { o["resumeAt"] = DateTimeOffset.Now.AddSeconds(60).ToUnixTimeMilliseconds(); o["waitWhy"] = "offline"; });
+                    }
+                    finally { try { File.Delete(tmp); } catch { } }
+                    Changed?.Invoke();
+                    if (said == null) continue;
+                    Update(id, o =>
+                    {
+                        if (o["voice"] is not JsonObject v) o["voice"] = v = new JsonObject();
+                        v[f] = said;
+                    });
+                    sinceFlush++;
+                    break;
+                }
+                // The note is rewritten every couple of minutes, not after every message: a big chat is a big note to sync.
+                if (sinceFlush > 0 && DateTime.UtcNow - flushed > TimeSpan.FromMinutes(2)) { FlushChat(id); sinceFlush = 0; flushed = DateTime.UtcNow; }
+            }
+            Update(id, o => { o["voiceState"] = "done"; o.Remove("resumeAt"); o.Remove("waitWhy"); o.Remove("error"); });
+            FlushChat(id);
+        }
+        catch (Exception e)
+        {
+            Update(id, o => { o["voiceState"] = "failed"; o["error"] = e.Message; });
+            FlushChat(id);
+        }
+        finally
+        {
+            lock (Running) Running.Remove(id);
+            Changed?.Invoke();
+        }
+    }
+
+    /**
+     * What a big chat's voice messages would take, for the card that asks before starting: how much audio, roughly how
+     * long on a free Groq key, and what a paid key would cost (prices checked December 2026: Groq whisper-large-v3
+     * $0.111 an hour of audio with 10 s billed at least per recording, OpenAI whisper-1 $0.006 a minute).
+     */
+    public static string Advice(Settings s, Info i)
+    {
+        var hours = i.VoiceSeconds / 3600;
+        var sb = new StringBuilder($"{i.VoiceCount:N0} voice messages, about {Hours(i.VoiceSeconds)} of audio. ");
+        var (groq, openai) = CloudKeys(s);
+        var groqCost = Money(i.VoiceBilled / 3600 * 0.111);
+        var openaiCost = Money(i.VoiceSeconds / 60 * 0.006);
+        var days = Math.Max(1, (int)Math.Ceiling(hours / 2));
+        if (!groq && !openai)
+            sb.Append("Add a Groq key (free) or an OpenAI key in Settings to have them done in the cloud. ");
+        else if (openai && (!groq || First(s) == "OPENAI"))
+            sb.Append($"With your OpenAI key that's done in minutes and costs about {openaiCost}. ");
+        else
+        {
+            sb.Append($"A free Groq key only allows so much audio an hour and a day (about 2 hours a day), so with it Tokalot works through them a bit at a time, every hour or two, for about {days} day{(days == 1 ? "" : "s")}. ");
+            sb.Append(openai
+                ? $"When Groq says stop, your OpenAI key takes over, so it's done in minutes for at most about {openaiCost}. "
+                : $"To have it all in minutes: Groq's paid Developer plan (about {groqCost} for this chat), or an OpenAI API key (about {openaiCost}). A ChatGPT subscription doesn't include the API: it's set up and billed separately at platform.openai.com. ");
+        }
+        sb.Append("On this computer: free and private with no limits, but slower");
+        sb.Append(ModelManager.IsReady ? "." : $" (it downloads the {ModelManager.Of(s.LocalModel).Label} on-device model first).");
+        return sb.ToString();
+    }
+
+    public static string Hours(double seconds) =>
+        seconds >= 5400 ? $"{seconds / 3600:0.#} hours" : seconds >= 3600 ? "an hour" : $"{Math.Max(1, Math.Round(seconds / 60))} minutes";
+
+    private static string Money(double dollars) => dollars < 0.01 ? "$0.01" : dollars < 10 ? $"${dollars:0.00}" : $"${dollars:N0}";
+
+    /** The line under a chat that's transcribing: how far it got, and why it's paused if it is. */
+    public static string VoiceStatus(Info i)
+    {
+        var done = i.Voice.Values.Count(v => v != WhatsAppChat.Missing);
+        var line = $"{done:N0} of {i.VoiceCount:N0} voice messages transcribed";
+        if (i.WaitWhy == "model") return $"{line} · downloading the on-device model, {(int?)i.O["modelPct"] ?? 0}%";
+        if (KeyTrouble is { } trouble) line += " · " + trouble;
+        if (i.ResumeAt is { } at && at > DateTimeOffset.Now)
+            line += i.WaitWhy == "limit"
+                ? $" · paused at Groq's limit, carries on at {at.ToLocalTime():h:mm tt}"
+                : " · waiting for the internet";
+        return line;
+    }
+
+    /** Text dropped or pasted in (a message copied from WhatsApp, say): a note on Home. Copied WhatsApp messages are tidied. */
+    public static Note? AddText(string text)
+    {
+        text = WhatsAppChat.TidyPasted(text);
+        return text.Length == 0 ? null : Notes.Add(text, 0, home: true);
     }
 
     /** Transcribes a waiting recording; on success it becomes a note. Also the Try again button. */
@@ -160,8 +450,17 @@ public static class NoteImport
         Changed?.Invoke();
         try
         {
+            if (Get(id) is { ChatFile: not null })
+            {
+                // A chat read in by 1.35.0 that hadn't finished: make its note now and transcribe the rest the new way.
+                Update(id, o => { o["status"] = "done"; o.Remove("error"); o["voiceState"] = "run"; if ((string?)o["title"] is not { Length: > 0 }) o["title"] = (string?)o["name"] ?? ""; });
+                FlushChat(id);
+                lock (Running) Running.Remove(id);
+                await RunVoice(s, id);
+                return;
+            }
             var file = AudioFile(id) ?? throw new IOException("The recording is missing");
-            var (segments, timed, duration) = await CloudTranscribe(s, file);
+            var (segments, timed, duration) = await CloudTranscribe(s, file, null);
             var words = NoteMedia.Align(segments, timed);
             var text = NoteMedia.Text(words);
             if (text.Trim().Length == 0) throw new IOException("No speech in this recording");
@@ -174,7 +473,7 @@ public static class NoteImport
                 o["segments"] = new JsonArray(segments.Select(g => (JsonNode)new JsonArray(g.Start, g.End, g.Text.Trim())).ToArray());
                 o["duration"] = duration > 0 ? duration : words.Count > 0 ? words[^1].End : 0;
             });
-            Notes.Add(text, id);
+            Notes.Add(text, id, home: Get(id)?.Home ?? false);
             _ = MakeTitle(s, id, text).ContinueWith(t => { if (t.Result != null) Changed?.Invoke(); }, TaskScheduler.Default);
         }
         catch (Exception e)
@@ -188,22 +487,118 @@ public static class NoteImport
         }
     }
 
-    /** Whisper with a time for every word: Groq, or else OpenAI's whisper-1 (its newer models don't give word times). */
-    private static async Task<(List<NoteMedia.Segment>, List<NoteMedia.Word>, double)> CloudTranscribe(Settings s, string file)
+    /** The service picked for imports, or else the Speech to text one. */
+    private static string First(Settings s) => s.ImportStt is { Length: > 0 } i ? i : s.Stt;
+
+    /** Whether a Groq and an OpenAI key can be used for imports (Groq can't when it's kept for dictation). */
+    public static (bool Groq, bool OpenAi) CloudKeys(Settings s)
     {
+        var spareGroq = s.ImportStt is { Length: > 0 } i && i != "GROQ";
+        return (!spareGroq && s.Key(Catalog.Stt.First(o => o.Id == "GROQ").Service).Length > 0,
+            s.Key(Catalog.Stt.First(o => o.Id == "OPENAI").Service).Length > 0);
+    }
+
+    /**
+     * Where a recording is transcribed: the service picked for imports in Settings (or else the Speech to text one)
+     * first, then the other keys as backup. Groq is left out entirely when another service is picked for imports, so
+     * its free allowance stays for dictation. On-device (picked, or [via] "local" from a chat's On this computer) uses
+     * only this computer, never the cloud. With no key at all, the on-device model if it's downloaded.
+     */
+    public static List<string> Order(Settings s, string? via)
+    {
+        var first = First(s);
+        if (via == "local" || (via == null && first == "LOCAL")) return new() { "LOCAL" };
+        var spareGroq = s.ImportStt is { Length: > 0 } i && i != "GROQ";
+        var cloud = new[] { first, "GROQ", "OPENAI" }.Distinct()
+            .Where(id => id != "LOCAL" && !(spareGroq && id == "GROQ") && s.Key(Catalog.SttById(id).Service).Length > 0).ToList();
+        if (cloud.Count == 0 && ModelManager.IsReady) cloud.Add("LOCAL");
+        return cloud;
+    }
+
+    /** Set when a key was refused or failed on the last recording, for the card under a chat ("Groq key refused, used OpenAI"). */
+    public static volatile string? KeyTrouble;
+
+    private static readonly LocalWhisper Local = new();
+
+    /** Whisper's timed segments from the on-device model. Throws InvalidOperationException when the model can't run. */
+    private static async Task<List<(double Start, double End, string Text)>> LocalSegments(string file)
+    {
+        var samples = await Task.Run(() => LocalAudio.Decode16k(file));
+        return samples.Length == 0 ? new() : await Local.TranscribeSegments(samples, "", !Settings.Current.AutoLanguage);
+    }
+
+    /**
+     * The words of [file], with times: Whisper with a time for every word from Groq or OpenAI's whisper-1 (its newer
+     * models don't give word times), in the order of [Order], or the on-device model's segments (no word times, so
+     * each segment's time is shared out over its words). A refused key, an account out of credit, no internet or a
+     * service that's down moves on to the next one, and last to the on-device model if it's downloaded.
+     */
+    private static async Task<(List<NoteMedia.Segment>, List<NoteMedia.Word>, double)> CloudTranscribe(Settings s, string file, string? via)
+    {
+        var choices = Order(s, via);
+        if (choices is ["LOCAL"])
+        {
+            if (!ModelManager.IsReady) throw new IOException("Download the on-device model in Settings, or add a Groq key, to transcribe recordings");
+            return FromLocal(await LocalSegments(file));
+        }
         var groq = Catalog.Stt.First(o => o.Id == "GROQ");
-        var openai = Catalog.Stt.First(o => o.Id == "OPENAI");
         var groqModel = s.SttModel(groq).StartsWith("whisper") ? s.SttModel(groq) : groq.Model;
-        var order = new[] { (groq, groqModel), (openai, "whisper-1") }.Where(c => s.Key(c.Item1.Service).Length > 0).ToList();
-        if (order.Count == 0) throw new IOException("Add a Groq key in Settings to transcribe recordings");
+        var order = choices.Select(id => (Catalog.SttById(id), id == "GROQ" ? groqModel : "whisper-1")).ToList();
+        if (order.Count == 0)
+            throw new IOException(s.ImportStt is "OPENAI" ? "Add a key for OpenAI in Settings, or pick another service for voice notes and chats"
+                : "Add a Groq key in Settings to transcribe recordings");
         var bytes = await File.ReadAllBytesAsync(file);
         Exception? last = null;
+        HttpFail? limit = null;
+        var refused = new List<string>();
         foreach (var (c, model) in order)
         {
-            try { return Parse(await Send(c.BaseUrl, s.Key(c.Service), model, bytes, Path.GetFileName(file), !s.AutoLanguage)); }
-            catch (Exception e) { last = e; }
+            try
+            {
+                var got = Parse(await Send(c.BaseUrl, s.Key(c.Service), model, bytes, Path.GetFileName(file), !s.AutoLanguage));
+                KeyTrouble = refused.Count == 0 ? null : $"{string.Join(" and ", refused)} key refused, used {c.Label}";
+                return got;
+            }
+            catch (HttpFail e) when (e.Code == 429) { if (limit == null) limit = e; else last = e; }
+            catch (Exception e)
+            {
+                last = e;
+                if (e is HttpFail { Code: 401 or 402 or 403 }) refused.Add(c.Label);
+            }
         }
+        // Groq's limit counts for more than why the other service failed: waiting it out will work. The card still
+        // says why the backup didn't take over (an OpenAI key with no credit, say), so it isn't a silent wait.
+        if (limit != null)
+        {
+            if (refused.Count > 0) KeyTrouble = $"{string.Join(" and ", refused)} key refused";
+            else if (last != null) KeyTrouble = "backup failed: " + (last.Message.Length > 80 ? last.Message[..80] : last.Message);
+            throw limit;
+        }
+        // Every key failed: the on-device model, if it's downloaded.
+        if (ModelManager.IsReady)
+        {
+            List<(double, double, string)> segs;
+            try { segs = await LocalSegments(file); }
+            catch (Exception e) { throw last ?? e; }
+            KeyTrouble = refused.Count > 0 ? $"{string.Join(" and ", refused)} key refused, used the on-device model" : null;
+            return FromLocal(segs);
+        }
+        if (refused.Count == order.Count) KeyTrouble = $"{string.Join(" and ", refused)} key refused";
         throw last ?? new IOException("Couldn't transcribe it");
+    }
+
+    private static (List<NoteMedia.Segment>, List<NoteMedia.Word>, double) FromLocal(List<(double Start, double End, string Text)> segs)
+    {
+        var list = segs.Where(g => g.Text.Trim().Length > 0).Select(g => new NoteMedia.Segment(g.Start, g.End, g.Text)).ToList();
+        return (list, new List<NoteMedia.Word>(), list.Count > 0 ? list[^1].End : 0);
+    }
+
+    /** A transcription service said no: its HTTP code, and how long it asked to wait (429) if it said. */
+    public sealed class HttpFail : IOException
+    {
+        public int Code { get; }
+        public double? RetryAfter { get; }
+        public HttpFail(int code, string message, double? retryAfter) : base(message) { Code = code; RetryAfter = retryAfter; }
     }
 
     private static async Task<JsonNode> Send(string baseUrl, string key, string model, byte[] audio, string name, bool english)
@@ -222,7 +617,15 @@ public static class NoteImport
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         using var res = await Net.Http.SendAsync(req, cts.Token);
         var body = await res.Content.ReadAsStringAsync(cts.Token);
-        if (!res.IsSuccessStatusCode) throw new IOException($"HTTP {(int)res.StatusCode}: {Net.ErrorMessage(body)}");
+        if (!res.IsSuccessStatusCode)
+        {
+            double? wait = res.Headers.RetryAfter?.Delta?.TotalSeconds
+                ?? (res.Headers.RetryAfter?.Date is { } d ? (d - DateTimeOffset.UtcNow).TotalSeconds : null);
+            var code = (int)res.StatusCode;
+            // OpenAI says 429 for an account out of credit too; waiting won't fix that, so it's treated like a refused key.
+            if (code == 429 && (body.Contains("insufficient_quota") || body.Contains("exceeded your current quota"))) code = 402;
+            throw new HttpFail(code, $"HTTP {(int)res.StatusCode}: {Net.ErrorMessage(body)}", wait);
+        }
         return JsonNode.Parse(body) ?? throw new IOException("Empty response");
     }
 

@@ -122,6 +122,7 @@ public sealed class App : Application
 
         _ = CheckForUpdatesLoop();
         _ = Sync.Run(); // no-op unless sync is on
+        NoteImport.ResumeChats(Settings.Current); // WhatsApp chats that were transcribing when Tokalot closed
     }
 
     /** A Start menu entry, so Tokalot can be found by searching "Tokalot" (the silent installer skips it). */

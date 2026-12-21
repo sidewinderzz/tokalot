@@ -77,7 +77,8 @@
             </intent-filter>
         </activity>
 
-        <!-- "Tokalot" in the share sheet: voice notes (WhatsApp's, say) and text become notes. -->
+        <!-- "Tokalot" in the share sheet: voice notes (WhatsApp's, say) and text become notes, and a chat from
+             WhatsApp's Export chat (a .zip, or a .txt without media) becomes one note with its voice messages transcribed. -->
         <activity
             android:name=".ShareActivity"
             android:exported="true"
@@ -90,6 +91,8 @@
                 <data android:mimeType="audio/*" />
                 <data android:mimeType="application/ogg" />
                 <data android:mimeType="text/plain" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/x-zip-compressed" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND_MULTIPLE" />

@@ -10,7 +10,7 @@
     <RootNamespace>Tokalot.Desktop</RootNamespace>
     <Product>Tokalot</Product>
     <Company>sidewinderzz</Company>
-    <Version>0.30.0</Version>
+    <Version>0.33.0</Version>
     <!-- linux-x64 unless another one is asked for (-r linux-arm64; -r win-x64 runs the screenshot mode on Windows). -->
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">linux-x64</RuntimeIdentifier>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
@@ -31,6 +31,9 @@
     <!-- Offline speech recognition (whisper.cpp), the same engine as the Windows and Android apps. -->
     <PackageReference Include="Whisper.net" Version="1.9.1" />
     <PackageReference Include="Whisper.net.Runtime" Version="1.9.1" />
+    <!-- Opus decoding (WhatsApp voice messages) for the on-device model, on every OS. -->
+    <PackageReference Include="Concentus" Version="2.2.2" />
+    <PackageReference Include="Concentus.Oggfile" Version="1.0.7" />
   </ItemGroup>
 
   <!-- The platform-neutral core is shared with the Windows app, not copied. -->
@@ -42,6 +45,7 @@
     <Compile Include="..\..\windows\Tokalot.Desktop\Core\Flac.cs" Link="Core\Flac.cs" />
     <Compile Include="..\..\windows\Tokalot.Desktop\Core\History.cs" Link="Core\History.cs" />
     <Compile Include="..\..\windows\Tokalot.Desktop\Core\LiveStt.cs" Link="Core\LiveStt.cs" />
+    <Compile Include="..\..\windows\Tokalot.Desktop\Core\LocalAudio.cs" Link="Core\LocalAudio.cs" />
     <Compile Include="..\..\windows\Tokalot.Desktop\Core\LocalWhisper.cs" Link="Core\LocalWhisper.cs" />
     <Compile Include="..\..\windows\Tokalot.Desktop\Core\Mics.cs" Link="Core\Mics.cs" />
     <Compile Include="..\..\windows\Tokalot.Desktop\Core\Net.cs" Link="Core\Net.cs" />
@@ -55,6 +59,7 @@
     <Compile Include="..\..\windows\Tokalot.Desktop\Core\AutoModels.cs" Link="Core\AutoModels.cs" />
     <Compile Include="..\..\windows\Tokalot.Desktop\Core\Sync.cs" Link="Core\Sync.cs" />
     <Compile Include="..\..\windows\Tokalot.Desktop\Core\TextTools.cs" Link="Core\TextTools.cs" />
+    <Compile Include="..\..\windows\Tokalot.Desktop\Core\WhatsAppChat.cs" Link="Core\WhatsAppChat.cs" />
     <Compile Include="..\..\windows\Tokalot.Desktop\Core\Tones.cs" Link="Core\Tones.cs" />
   </ItemGroup>
 

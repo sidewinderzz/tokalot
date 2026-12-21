@@ -85,9 +85,9 @@ public static class Notes
 
     /**
      * Saves a new note with [id] (a recording's, so its folder in NoteImport stays with it), or a new id if 0 or taken.
-     * [time]: when it was said, if not now (a dictation saved to Notes keeps its own).
+     * [time]: when it was said, if not now (a dictation saved to Notes keeps its own). [home]: it sits on Home (shared in).
      */
-    public static Note Add(string text, long id, long time = 0)
+    public static Note Add(string text, long id, long time = 0, bool home = false)
     {
         lock (Gate)
         {
@@ -95,7 +95,7 @@ public static class Notes
             var now = DateTimeOffset.Now.ToUnixTimeMilliseconds();
             // Two notes in the same millisecond still get their own ids.
             if (id <= 0 || l.Any(n => n.Id == id)) id = Math.Max(now, l.Count > 0 ? l.Max(n => n.Id) + 1 : now);
-            var note = new Note { Id = id, Time = time > 0 ? time : now, Text = text };
+            var note = new Note { Id = id, Time = time > 0 ? time : now, Text = text, Home = home };
             l.Insert(0, note);
             Save();
             Sync.Queue();
@@ -115,6 +115,19 @@ public static class Notes
             Save();
         }
         Sync.Queue();
+    }
+
+    /** Replaces note [id]'s text (a WhatsApp chat as its voice messages are transcribed). Syncs. */
+    public static void SetText(long id, string text)
+    {
+        lock (Gate)
+        {
+            var n = Load().FirstOrDefault(x => x.Id == id);
+            if (n == null || n.Text == text) return;
+            n.Text = text;
+            Save();
+            Sync.Queue();
+        }
     }
 
     /** Moves note [id] to Home ([home] true) or files it on the Notes page. Syncs. */

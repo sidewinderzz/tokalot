@@ -8,7 +8,8 @@ import android.widget.Toast
 
 /**
  * The "Tokalot" entry in Android's share sheet, and "Listen in Tokalot" (read aloud, see [Listen]). A shared voice note (or any recording) is copied in and
- * transcribed; shared text is saved as it is. Both land on Home with the dictations (Move to Notes files one), and
+ * transcribed; shared text is saved as it is; a chat from WhatsApp's Export chat becomes one note with its voice
+ * messages transcribed. Both land on Home with the dictations (Move to Notes files one), and
  * the app opens there. Sharing turns voice notes on if they were off. Shows nothing of its own.
  */
 class ShareActivity : Activity() {
@@ -55,6 +56,13 @@ class ShareActivity : Activity() {
         var saved = 0
         for (u in uris) {
             val mime = contentResolver.getType(u) ?: i.type
+            val name = displayName(u)
+            // WhatsApp's Export chat: a .zip with the chat and its media, or the chat's .txt alone.
+            if (mime == "text/plain" || mime?.contains("zip") == true || name?.endsWith(".zip", true) == true || name?.endsWith(".txt", true) == true) {
+                val subject = i.getStringExtra(Intent.EXTRA_SUBJECT)?.takeIf { it.contains("WhatsApp", true) }
+                if (NoteImport.addChat(this, u, name?.takeIf { it.contains("WhatsApp", true) } ?: subject ?: name)) saved++
+                continue
+            }
             if (mime != null && !mime.startsWith("audio/") && mime != "application/ogg") continue
             // Text shared with a recording (WhatsApp adds its own line) stays with that recording, not a note of its own.
             if (NoteImport.addAudio(this, u, mime, source, text.ifEmpty { null })) saved++

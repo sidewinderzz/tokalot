@@ -224,6 +224,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         AutoModels.refreshSoon(prefs)
+        NoteImport.resumeChats(this) // WhatsApp chats that were transcribing when the app was closed
         History.onChange = { if (onHomeList()) render() }
         AppMic.onChange = { if (!isDestroyed && onHomeList()) render() }
         Notes.onChange = { refreshNotes() }
@@ -745,7 +746,16 @@ class MainActivity : Activity() {
         content.addView(screen)
         if (pendingDelete != null) content.addView(undoBar())
         val sv = scrollOf(screen)
-        if (prevScroll > 0 && sv != null) sv.post { sv.scrollTo(0, prevScroll) }
+        // Scrolled back before the first frame is drawn (after layout, so the ScrollView knows how far it can go). A
+        // post{} ran after that frame, so a redraw while scrolled down (each voice message of a chat coming back)
+        // flashed the top of the screen for a frame.
+        if (prevScroll > 0 && sv != null) sv.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                if (sv.viewTreeObserver.isAlive) sv.viewTreeObserver.removeOnPreDrawListener(this)
+                sv.scrollTo(0, prevScroll)
+                return true
+            }
+        })
     }
 
     /** A screen's scrolling part: the screen itself, or the first child of one with a pinned bar (the welcome). */
@@ -1226,6 +1236,9 @@ class MainActivity : Activity() {
         // Shared voice notes still being transcribed (or that failed) wait at the top.
         val waiting = NoteImport.waiting(this).filter { it.home }
         if (waiting.isNotEmpty() && q.isEmpty()) box.addView(waitingCard(waiting), lp().margins(this, t = 16))
+        // WhatsApp chats whose voice messages are waiting for a choice, transcribing or stopped.
+        val jobs = NoteImport.voiceJobs(this)
+        if (jobs.isNotEmpty() && q.isEmpty()) box.addView(voiceCard(jobs), lp().margins(this, t = 16))
         val shared = Notes.all(this).filter { it.home && it.id != pendingDelete }.map { HomeItem(it.time, note = it, info = NoteImport.info(this, it.id)) }
         val all = (History.all(this).map { HomeItem(it.time, entry = it) } + shared).sortedByDescending { it.time }
         val list = if (q.isEmpty()) all else all.filter { item ->

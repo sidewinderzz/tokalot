@@ -2,6 +2,24 @@
 
 **Mac testers wanted:** if you try it, please comment on the ["Mac testers wanted" issue](https://github.com/sidewinderzz/tokalot/issues/6), even if everything works.
 
+## New in 0.29.0
+
+- WhatsApp chats and recordings added to Notes can be transcribed on this computer with the on-device model: free, private, no daily limit. A big chat's card has an "On this computer" button, and it downloads the model first if needed. WhatsApp's Opus voice messages and WAV are read directly; other formats need ffmpeg installed.
+- Settings › Speech › Voice notes and WhatsApp chats: pick the service for them. Pick OpenAI or On-device to keep your free Groq allowance for dictation; Groq is then never used for them.
+- If a key is refused or out of credit, or there's no internet, the next key and then the on-device model take over, and the card says which key failed. An OpenAI account with no credit no longer looks like a limit to wait out.
+- The buttons on the WhatsApp card wrap onto a second line in a narrow window.
+
+## New in 0.28.0
+
+- Big WhatsApp chats: the chat shows on Home right away, and its voice messages fill in as they're transcribed, with a card that shows how many are done.
+- A chat with more than 2 hours of voice messages asks first. It says how much audio there is, about how long a free Groq key would take, and what a paid Groq plan or an OpenAI API key would cost for that chat. Pick "Use my free key", add a paid key, or leave the voice messages out.
+- At Groq's limit, transcribing pauses and carries on by itself at the time Groq gives, even after Tokalot is restarted. Without internet it tries again each minute. Stop is always there.
+
+## New in 0.27.0
+
+- WhatsApp chats: export a chat on your phone (in the chat, ⋮ › More › Export chat), get the .zip or .txt onto this computer and drag it onto Tokalot, or use Add a recording or chat on Notes. It becomes one note on Home, a line per message with a heading for each day, and every voice message is transcribed where it was sent. A long chat shows how many voice messages are done, and Try again picks up where it stopped.
+- Single messages: right-click a message in WhatsApp, pick Copy, click Tokalot and press ⌘V. Copied messages are tidied into "Sam, 3:45 PM: hi" lines. Text, a chat export or a saved voice message dropped anywhere on the window lands on Home too.
+
 ## New in 0.26.0
 
 - AI models now keep themselves current. Once a day Tokalot asks each service you have a key for which models it has, and uses the newest of the right kind: OpenAI's newest transcribe model (gpt-transcribe now) and newest Luna for cleanup, Claude's newest Haiku, Google's newest Flash-Lite. If a service ever says a model is gone, Tokalot checks right away and tries again with the new one, so dictation doesn't stop working when a model is retired.
