@@ -1,5 +1,12 @@
 **Beta.** This is the first Linux build of Tokalot. It is a port of the Windows app with the same pages, settings and dictation pipeline.
 
+## New in 0.33.0
+
+- WhatsApp chats and recordings added to Notes can be transcribed on this computer with the on-device model: free, private, no daily limit. A big chat's card has an "On this computer" button, and it downloads the model first if needed. WhatsApp's Opus voice messages and WAV are read directly; other formats need ffmpeg installed.
+- Settings › Speech › Voice notes and WhatsApp chats: pick the service for them. Pick OpenAI or On-device to keep your free Groq allowance for dictation; Groq is then never used for them.
+- If a key is refused or out of credit, or there's no internet, the next key and then the on-device model take over, and the card says which key failed. An OpenAI account with no credit no longer looks like a limit to wait out.
+- The buttons on the WhatsApp card wrap onto a second line in a narrow window.
+
 ## New in 0.32.0
 
 - Big WhatsApp chats: the chat shows on Home right away, and its voice messages fill in as they're transcribed, with a card that shows how many are done.

@@ -1152,8 +1152,7 @@ public sealed class MainWindow : Window
     {
         foreach (var j in NoteImport.VoiceJobs())
         {
-            var groq = S.Key(Catalog.Stt.First(o => o.Id == "GROQ").Service).Length > 0;
-            var openai = S.Key(Catalog.Stt.First(o => o.Id == "OPENAI").Service).Length > 0;
+            var (groq, openai) = NoteImport.CloudKeys(S);
             var buttons = new List<UIElement>();
             void Add(string label, Action a, bool filled = false)
             {
@@ -1167,8 +1166,11 @@ public sealed class MainWindow : Window
             {
                 head = "Transcribe the voice messages in " + j.Name + "?";
                 body = NoteImport.Advice(S, j);
-                if (!groq && !openai) Add("Add a key", () => OpenSettingsAt(KeysPage), filled: true);
-                else Add(groq && !openai ? "Use my free key" : "Transcribe them", () => NoteImport.ChooseVoice(S, j.Id, true), filled: true);
+                // The service picked in Settings decides which way is the main (filled) button.
+                var computerFirst = (S.ImportStt is { Length: > 0 } imp ? imp : S.Stt) == "LOCAL" || (!groq && !openai);
+                if (!groq && !openai) Add("Add a key", () => OpenSettingsAt(KeysPage));
+                else Add(groq && !openai ? "Use my free key" : "Use my key", () => NoteImport.ChooseVoice(S, j.Id, true, "cloud"), filled: !computerFirst);
+                Add("On this computer", () => NoteImport.ChooseVoice(S, j.Id, true, "local"), filled: computerFirst);
                 if (groq && !openai) Add("Add a paid key", () => OpenSettingsAt(KeysPage));
                 Add("Leave them out", () => NoteImport.ChooseVoice(S, j.Id, false));
             }
@@ -1189,8 +1191,16 @@ public sealed class MainWindow : Window
             col.Children.Add(Spaced(Ui.Card(Ui.Stack(
                 Ui.Text(head, 15.5, bold: true),
                 Spaced(Ui.Text(body, 13.5, color), 0, 2, 0, 10),
-                Ui.Row(buttons.ToArray())), 20), 0, 0, 0, 16));
+                Wrap(buttons)), 20), 0, 0, 0, 16));
         }
+    }
+
+    /** Buttons side by side that wrap onto a second line when the window is narrow. */
+    private static WrapPanel Wrap(List<UIElement> buttons)
+    {
+        var w = new WrapPanel();
+        foreach (var b in buttons) { if (b is FrameworkElement fe) fe.Margin = new Thickness(0, 0, 8, 6); w.Children.Add(b); }
+        return w;
     }
 
     // ---------- Notes (beta) ----------
@@ -2593,7 +2603,7 @@ public sealed class MainWindow : Window
     {
         (SetupCategory, new[] { "Setup" }),
         (PrivacyPage, new[] { "Privacy" }),
-        (SpeechCategory, new[] { "Speech to text", "Offline model", "AI cleanup", "Speed and bad signal", "API keys" }),
+        (SpeechCategory, new[] { "Speech to text", "Voice notes and WhatsApp chats", "Offline model", "AI cleanup", "Speed and bad signal", "API keys" }),
         (NotesPage, new[] { "Notes" }),
         ("Recording", new[] { "Recording", "Microphone", "Recording indicator" }),
         ("Appearance", new[] { "Appearance" }),
@@ -3236,6 +3246,21 @@ public sealed class MainWindow : Window
             return (UIElement)Ui.Choice(o.Label, o.Note + (needsKey ? " Needs a key." : ""), S.Stt == o.Id, () => { S.Stt = o.Id; S.Save(); Render(); });
         }).ToArray()));
         if (S.Stt != "LOCAL") col.Children.Add(ModelField(S.SttModelPinned(S.SttOption), S.SttModel(S.SttOption), v => { S.SttModels[S.Stt] = v.Trim(); SaveSoon(); }));
+
+        // --- Voice notes and chats: their own service, so a long chat can't use up Groq's free allowance for dictation.
+        Section(col, "Voice notes and WhatsApp chats");
+        col.Children.Add(Ui.List(new (string Id, string Label, string Note)[]
+        {
+            ("", "Same as dictation", "Same as above, with your other keys and then the on-device model as backup."),
+            ("OPENAI", "OpenAI", "Groq is kept for dictation and never used here. Falls back to the on-device model."),
+            ("LOCAL", "On-device", "On this PC only. Free, private, no limits, slower."),
+            ("GROQ", "Groq Whisper", "Groq first, then OpenAI, then the on-device model."),
+        }.Select(o =>
+        {
+            var service = o.Id is "" or "LOCAL" ? null : Catalog.SttById(o.Id).Service;
+            var needsKey = service != null && S.Key(service).Length == 0;
+            return (UIElement)Ui.Choice(o.Label, o.Note + (needsKey ? " Needs a key." : ""), S.ImportStt == o.Id, () => { S.ImportStt = o.Id; S.Save(); Render(); });
+        }).ToArray()));
 
         // --- Offline model
         Section(col, "Offline model");
