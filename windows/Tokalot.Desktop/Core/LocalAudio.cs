@@ -53,7 +53,7 @@ public static class LocalAudio
             if (id == "fmt ")
             {
                 var fmt = br.ReadBytes(size);
-                channels = Math.Max(1, BitConverter.ToInt16(fmt, 2));
+                channels = Math.Max(1, (int)BitConverter.ToInt16(fmt, 2));
                 rate = BitConverter.ToInt32(fmt, 4);
                 bits = BitConverter.ToInt16(fmt, 14);
             }

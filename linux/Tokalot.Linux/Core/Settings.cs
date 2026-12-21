@@ -70,6 +70,11 @@ public static class Paths
 public sealed class Settings
 {
     public string Stt { get; set; } = "GROQ";
+    /**
+     * The service for recordings and WhatsApp chats brought into Notes ("" = the same as Stt). Picking one other than
+     * Groq keeps Groq's free allowance for dictation: Groq is then never used for them. Kept on this computer.
+     */
+    public string ImportStt { get; set; } = "";
     public string Cleanup { get; set; } = "GROQ";
     public Dictionary<string, string> SttModels { get; set; } = new();
     public Dictionary<string, string> CleanupModels { get; set; } = new();
