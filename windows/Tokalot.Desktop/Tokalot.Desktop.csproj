@@ -16,7 +16,7 @@
     <Product>Tokalot</Product>
     <Company>sidewinderzz</Company>
     <!-- Bump this to release a new desktop version (CI publishes desktop-v<Version>). -->
-    <Version>1.36.0</Version>
+    <Version>1.37.0</Version>
     <!-- win-x64 unless another one is asked for (-r win-arm64 for Windows on ARM). -->
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
@@ -28,6 +28,9 @@
     <!-- Offline speech recognition (whisper.cpp), the same engine as the Android app. -->
     <PackageReference Include="Whisper.net" Version="1.9.1" />
     <PackageReference Include="Whisper.net.Runtime" Version="1.9.1" />
+    <!-- Opus decoding (WhatsApp voice messages) for the on-device model, on every OS. -->
+    <PackageReference Include="Concentus" Version="2.2.2" />
+    <PackageReference Include="Concentus.Oggfile" Version="1.0.7" />
     <!-- Installer and auto-updates from GitHub Releases. -->
     <PackageReference Include="Velopack" Version="1.2.161" />
     <!-- Encrypts API keys with the Windows user account (DPAPI). -->

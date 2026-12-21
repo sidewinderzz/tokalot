@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
@@ -125,6 +126,14 @@ public sealed class LocalWhisper : IDisposable
 
     public async Task<string> Transcribe(float[] samples, string hint, bool english, CancellationToken ct = default)
     {
+        var sb = new StringBuilder();
+        foreach (var seg in await TranscribeSegments(samples, hint, english, ct)) sb.Append(seg.Text);
+        return sb.ToString();
+    }
+
+    /** The same, as Whisper's timed segments (start and end in seconds), for recordings brought in as notes. */
+    public async Task<List<(double Start, double End, string Text)>> TranscribeSegments(float[] samples, string hint, bool english, CancellationToken ct = default)
+    {
         await gate.WaitAsync(ct);
         try
         {
@@ -155,9 +164,9 @@ public sealed class LocalWhisper : IDisposable
             builder = english ? builder.WithLanguage("en") : builder.WithLanguageDetection();
             if (!string.IsNullOrWhiteSpace(hint)) builder = builder.WithPrompt(hint);
             await using var processor = builder.Build();
-            var sb = new StringBuilder();
-            await foreach (var seg in processor.ProcessAsync(Loudness.ForSpeech(samples), ct)) sb.Append(seg.Text);
-            return sb.ToString();
+            var list = new List<(double, double, string)>();
+            await foreach (var seg in processor.ProcessAsync(Loudness.ForSpeech(samples), ct)) list.Add((seg.Start.TotalSeconds, seg.End.TotalSeconds, seg.Text));
+            return list;
         }
         finally
         {

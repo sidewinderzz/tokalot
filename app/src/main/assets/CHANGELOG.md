@@ -6,6 +6,13 @@ the text of each GitHub release. Add a "## <versionName>" section, newest first,
 versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per change.
 -->
 
+## 1.97 · 2026-12-21
+- WhatsApp chats and shared voice notes can be transcribed on the phone with the on-device model: free, private, no daily limit. A big chat's card has an "On this phone" button, and it downloads the model first if it isn't on the phone yet.
+- Settings › Speech & AI › Voice notes and WhatsApp chats: pick the service for them. Pick OpenAI or On-device to keep your free Groq allowance for dictation; Groq is then never used for them.
+- If a key is refused or out of credit, or there's no internet, the next key and then the on-device model take over, and the card says which key failed. An OpenAI account with no credit no longer looks like a limit to wait out.
+- The buttons on the WhatsApp card wrap onto a second line instead of running off the screen.
+- The screen no longer flashes each time a voice message comes back while you're scrolled down.
+
 ## 1.96 · 2026-12-19
 - Big WhatsApp chats: the chat shows on Home right away, and its voice messages fill in as they're transcribed, with a card that shows how many are done.
 - A chat with more than 2 hours of voice messages asks first. It says how much audio there is, about how long a free Groq key would take, and what a paid Groq plan or an OpenAI API key would cost for that chat. Pick "Use my free key", add a paid key, or leave the voice messages out.

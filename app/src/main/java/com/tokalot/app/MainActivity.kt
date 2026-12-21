@@ -746,7 +746,16 @@ class MainActivity : Activity() {
         content.addView(screen)
         if (pendingDelete != null) content.addView(undoBar())
         val sv = scrollOf(screen)
-        if (prevScroll > 0 && sv != null) sv.post { sv.scrollTo(0, prevScroll) }
+        // Scrolled back before the first frame is drawn (after layout, so the ScrollView knows how far it can go). A
+        // post{} ran after that frame, so a redraw while scrolled down (each voice message of a chat coming back)
+        // flashed the top of the screen for a frame.
+        if (prevScroll > 0 && sv != null) sv.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                if (sv.viewTreeObserver.isAlive) sv.viewTreeObserver.removeOnPreDrawListener(this)
+                sv.scrollTo(0, prevScroll)
+                return true
+            }
+        })
     }
 
     /** A screen's scrolling part: the screen itself, or the first child of one with a pinned bar (the welcome). */
