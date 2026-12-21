@@ -481,23 +481,33 @@ internal fun MainActivity.voiceCard(jobs: List<NoteImport.Info>): View {
                 box.addView(text("Transcribe the voice messages in $name?", 16f, bold = true))
                 box.addView(text(NoteImport.advice(this, prefs, j), 14f, C.SUB), lp().margins(this, t = 2))
                 // The Speech to text choice in Settings decides which way is the main (filled) button.
-                val phoneFirst = (prefs.importStt ?: prefs.stt) == SttChoice.LOCAL || (!groq && !openai)
+                val phoneFirst = prefs.importStt == SttChoice.LOCAL || (!groq && !openai)
                 add("Leave them out") { NoteImport.chooseVoice(this, j.id, false) }
                 if (groq && !openai) add("Add a paid key") { openSettings(SettingsScreen.KEYS) }
-                if (!groq && !openai) add("Add a key") { openSettings(SettingsScreen.KEYS) }
+                if (!groq && !openai) add("Add an OpenAI key") { openSettings(SettingsScreen.KEYS) }
                 else add(if (groq && !openai) "Use my free key" else "Use my key", filled = !phoneFirst) { NoteImport.chooseVoice(this, j.id, true, "cloud") }
                 add("On this phone", filled = phoneFirst) { NoteImport.chooseVoice(this, j.id, true, "local") }
             }
             "failed" -> {
                 box.addView(text(name, 16f, bold = true))
                 box.addView(text(NoteImport.voiceStatus(j) + ". Stopped: " + j.error.ifEmpty { "unknown error" }, 14f, C.SUB), lp().margins(this, t = 2))
-                add("Leave the rest out") { NoteImport.chooseVoice(this, j.id, false) }
                 add("Try again", filled = true) { NoteImport.chooseVoice(this, j.id, true) }
+                add("Imports") { openSettings(SettingsScreen.IMPORTS) }
+            }
+            "paused" -> {
+                box.addView(text(name, 16f, bold = true))
+                box.addView(text(NoteImport.voiceStatus(j), 14f, C.SUB), lp().margins(this, t = 2))
+                add("Resume", filled = true) { NoteImport.chooseVoice(this, j.id, true) }
+                add("Imports") { openSettings(SettingsScreen.IMPORTS) }
             }
             else -> {
                 box.addView(text(name, 16f, bold = true))
                 box.addView(text(NoteImport.voiceStatus(j) + if (NoteImport.isRunning(j.id)) "" else " · starting…", 14f, C.SUB), lp().margins(this, t = 2))
-                add("Stop") { NoteImport.chooseVoice(this, j.id, false) }
+                add("Pause") { NoteImport.pauseVoice(this, j.id) }
+                // Waiting out Groq's limit: carry on with the on-device model instead, right now.
+                if (j.o.optString("waitWhy") == "limit" && j.o.optLong("resumeAt", 0) > System.currentTimeMillis())
+                    add("Use this phone now", filled = true) { NoteImport.setVia(this, j.id, "local") }
+                add("Imports") { openSettings(SettingsScreen.IMPORTS) }
             }
         }
         box.addView(buttons, lp().margins(this, t = 8))
@@ -937,6 +947,7 @@ class SettingsScreen(private val a: MainActivity) {
         const val DATA = "Sync & backup"
         const val NOTES = "Notes"
         const val STORAGE = "Storage & stats"
+        const val IMPORTS = "Imports"
         private const val SECTION = "section:"
 
         /**
@@ -949,6 +960,7 @@ class SettingsScreen(private val a: MainActivity) {
             KEYBOARD to listOf("Keyboard"),
             SPEECH to listOf("Speech to text", "Voice notes and WhatsApp chats", "On-device model", "AI cleanup", "Speed and bad signal", "API keys"),
             NOTES to listOf("Notes"),
+            IMPORTS to listOf("Imports"),
             RECORDING to listOf("Recording", "Microphone"),
             SHORTCUTS to listOf("Shortcuts"),
             "Appearance" to listOf("Appearance"),
@@ -965,7 +977,7 @@ class SettingsScreen(private val a: MainActivity) {
             null to listOf(SETUP),
             "Dictation" to listOf(SPEECH, RECORDING, SHORTCUTS),
             "Keyboard" to listOf(KEYBOARD),
-            "Notes" to listOf(NOTES),
+            "Notes" to listOf(NOTES, IMPORTS),
             "App" to listOf(PRIVACY, "Appearance", DATA, STORAGE, "About"),
         )
 
@@ -1465,6 +1477,10 @@ class SettingsScreen(private val a: MainActivity) {
         }
         if (actions.isNotEmpty()) col.addView(sc)
 
+        // --- Imports: every WhatsApp chat and big recording, how far it got, and what transcribes it
+        section(col, "Imports")
+        importsSection(col)
+
         // --- Notes: the voice notes beta, and the defaults every note starts with (each note's ⋮ menu can change them)
         section(col, "Notes")
         groupLabel(col, "Voice notes", top = 0)
@@ -1573,15 +1589,15 @@ class SettingsScreen(private val a: MainActivity) {
         section(col, "Voice notes and WhatsApp chats")
         val imp = card()
         val impChoices = listOf<Pair<SttChoice?, String>>(
-            null to "Same as above, with your other keys and then the on-device model as backup.",
-            SttChoice.OPENAI to "Groq is kept for dictation and never used here. Falls back to the on-device model.",
+            null to "OpenAI if you have a key, otherwise this phone. Never Groq, so a big chat can't use up the free allowance you dictate with.",
+            SttChoice.OPENAI to "Your OpenAI key, with this phone as backup. Never Groq.",
             SttChoice.LOCAL to "On this phone only. Free, private, no limits, slower: best while charging.",
-            SttChoice.GROQ to "Groq first, then OpenAI, then the on-device model.",
+            SttChoice.GROQ to "Groq first, then OpenAI, then this phone. A big chat can use up Groq's free allowance for the day.",
         )
         impChoices.forEachIndexed { i, (c, note) ->
             if (i > 0) imp.addView(divider())
             val needsKey = c?.service != null && prefs.key(c.service).isEmpty()
-            imp.addView(choiceRow(c?.label ?: "Same as dictation", note + if (needsKey) " Needs a key." else "", prefs.importStt == c) {
+            imp.addView(choiceRow(c?.label ?: "Automatic", note + if (needsKey) " Needs a key." else "", prefs.importStt == c) {
                 prefs.importStt = c; render()
             })
         }
@@ -2045,6 +2061,73 @@ class SettingsScreen(private val a: MainActivity) {
     }
 
     /** One page on the main Settings list: its name and what it's set to. Tap to open it. */
+    /**
+     * The Imports page: one card per WhatsApp chat (and recording still being transcribed), with how far it got, what
+     * transcribes it (changeable mid-way: the next voice message uses the new pick), Pause / Resume / Finish the rest,
+     * and Open note to see what's in it. It redraws as voice messages come back.
+     */
+    private fun importsSection(col: LinearLayout) = with(a) {
+        col.addView(text("WhatsApp chats and recordings brought into Tokalot. Pause one, switch what transcribes it, or finish the voice messages one was stopped before.", 14f, C.SUB), lp().margins(this, l = 4, b = 8))
+        val all = NoteImport.imports(this)
+        if (all.isEmpty()) {
+            col.addView(text("Nothing yet. Share a WhatsApp chat export or a voice message to Tokalot and it shows here.", 15f, C.SUB), lp().margins(this, l = 4, t = 4))
+            return@with
+        }
+        val (groq, openai) = NoteImport.cloudKeys(prefs)
+        for (j in all) {
+            val c = card()
+            val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(14), dp(14), dp(12)) }
+            val chat = j.chat != null
+            val name = if (chat) j.o.optString("name").ifEmpty { "WhatsApp chat" } else j.o.optString("title").ifEmpty { "Shared voice note" }
+            box.addView(text(name, 16f, bold = true))
+            val left = if (chat) NoteImport.remaining(j) else 0
+            val state = when {
+                !chat -> if (j.status == "failed") "Stopped: " + j.error.ifEmpty { "unknown error" } else "Transcribing…"
+                j.voiceState == "run" -> NoteImport.voiceStatus(j) + if (NoteImport.isRunning(j.id)) "" else " · starting…"
+                j.voiceState == "paused" -> NoteImport.voiceStatus(j)
+                j.voiceState == "failed" -> NoteImport.voiceStatus(j) + ". Stopped: " + j.error.ifEmpty { "unknown error" }
+                j.voiceState == "ask" -> NoteImport.voiceStatus(j) + " · waiting for you to start it"
+                left > 0 -> NoteImport.voiceStatus(j) + " · stopped, $left not transcribed"
+                else -> "All ${"%,d".format(j.o.optInt("voiceCount", 0))} voice messages transcribed"
+            }
+            box.addView(text(state, 14f, if (j.voiceState == "failed" || j.status == "failed") C.WARN else C.SUB), lp().margins(this, t = 2))
+            if (chat) box.addView(text("About ${NoteImport.hours(j.o.optDouble("voiceSeconds", 0.0))} of voice", 13f, C.SUB), lp().margins(this, t = 2))
+            val finished = chat && left == 0 && j.voiceState !in setOf("run", "ask")
+            if (!finished) {
+                // What transcribes it. Changing it while it runs takes effect at the next voice message.
+                box.addView(text("Transcribe with", 13f, C.SUB, bold = true), lp().margins(this, t = 10))
+                val via = j.o.optString("voiceVia").ifEmpty { null }
+                val chips = FlowRow(this, dp(6))
+                val settingsName = prefs.importStt?.label ?: "Automatic"
+                for ((v, label) in listOf<Pair<String?, String>>(null to "Settings ($settingsName)", "GROQ" to "Groq", "OPENAI" to "OpenAI", "local" to "This phone")) {
+                    val needsKey = (v == "GROQ" && prefs.key(SttChoice.GROQ.service).isEmpty()) || (v == "OPENAI" && !openai)
+                    chips.addView(tagChip(label, selected = via == v) {
+                        if (needsKey) { toast("Add a ${if (v == "GROQ") "Groq" else "OpenAI"} key in Settings › Speech & AI first"); return@tagChip }
+                        NoteImport.setVia(this, j.id, v)
+                        render()
+                    })
+                }
+                box.addView(chips, lp().margins(this, t = 4))
+                if (via == null && !groq && !openai && !ModelManager.isReady(this))
+                    box.addView(text("No key and no on-device model yet: pick This phone to download the model, or add a key.", 13f, C.WARN), lp().margins(this, t = 4))
+            }
+            val buttons = FlowRow(this, dp(8))
+            fun add(label: String, filled: Boolean = false, onClick: () -> Unit) = buttons.addView(pill(label, filled = filled) { onClick(); render() })
+            if (chat) when {
+                j.voiceState == "run" -> add("Pause") { NoteImport.pauseVoice(this, j.id) }
+                j.voiceState == "paused" -> add("Resume", filled = true) { NoteImport.chooseVoice(this, j.id, true) }
+                j.voiceState == "failed" -> add("Try again", filled = true) { NoteImport.chooseVoice(this, j.id, true) }
+                j.voiceState == "ask" -> add("Start", filled = true) { NoteImport.chooseVoice(this, j.id, true) }
+                left > 0 -> add("Finish the rest", filled = true) { NoteImport.chooseVoice(this, j.id, true) }
+            } else if (j.status == "failed") add("Try again", filled = true) { NoteImport.transcribe(this, j.id) }
+            if (chat && left > 0 && j.voiceState in setOf("run", "paused", "failed", "ask")) add("Leave the rest out") { NoteImport.chooseVoice(this, j.id, false) }
+            if (Notes.has(this, j.id)) add("Open note") { openNoteFromSettings(j.id) }
+            if (buttons.childCount > 0) box.addView(buttons, lp().margins(this, t = 10))
+            c.addView(box)
+            col.addView(c, lp().margins(this, b = 10))
+        }
+    }
+
     private fun pageRow(name: String): View = with(a) {
         val (sub, warn) = summary(name)
         val texts = LinearLayout(this).apply {
@@ -2088,6 +2171,17 @@ class SettingsScreen(private val a: MainActivity) {
                 if (prefs.noteSkipSilence) "skip silence" else null,
                 if (prefs.noteSkipUms) "skip ums" else null,
             ).joinToString(" · ")) to false
+            IMPORTS -> {
+                val all = NoteImport.imports(this)
+                val going = all.count { it.voiceState == "run" || it.status == "pending" }
+                val left = all.count { (it.chat != null && NoteImport.remaining(it) > 0 && it.voiceState != "run") || it.status == "failed" }
+                when {
+                    all.isEmpty() -> "WhatsApp chats and big recordings" to false
+                    going > 0 -> "$going transcribing" + (if (left > 0) " · $left not finished" else "") to false
+                    left > 0 -> "$left not finished" to true
+                    else -> "All transcribed" to false
+                }
+            }
             "Appearance" -> when (prefs.theme) { "light" -> "Light"; "dark" -> "Dark"; else -> "Match phone" } to false
             DATA -> (if (prefs.syncUri == null) "Sync off" else if (prefs.syncError != null) "Sync needs attention" else Sync.ago(prefs.syncLast)) to (prefs.syncError != null)
             STORAGE -> {

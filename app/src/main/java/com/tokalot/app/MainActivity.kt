@@ -620,6 +620,14 @@ class MainActivity : Activity() {
     /** Redraws Home or the Notes list after the notes changed, unless a note is open (its player must keep going). */
     fun refreshNotes() {
         if (!inSettings && !inStats && openNote == null && (tab == Tab.NOTES || tab == Tab.HOME)) render()
+        // The Imports page shows how far each chat got, so it follows along too.
+        else if (inSettings && SettingsScreen.page == SettingsScreen.IMPORTS) render()
+    }
+
+    /** Leaves Settings (the Imports page) for note [id]'s own page. */
+    fun openNoteFromSettings(id: Long) {
+        inSettings = false
+        openNote(id)
     }
 
     /** Opens one note on its own page (its player, summary and index), with the words of [find] highlighted. */
