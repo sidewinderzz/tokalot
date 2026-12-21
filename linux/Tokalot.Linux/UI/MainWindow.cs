@@ -226,7 +226,7 @@ public sealed partial class MainWindow : Window
         });
         Sync.Finished += onSync;
         Closed += (_, _) => Sync.Finished -= onSync;
-        onNoteImport = () => Dispatcher.UIThread.Post(() => { if (CurrentPage is Page.Notes or Page.Home) Render(); });
+        onNoteImport = () => Dispatcher.UIThread.Post(() => { if (CurrentPage is Page.Notes or Page.Home || (CurrentPage == Page.Settings && settingsPage == ImportsPage)) Render(); });
         NoteImport.Changed += onNoteImport;
         Closed += (_, _) => NoteImport.Changed -= onNoteImport;
         // Seen before the focused control gets the key (WPF's PreviewKeyDown).
@@ -1169,6 +1169,92 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    /** The line under Imports on the list of Settings pages. */
+    private (string, bool) ImportsSummary()
+    {
+        var all = NoteImport.Imports();
+        var going = all.Count(i => i.VoiceState == "run" || i.Status == "pending");
+        var left = all.Count(i => (i.ChatFile != null && NoteImport.Remaining(i) > 0 && i.VoiceState != "run") || i.Status == "failed");
+        if (all.Count == 0) return ("WhatsApp chats and big recordings", false);
+        if (going > 0) return ($"{going} transcribing" + (left > 0 ? $" · {left} not finished" : ""), false);
+        return left > 0 ? ($"{left} not finished", true) : ("All transcribed", false);
+    }
+
+    /**
+     * The Imports page: one card per WhatsApp chat (and recording still being transcribed), with how far it got, what
+     * transcribes it (changeable mid-way: the next voice message uses the new pick), Pause / Resume / Finish the rest,
+     * and Open note. It redraws as voice messages come back. Same page as the Android app.
+     */
+    private void ImportsSection(StackPanel col)
+    {
+        col.Children.Add(Spaced(Ui.Text("WhatsApp chats and recordings brought into Tokalot. Pause one, switch what transcribes it, or finish the voice messages one was stopped before.", 13.5, C.Sub), 0, 0, 0, 10));
+        var all = NoteImport.Imports();
+        if (all.Count == 0)
+        {
+            col.Children.Add(Ui.Text("Nothing yet. Drop a WhatsApp chat export or a recording on Tokalot and it shows here.", 13.5, C.Sub));
+            return;
+        }
+        var openai = S.Key(Catalog.Stt.First(o => o.Id == "OPENAI").Service).Length > 0;
+        var groqKey = S.Key(Catalog.Stt.First(o => o.Id == "GROQ").Service).Length > 0;
+        foreach (var j in all)
+        {
+            var chat = j.ChatFile != null;
+            var name = j.Name.Length > 0 ? j.Name : chat ? "WhatsApp chat" : j.Title ?? "Recording";
+            var left = chat ? NoteImport.Remaining(j) : 0;
+            var failed = j.VoiceState == "failed" || j.Status == "failed";
+            var state = !chat ? (j.Status == "failed" ? "Stopped: " + (j.Error.Length > 0 ? j.Error : "unknown error") : "Transcribing…")
+                : j.VoiceState == "run" ? NoteImport.VoiceStatus(j) + (NoteImport.IsRunning(j.Id) ? "" : " · starting…")
+                : j.VoiceState == "paused" ? NoteImport.VoiceStatus(j)
+                : j.VoiceState == "failed" ? NoteImport.VoiceStatus(j) + ". Stopped: " + (j.Error.Length > 0 ? j.Error : "unknown error")
+                : j.VoiceState == "ask" ? NoteImport.VoiceStatus(j) + " · waiting for you to start it"
+                : left > 0 ? NoteImport.VoiceStatus(j) + $" · stopped, {left:N0} not transcribed"
+                : $"All {j.VoiceCount:N0} voice messages transcribed";
+            var parts = new List<Control>
+            {
+                Ui.Text(name, 15.5, bold: true),
+                Spaced(Ui.Text(state, 13.5, failed ? C.Warn : C.Sub), 0, 2, 0, 0),
+            };
+            if (chat) parts.Add(Spaced(Ui.Text($"About {NoteImport.Hours(j.VoiceSeconds)} of voice", 13, C.Sub), 0, 2, 0, 0));
+            var finished = chat && left == 0 && j.VoiceState is not ("run" or "ask");
+            if (!finished)
+            {
+                // What transcribes it. Changing it while it runs takes effect at the next voice message.
+                parts.Add(Spaced(Ui.Text("Transcribe with", 13, C.Sub, bold: true), 0, 10, 0, 4));
+                var via = (string?)j.O["voiceVia"];
+                var chips = new WrapPanel();
+                var settingsName = S.ImportStt is { Length: > 0 } pick ? Catalog.SttById(pick).Label : "Automatic";
+                foreach (var (v, label) in new (string?, string)[] { (null, $"Settings ({settingsName})"), ("GROQ", "Groq"), ("OPENAI", "OpenAI"), ("local", "This computer") })
+                {
+                    var needsKey = (v == "GROQ" && !groqKey) || (v == "OPENAI" && !openai);
+                    var chip = TagChip(label, () =>
+                    {
+                        if (needsKey) { Toast($"Add a {(v == "GROQ" ? "Groq" : "OpenAI")} key in Settings › Speech & AI first"); return; }
+                        NoteImport.SetVia(S, j.Id, v);
+                        Render();
+                    }, via == v);
+                    chip.Margin = new Thickness(0, 0, 6, 6);
+                    chips.Children.Add(chip);
+                }
+                parts.Add(chips);
+            }
+            var buttons = new List<Control>();
+            void Add(string label, Action a, bool filled = false) => buttons.Add(Ui.Button(label, () => { a(); Render(); }, filled: filled));
+            if (chat)
+            {
+                if (j.VoiceState == "run") Add("Pause", () => NoteImport.PauseVoice(j.Id));
+                else if (j.VoiceState == "paused") Add("Resume", () => NoteImport.ChooseVoice(S, j.Id, true), filled: true);
+                else if (j.VoiceState == "failed") Add("Try again", () => NoteImport.ChooseVoice(S, j.Id, true), filled: true);
+                else if (j.VoiceState == "ask") Add("Start", () => NoteImport.ChooseVoice(S, j.Id, true), filled: true);
+                else if (left > 0) Add("Finish the rest", () => NoteImport.ChooseVoice(S, j.Id, true), filled: true);
+                if (left > 0 && j.VoiceState is "run" or "paused" or "failed" or "ask") Add("Leave the rest out", () => NoteImport.ChooseVoice(S, j.Id, false));
+            }
+            else if (j.Status == "failed") Add("Try again", () => _ = NoteImport.Transcribe(S, j.Id), filled: true);
+            if (Notes.Has(j.Id)) buttons.Add(Ui.Button("Open note", () => { Go(Page.Notes); OpenNote(j.Id); }));
+            if (buttons.Count > 0) parts.Add(Spaced(Wrap(buttons), 0, 10, 0, 0));
+            col.Children.Add(Spaced(Ui.Card(Ui.Stack(parts.ToArray()), 20), 0, 0, 0, 12));
+        }
+    }
+
     /**
      * WhatsApp chats whose voice messages need something: a big one (over 2 hours of audio) asks first, with what it
      * would take on the person's keys; one being transcribed shows how far it got and any pause; one that stopped says why.
@@ -1192,8 +1278,8 @@ public sealed partial class MainWindow : Window
                 head = "Transcribe the voice messages in " + j.Name + "?";
                 body = NoteImport.Advice(S, j);
                 // The service picked in Settings decides which way is the main (filled) button.
-                var computerFirst = (S.ImportStt is { Length: > 0 } imp ? imp : S.Stt) == "LOCAL" || (!groq && !openai);
-                if (!groq && !openai) Add("Add a key", () => OpenSettingsAt(KeysPage));
+                var computerFirst = S.ImportStt == "LOCAL" || (!groq && !openai);
+                if (!groq && !openai) Add("Add an OpenAI key", () => OpenSettingsAt(KeysPage));
                 else Add(groq && !openai ? "Use my free key" : "Use my key", () => NoteImport.ChooseVoice(S, j.Id, true, "cloud"), filled: !computerFirst);
                 Add("On this computer", () => NoteImport.ChooseVoice(S, j.Id, true, "local"), filled: computerFirst);
                 if (groq && !openai) Add("Add a paid key", () => OpenSettingsAt(KeysPage));
@@ -1205,13 +1291,24 @@ public sealed partial class MainWindow : Window
                 body = NoteImport.VoiceStatus(j) + ". Stopped: " + (j.Error.Length > 0 ? j.Error : "unknown error");
                 color = C.Warn;
                 Add("Try again", () => NoteImport.ChooseVoice(S, j.Id, true), filled: true);
-                Add("Leave the rest out", () => NoteImport.ChooseVoice(S, j.Id, false));
+                Add("Imports", () => OpenSettingsAt(ImportsPage));
+            }
+            else if (j.VoiceState == "paused")
+            {
+                head = j.Name;
+                body = NoteImport.VoiceStatus(j);
+                Add("Resume", () => NoteImport.ChooseVoice(S, j.Id, true), filled: true);
+                Add("Imports", () => OpenSettingsAt(ImportsPage));
             }
             else
             {
                 head = j.Name;
                 body = NoteImport.VoiceStatus(j) + (NoteImport.IsRunning(j.Id) ? "" : " · starting…");
-                Add("Stop", () => NoteImport.ChooseVoice(S, j.Id, false));
+                Add("Pause", () => NoteImport.PauseVoice(j.Id));
+                // Waiting out Groq's limit: carry on with the on-device model instead, right now.
+                if (j.WaitWhy == "limit" && j.ResumeAt is { } until && until > DateTimeOffset.Now)
+                    Add("Use this computer now", () => NoteImport.SetVia(S, j.Id, "local"), filled: true);
+                Add("Imports", () => OpenSettingsAt(ImportsPage));
             }
             col.Children.Add(Spaced(Ui.Card(Ui.Stack(
                 Ui.Text(head, 15.5, bold: true),
@@ -2681,7 +2778,7 @@ public sealed partial class MainWindow : Window
     // ---------- Settings ----------
 
     private const string SetupPage = "Setup", PrivacyPage = "Privacy", SpeechPage = "Speech & AI", KeysPage = "API keys",
-        NotesPage = "Notes", StoragePage = "Storage & stats";
+        NotesPage = "Notes", StoragePage = "Storage & stats", ImportsPage = "Imports";
 
     /** Pages that were folded into another; opening one opens where its settings are now. */
     private static readonly Dictionary<string, string> MovedPages = new() { [KeysPage] = SpeechPage, ["Recordings & usage"] = StoragePage };
@@ -2697,6 +2794,7 @@ public sealed partial class MainWindow : Window
         (PrivacyPage, new[] { "Privacy" }),
         (SpeechPage, new[] { "Speech to text", "Voice notes and WhatsApp chats", "Offline model", "AI cleanup", "Speed and bad signal", "API keys" }),
         (NotesPage, new[] { "Notes" }),
+        (ImportsPage, new[] { "Imports" }),
         ("Recording", new[] { "Recording", "Microphone", "Recording indicator" }),
         ("Appearance", new[] { "Appearance" }),
         ("Sync & backup", new[] { "Sync", "Backup" }),
@@ -2710,7 +2808,7 @@ public sealed partial class MainWindow : Window
     {
         (null, new[] { SetupPage }),
         ("Dictation", new[] { SpeechPage, "Recording", "AI assistants" }),
-        ("Notes", new[] { NotesPage }),
+        ("Notes", new[] { NotesPage, ImportsPage }),
         ("App", new[] { PrivacyPage, "Appearance", "Sync & backup", StoragePage, "About" }),
     };
 
@@ -2949,6 +3047,7 @@ public sealed partial class MainWindow : Window
             SpeechPage => Catalog.Services.Count(v => S.Key(v.Id).Length > 0) is var keys
                 ? ($"{(S.Stt == "LOCAL" ? "On this computer" : S.SttOption.Label)} · cleanup {(S.Cleanup == "OFF" ? "off" : S.CleanupOption.Label)} · {(keys == 0 ? "no API keys yet" : keys == 1 ? "1 key" : $"{keys} keys")}",
                     keys == 0 && S.Stt != "LOCAL") : ("", false),
+            ImportsPage => ImportsSummary(),
             NotesPage => (!S.NotesBeta ? "Off" : string.Join(" · ", new[] { S.NoteAutoSpeed ? "Auto speed" : NoteMedia.SpeedLabel(S.NoteSpeed),
                 S.NoteSkipSilence ? "skip silence" : null, S.NoteSkipUms ? "skip ums" : null }.Where(x => x != null)), false),
             "Recording" => ($"Auto-stop {OnOff(S.AutoStop)} · {(S.PreferHeadset ? "headset mic" : S.MicDevice.Length > 0 ? MicName(S.MicDevice) : "default mic")}", false),
@@ -3262,6 +3361,10 @@ public sealed partial class MainWindow : Window
         col.Children.Add(Spaced(Ui.List(Ui.SettingRow("Show when idle", "A slim bar stays on the edge between dictations. Click it to dictate, drag it to move it. Hidden while an app is full screen.",
             Ui.Switch(S.ShowIdleIndicator, v => { S.ShowIdleIndicator = v; S.Save(); App.Current.Controller?.RefreshIndicator(); }))), 0, 12, 0, 0));
 
+        // --- Imports: every WhatsApp chat and big recording, how far it got, and what transcribes it
+        Section(col, ImportsPage);
+        ImportsSection(col);
+
         // --- Notes: the voice notes beta, and the defaults every note starts with (a note's ⋮ menu can change them)
         Section(col, NotesPage);
         var notesRows = new List<Control>
@@ -3365,10 +3468,10 @@ public sealed partial class MainWindow : Window
         Section(col, "Voice notes and WhatsApp chats");
         col.Children.Add(Ui.List(new (string Id, string Label, string Note)[]
         {
-            ("", "Same as dictation", "Same as above, with your other keys and then the on-device model as backup."),
-            ("OPENAI", "OpenAI", "Groq is kept for dictation and never used here. Falls back to the on-device model."),
+            ("", "Automatic", "OpenAI if you have a key, otherwise this computer. Never Groq, so a big chat can't use up the free allowance you dictate with."),
+            ("OPENAI", "OpenAI", "Your OpenAI key, with this computer as backup. Never Groq."),
             ("LOCAL", "On-device", "On this computer only. Free, private, no limits, slower."),
-            ("GROQ", "Groq Whisper", "Groq first, then OpenAI, then the on-device model."),
+            ("GROQ", "Groq Whisper", "Groq first, then OpenAI, then this computer. A big chat can use up Groq's free allowance for the day."),
         }.Select(o =>
         {
             var service = o.Id is "" or "LOCAL" ? null : Catalog.SttById(o.Id).Service;
