@@ -3831,7 +3831,7 @@
    "release": "desktop"
   },
   "907521047": {
-   "count": 41,
+   "count": 44,
    "name": "releases.win.json",
    "release": "desktop"
   },
@@ -3851,7 +3851,7 @@
    "release": "desktop"
   },
   "907523722": {
-   "count": 5,
+   "count": 7,
    "name": "Tokalot-v1.96.apk",
    "release": "v1.96"
   },
@@ -3859,8 +3859,78 @@
    "count": 1,
    "name": "Tokalot-mac-arm64-0.28.0.zip",
    "release": "mac-v0.28.0"
+  },
+  "913857801": {
+   "count": 0,
+   "name": "Tokalot-linux-x64-0.33.0.tar.gz",
+   "release": "linux-v0.33.0"
+  },
+  "913857809": {
+   "count": 0,
+   "name": "Tokalot-linux-arm64-0.33.0.tar.gz",
+   "release": "linux-v0.33.0"
+  },
+  "913862995": {
+   "count": 0,
+   "name": "Tokalot-1.37.0-full.nupkg",
+   "release": "desktop-v1.37.0"
+  },
+  "913863000": {
+   "count": 0,
+   "name": "Tokalot-win-Portable.zip",
+   "release": "desktop-v1.37.0"
+  },
+  "913863003": {
+   "count": 0,
+   "name": "RELEASES-win-arm64",
+   "release": "desktop-v1.37.0"
+  },
+  "913863005": {
+   "count": 0,
+   "name": "RELEASES",
+   "release": "desktop-v1.37.0"
+  },
+  "913863006": {
+   "count": 0,
+   "name": "Tokalot-1.37.0-win-arm64-full.nupkg",
+   "release": "desktop-v1.37.0"
+  },
+  "913863055": {
+   "count": 0,
+   "name": "Tokalot-win-arm64-Portable.zip",
+   "release": "desktop-v1.37.0"
+  },
+  "913863064": {
+   "count": 0,
+   "name": "TokalotSetup-arm64.exe",
+   "release": "desktop-v1.37.0"
+  },
+  "913863192": {
+   "count": 0,
+   "name": "TokalotSetup.exe",
+   "release": "desktop-v1.37.0"
+  },
+  "913863193": {
+   "count": 0,
+   "name": "assets.win-arm64.json",
+   "release": "desktop-v1.37.0"
+  },
+  "913863206": {
+   "count": 0,
+   "name": "assets.win.json",
+   "release": "desktop-v1.37.0"
+  },
+  "913863222": {
+   "count": 0,
+   "name": "releases.win-arm64.json",
+   "release": "desktop-v1.37.0"
+  },
+  "913863229": {
+   "count": 0,
+   "name": "releases.win.json",
+   "release": "desktop-v1.37.0"
   }
  },
- "total": 2816,
- "updated": "2026-12-21T02:06:48Z"
+ "total": 2821,
+ "updated": "2026-12-21T03:48:44Z"
 }
