@@ -82,3 +82,5 @@ those files flatter the engine. Treat a number from them as "did this change mak
 rate. `holdout2.txt` is the honest number for `real`; keep it that way by never reading its misses. `nexth` trains
 its history on one file and tests on the other. Text typed by people on a phone is still the missing piece: the
 `real` bench's slips are a model of how thumbs go wrong, not a recording of them.
+
+When an app merge adds a drawable or view id the bench doesn't know ("Unresolved reference: ic_…"), add it to gen/com/tokalot/app/R.java.
