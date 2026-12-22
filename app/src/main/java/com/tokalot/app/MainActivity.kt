@@ -121,6 +121,7 @@ class MainActivity : Activity() {
         }
         if (savedInstanceState == null) openTab(intent)
         ServiceGuard.schedule(this) // the periodic "is the mic button still running?" check
+        FloatActivity.addShortcut(this) // "Float a note" on the app icon's long-press menu
         buildRoot()
         // A fresh launch can itself be the installer reporting back (the old task was gone).
         // Not when reopened from Recents, which replays the old intent.

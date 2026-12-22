@@ -25,6 +25,9 @@
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <!-- In-app updates: lets Tokalot hand a newer signed APK to Android's installer. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Float a note (beta) when the accessibility switch is off: the panel shows over other apps. Only asked for
+         (Android's "Display over other apps" page) when a note is floated without that switch. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- Settings › Setup › Battery: asks Android to keep its battery saver off Tokalot, so the mic button's service
          isn't killed in the background. Only when you tap Allow there. -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
@@ -184,6 +187,26 @@
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
             </intent-filter>
         </service>
+
+        <!-- Float a note (beta): a note, transcript, summary or its points floating over any app (see NoteFloat). -->
+        <service
+            android:name=".FloatTile"
+            android:exported="true"
+            android:icon="@drawable/ic_float"
+            android:label="@string/tile_float"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <activity
+            android:name=".FloatActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <service
             android:name=".RecordingService"

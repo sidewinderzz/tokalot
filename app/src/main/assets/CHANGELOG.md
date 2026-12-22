@@ -6,6 +6,11 @@ the text of each GitHub release. Add a "## <versionName>" section, newest first,
 versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per change.
 -->
 
+## 1.99 · 2026-12-22
+- Float a note (beta): a small panel that floats over any app, so you can read a note or a shared voice message while you record your reply in WhatsApp. Pick from "Shared & imported" (voice messages and chats shared into Tokalot) or "My notes", then switch between the Full text, its Summary and its Points. Making a summary or the points saves them with the note.
+- The panel never takes the keyboard or the touches beside it. It sizes itself to what it shows, drags by its top bar, resizes from its corner, shrinks to a small button with –, and A− / A+ change the text size. ▶ scrolls it by itself like a teleprompter (hold ▶ to change the speed; touching the text stops it).
+- Open it from the keyboard (its menu, or add "Float a note" to the top bar), the floating mic's hold menu (the new Float choice), a "Float a note" Quick Settings tile, a long-press on the Tokalot icon, or Float on screen in a note's ⋮ menu. With the accessibility switch on it needs nothing else; without it, Android asks once for "Display over other apps".
+
 ## 1.98 · 2026-12-21
 - Imports page (Settings › Imports, or the Imports button on a chat's card): every WhatsApp chat and recording you brought in, how many voice messages are done, and what's left.
 - Pause and Resume a chat. A chat you stopped earlier has "Finish the rest", which transcribes only the voice messages it hadn't got to.
