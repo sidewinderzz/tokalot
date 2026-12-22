@@ -6,6 +6,11 @@ the text of each GitHub release. Add a "## <versionName>" section, newest first,
 versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per change.
 -->
 
+## 2.01 · 2026-12-22
+- A voice note whose key ran out of credit no longer gets stuck. OpenAI's newer "You have no credits remaining" reply was read as a short rate limit, so Tokalot waited instead of moving on; now it counts as out of credit and the recording is transcribed on this phone (the on-device model downloads first if needed).
+- Failed voice notes and chats have an "On this phone" button, so you can always transcribe them with the on-device model yourself.
+- Card errors are in plain words ("the OpenAI key is out of credit") instead of the raw HTTP reply.
+
 ## 1.98 · 2026-12-21
 - Imports page (Settings › Imports, or the Imports button on a chat's card): every WhatsApp chat and recording you brought in, how many voice messages are done, and what's left.
 - Pause and Resume a chat. A chat you stopped earlier has "Finish the rest", which transcribes only the voice messages it hadn't got to.

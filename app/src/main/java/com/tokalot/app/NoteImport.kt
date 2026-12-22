@@ -645,9 +645,12 @@ object NoteImport {
             }
             throw limit
         }
-        // Every key failed (refused, out of credit, no internet, service down): the on-device model, if it's on the phone.
-        if (ModelManager.isReady(app)) {
-            val text = try { LocalStt.hold { LocalStt.transcribe(app, file) } } catch (e: Exception) { throw last ?: e }
+        // Every key failed (refused, out of credit, no internet, service down): the on-device model. When the keys were
+        // refused or out of credit, waiting won't help, so the model is downloaded if it isn't on the phone yet rather
+        // than leaving the recording stuck; for other failures only a model already here is used.
+        val allRefused = refused.size == order.size
+        if (ModelManager.isReady(app) || allRefused) {
+            val text = try { LocalStt.hold { LocalStt.ensureModel(app) {}; LocalStt.transcribe(app, file) } } catch (e: Exception) { throw last ?: e }
             keyTrouble = if (refused.isNotEmpty()) "${refused.joinToString(" and ")} key refused, used the on-device model" else null
             val length = duration.takeIf { it > 0 } ?: durationOf(file)
             return Pair(if (text.isEmpty()) emptyList() else listOf(NoteMedia.Segment(0.0, length, text)), emptyList())
@@ -690,10 +693,29 @@ object NoteImport {
         } catch (e: HttpException) {
             // OpenAI says 429 for an account out of credit too; waiting won't fix that, so it's treated like a refused key.
             val msg = e.message.orEmpty()
-            if (e.code == 429 && ("insufficient_quota" in msg || "exceeded your current quota" in msg)) throw HttpException(402, "Out of credit: $msg")
+            if (e.code == 429 && outOfCredit(msg)) throw HttpException(402, "Out of credit: $msg")
             if (e.code == 429) throw LimitException(e.message ?: "HTTP 429", conn.getHeaderField("Retry-After")?.trim()?.toDoubleOrNull())
             throw e
         }
+    }
+
+    /**
+     * Whether a 429 means the account is out of credit rather than busy for a moment. OpenAI has worded it several
+     * ways ("insufficient_quota", "exceeded your current quota", "You have no credits remaining"), so any mention of
+     * credit, quota or billing counts. Waiting never fixes these, so they fall through to the next service.
+     */
+    fun outOfCredit(msg: String): Boolean {
+        val m = msg.lowercase()
+        return listOf("insufficient_quota", "quota", "credit", "billing").any { it in m }
+    }
+
+    /** A stored error in plain words for a card: an out-of-credit reply says so, not the raw HTTP text. */
+    fun plainError(error: String): String = when {
+        error.isEmpty() -> "unknown error"
+        (error.startsWith("Out of credit") || error.contains("HTTP 429") || error.contains("HTTP 402")) && outOfCredit(error) ->
+            "the OpenAI key is out of credit. Add credit at platform.openai.com, or transcribe it on this phone."
+        error.contains("HTTP 401") || error.contains("HTTP 403") -> "the key was refused. Check it in Settings, or transcribe it on this phone."
+        else -> error
     }
 
     /** The segments and timed words of a verbose_json reply. With no segments, the whole text is one. */

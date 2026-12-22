@@ -2,6 +2,12 @@
 
 **Mac testers wanted:** if you try it, please comment on the ["Mac testers wanted" issue](https://github.com/sidewinderzz/tokalot/issues/6), even if everything works.
 
+## New in 0.30.1
+
+- A voice note whose key ran out of credit no longer gets stuck. OpenAI's newer "You have no credits remaining" reply was read as a short rate limit, so Tokalot waited instead of moving on; now it counts as out of credit and the recording is transcribed on this computer (the on-device model downloads first if needed).
+- Failed voice notes and chats have an "On this computer" button, so you can always transcribe them with the on-device model yourself.
+- Card errors are in plain words ("the OpenAI key is out of credit") instead of the raw HTTP reply.
+
 ## New in 0.30.0
 
 - Imports page (Settings › Imports, or the Imports button on a chat's card): every WhatsApp chat and recording you brought in, how many voice messages are done, and what's left.

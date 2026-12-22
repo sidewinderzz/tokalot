@@ -614,11 +614,17 @@ public static class NoteImport
             else if (last != null) KeyTrouble = "backup failed: " + (last.Message.Length > 80 ? last.Message[..80] : last.Message);
             throw limit;
         }
-        // Every key failed: the on-device model, if it's downloaded.
-        if (ModelManager.IsReady)
+        // Every key failed: the on-device model. When the keys were refused or out of credit, waiting won't help, so the
+        // model is downloaded if it isn't here yet rather than leaving the recording stuck; otherwise only if downloaded.
+        if (ModelManager.IsReady || refused.Count == order.Count)
         {
             List<(double, double, string)> segs;
-            try { segs = await LocalSegments(file); }
+            try
+            {
+                if (!ModelManager.IsReady && await ModelManager.Download(new Progress<int>()) is { } err)
+                    throw new IOException("Couldn't download the on-device model: " + err);
+                segs = await LocalSegments(file);
+            }
             catch (Exception e) { throw last ?? e; }
             KeyTrouble = refused.Count > 0 ? $"{string.Join(" and ", refused)} key refused, used the on-device model" : null;
             return FromLocal(segs);
@@ -626,6 +632,25 @@ public static class NoteImport
         if (refused.Count == order.Count) KeyTrouble = $"{string.Join(" and ", refused)} key refused";
         throw last ?? new IOException("Couldn't transcribe it");
     }
+
+    /**
+     * Whether a 429 means the account is out of credit rather than busy for a moment. OpenAI has worded it several
+     * ways ("insufficient_quota", "exceeded your current quota", "You have no credits remaining"), so any mention of
+     * credit, quota or billing counts. Same as Android's NoteImport.outOfCredit.
+     */
+    public static bool OutOfCredit(string msg)
+    {
+        var m = msg.ToLowerInvariant();
+        return m.Contains("quota") || m.Contains("credit") || m.Contains("billing");
+    }
+
+    /** A stored error in plain words for a card: an out-of-credit reply says so, not the raw HTTP text. */
+    public static string PlainError(string error) =>
+        error.Length == 0 ? "unknown error"
+        : (error.StartsWith("Out of credit") || error.Contains("HTTP 429") || error.Contains("HTTP 402")) && OutOfCredit(error)
+            ? "the OpenAI key is out of credit. Add credit at platform.openai.com, or transcribe it on this computer."
+        : error.Contains("HTTP 401") || error.Contains("HTTP 403") ? "the key was refused. Check it in Settings, or transcribe it on this computer."
+        : error;
 
     private static (List<NoteMedia.Segment>, List<NoteMedia.Word>, double) FromLocal(List<(double Start, double End, string Text)> segs)
     {
@@ -663,7 +688,7 @@ public static class NoteImport
                 ?? (res.Headers.RetryAfter?.Date is { } d ? (d - DateTimeOffset.UtcNow).TotalSeconds : null);
             var code = (int)res.StatusCode;
             // OpenAI says 429 for an account out of credit too; waiting won't fix that, so it's treated like a refused key.
-            if (code == 429 && (body.Contains("insufficient_quota") || body.Contains("exceeded your current quota"))) code = 402;
+            if (code == 429 && OutOfCredit(body)) code = 402;
             throw new HttpFail(code, $"HTTP {(int)res.StatusCode}: {Net.ErrorMessage(body)}", wait);
         }
         return JsonNode.Parse(body) ?? throw new IOException("Empty response");

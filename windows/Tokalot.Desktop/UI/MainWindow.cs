@@ -1122,11 +1122,20 @@ public sealed class MainWindow : Window
             var running = NoteImport.IsRunning(w.Id);
             var status = running ? (w.Progress.Length > 0 ? "Transcribing " + w.Progress + "…" : w.ChatFile != null ? "Reading the chat…" : "Transcribing…")
                 : w.Status == "pending" ? "Tokalot closed before this was transcribed."
-                : "Couldn't transcribe it: " + (w.Error.Length > 0 ? w.Error : "unknown error");
+                : "Couldn't transcribe it: " + NoteImport.PlainError(w.Error);
             var actions = new List<UIElement>();
             if (!running)
             {
-                var again = Ui.Button("Try again", () => { _ = NoteImport.Transcribe(S, w.Id); Render(); }, filled: true);
+                // Never stuck on a key that stopped working: transcribe it with the on-device model instead (downloaded
+                // first if it isn't here yet). The main button when the cloud was what failed.
+                var phone = w.ChatFile == null && w.Status == "failed";
+                if (phone)
+                {
+                    var local = Ui.Button("On this computer", () => { NoteImport.SetVia(S, w.Id, "local"); _ = NoteImport.Transcribe(S, w.Id); Render(); }, filled: true);
+                    local.Margin = new Thickness(0, 0, 8, 0);
+                    actions.Add(local);
+                }
+                var again = Ui.Button("Try again", () => { if (phone) NoteImport.SetVia(S, w.Id, null); _ = NoteImport.Transcribe(S, w.Id); Render(); }, filled: !phone);
                 again.Margin = new Thickness(0, 0, 8, 0);
                 actions.Add(again);
             }
@@ -1177,7 +1186,7 @@ public sealed class MainWindow : Window
             var name = j.Name.Length > 0 ? j.Name : chat ? "WhatsApp chat" : j.Title ?? "Recording";
             var left = chat ? NoteImport.Remaining(j) : 0;
             var failed = j.VoiceState == "failed" || j.Status == "failed";
-            var state = !chat ? (j.Status == "failed" ? "Stopped: " + (j.Error.Length > 0 ? j.Error : "unknown error") : "Transcribing…")
+            var state = !chat ? (j.Status == "failed" ? "Stopped: " + NoteImport.PlainError(j.Error) : "Transcribing…")
                 : j.VoiceState == "run" ? NoteImport.VoiceStatus(j) + (NoteImport.IsRunning(j.Id) ? "" : " · starting…")
                 : j.VoiceState == "paused" ? NoteImport.VoiceStatus(j)
                 : j.VoiceState == "failed" ? NoteImport.VoiceStatus(j) + ". Stopped: " + (j.Error.Length > 0 ? j.Error : "unknown error")
@@ -1224,6 +1233,8 @@ public sealed class MainWindow : Window
                 if (left > 0 && j.VoiceState is "run" or "paused" or "failed" or "ask") Add("Leave the rest out", () => NoteImport.ChooseVoice(S, j.Id, false));
             }
             else if (j.Status == "failed") Add("Try again", () => _ = NoteImport.Transcribe(S, j.Id), filled: true);
+            if (j.VoiceState == "failed") Add("On this computer", () => NoteImport.ChooseVoice(S, j.Id, true, "local"));
+            else if (!chat && j.Status == "failed") Add("On this computer", () => { NoteImport.SetVia(S, j.Id, "local"); _ = NoteImport.Transcribe(S, j.Id); });
             if (Notes.Has(j.Id)) buttons.Add(Ui.Button("Open note", () => { Go(Page.Notes); OpenNote(j.Id); }));
             if (buttons.Count > 0) parts.Add(Spaced(Wrap(buttons), 0, 10, 0, 0));
             col.Children.Add(Spaced(Ui.Card(Ui.Stack(parts.ToArray()), 20), 0, 0, 0, 12));
@@ -1265,7 +1276,8 @@ public sealed class MainWindow : Window
                 head = j.Name;
                 body = NoteImport.VoiceStatus(j) + ". Stopped: " + (j.Error.Length > 0 ? j.Error : "unknown error");
                 color = C.Amber;
-                Add("Try again", () => NoteImport.ChooseVoice(S, j.Id, true), filled: true);
+                Add("On this computer", () => NoteImport.ChooseVoice(S, j.Id, true, "local"), filled: true);
+                Add("Try again", () => NoteImport.ChooseVoice(S, j.Id, true));
                 Add("Imports", () => OpenSettingsAt(ImportsPage));
             }
             else if (j.VoiceState == "paused")

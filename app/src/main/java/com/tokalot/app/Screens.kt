@@ -490,8 +490,9 @@ internal fun MainActivity.voiceCard(jobs: List<NoteImport.Info>): View {
             }
             "failed" -> {
                 box.addView(text(name, 16f, bold = true))
-                box.addView(text(NoteImport.voiceStatus(j) + ". Stopped: " + j.error.ifEmpty { "unknown error" }, 14f, C.SUB), lp().margins(this, t = 2))
-                add("Try again", filled = true) { NoteImport.chooseVoice(this, j.id, true) }
+                box.addView(text(NoteImport.voiceStatus(j) + ". Stopped: " + NoteImport.plainError(j.error), 14f, C.SUB), lp().margins(this, t = 2))
+                add("On this phone", filled = true) { NoteImport.chooseVoice(this, j.id, true, "local") }
+                add("Try again") { NoteImport.chooseVoice(this, j.id, true) }
                 add("Imports") { openSettings(SettingsScreen.IMPORTS) }
             }
             "paused" -> {
@@ -532,17 +533,24 @@ internal fun MainActivity.waitingCard(waiting: List<NoteImport.Info>): View {
         box.addView(text(when {
             going && chat -> if (w.progress.isNotEmpty()) "Transcribing ${w.progress}…" else "Reading the chat…"
             going -> if (listen) Listen.step(w) else "Transcribing…"
-            w.status == "failed" -> if (listen) w.error else "Couldn't transcribe it: ${w.error}"
+            w.status == "failed" -> if (listen) w.error else "Couldn't transcribe it: ${NoteImport.plainError(w.error)}"
             else -> "Stopped before it finished."
         }, 14f, C.SUB), lp().margins(this, t = 2))
-        if (!going) box.addView(row(
-            weightSpacer(),
-            pill("Remove") {
+        if (!going) {
+            // Wraps onto a second line when three buttons don't fit side by side.
+            val buttons = FlowRow(this, dp(8))
+            buttons.addView(pill("Remove") {
                 confirm(if (listen || chat) "Remove this? Nothing has been saved from it yet." else "Remove this voice note? Its recording is deleted.", "Remove") { NoteImport.deleteMedia(this, w.id); render() }
-            },
-            spacer(wDp = 8),
-            pill("Try again", filled = true) { if (listen) Listen.run(this, w.id) else NoteImport.transcribe(this, w.id) },
-        ), lp().margins(this, t = 6))
+            })
+            // Never stuck on a key that stopped working: transcribe it with the on-device model instead (downloaded
+            // first if it isn't on the phone yet). The main button when the cloud was what failed.
+            val phone = !listen && !chat && w.status == "failed"
+            if (phone) buttons.addView(pill("On this phone", filled = true) { NoteImport.setVia(this, w.id, "local"); NoteImport.transcribe(this, w.id) })
+            buttons.addView(pill("Try again", filled = !phone) {
+                if (listen) Listen.run(this, w.id) else { if (phone) NoteImport.setVia(this, w.id, null); NoteImport.transcribe(this, w.id) }
+            })
+            box.addView(buttons, lp().margins(this, t = 6))
+        }
         c.addView(box)
     }
     return c
@@ -2082,10 +2090,10 @@ class SettingsScreen(private val a: MainActivity) {
             box.addView(text(name, 16f, bold = true))
             val left = if (chat) NoteImport.remaining(j) else 0
             val state = when {
-                !chat -> if (j.status == "failed") "Stopped: " + j.error.ifEmpty { "unknown error" } else "Transcribing…"
+                !chat -> if (j.status == "failed") "Stopped: " + NoteImport.plainError(j.error) else "Transcribing…"
                 j.voiceState == "run" -> NoteImport.voiceStatus(j) + if (NoteImport.isRunning(j.id)) "" else " · starting…"
                 j.voiceState == "paused" -> NoteImport.voiceStatus(j)
-                j.voiceState == "failed" -> NoteImport.voiceStatus(j) + ". Stopped: " + j.error.ifEmpty { "unknown error" }
+                j.voiceState == "failed" -> NoteImport.voiceStatus(j) + ". Stopped: " + NoteImport.plainError(j.error)
                 j.voiceState == "ask" -> NoteImport.voiceStatus(j) + " · waiting for you to start it"
                 left > 0 -> NoteImport.voiceStatus(j) + " · stopped, $left not transcribed"
                 else -> "All ${"%,d".format(j.o.optInt("voiceCount", 0))} voice messages transcribed"
@@ -2120,6 +2128,10 @@ class SettingsScreen(private val a: MainActivity) {
                 j.voiceState == "ask" -> add("Start", filled = true) { NoteImport.chooseVoice(this, j.id, true) }
                 left > 0 -> add("Finish the rest", filled = true) { NoteImport.chooseVoice(this, j.id, true) }
             } else if (j.status == "failed") add("Try again", filled = true) { NoteImport.transcribe(this, j.id) }
+            if (j.voiceState == "failed" || (!chat && j.status == "failed")) add("On this phone") {
+                NoteImport.setVia(this, j.id, "local")
+                if (chat) NoteImport.chooseVoice(this, j.id, true) else NoteImport.transcribe(this, j.id)
+            }
             if (chat && left > 0 && j.voiceState in setOf("run", "paused", "failed", "ask")) add("Leave the rest out") { NoteImport.chooseVoice(this, j.id, false) }
             if (Notes.has(this, j.id)) add("Open note") { openNoteFromSettings(j.id) }
             if (buttons.childCount > 0) box.addView(buttons, lp().margins(this, t = 10))
