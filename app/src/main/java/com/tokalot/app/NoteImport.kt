@@ -170,23 +170,55 @@ object NoteImport {
     /** Transcripts so far, by file name ("" no speech; WhatsAppChat.UNREADABLE and MISSING mark the ones that can't be). */
     fun voiceOf(i: Info?): Map<String, String> = i?.o?.optJSONObject("voice")?.let { v -> v.keys().asSequence().associateWith { v.optString(it) } } ?: emptyMap()
 
-    /** Chats whose voice messages are waiting for a choice, being transcribed, paused or stopped by an error. */
+    /** Chats whose voice messages are waiting for a choice, being transcribed, paused (by the person or a limit) or stopped by an error. */
     fun voiceJobs(ctx: Context): List<Info> = ids(ctx).mapNotNull { info(ctx, it) }
-        .filter { it.chat != null && it.voiceState in setOf("ask", "run", "failed") }.sortedByDescending { it.id }
+        .filter { it.chat != null && it.voiceState in setOf("ask", "run", "paused", "failed") }.sortedByDescending { it.id }
 
     /**
-     * The person's choice on a big chat: transcribe the voice messages ([go]) or leave them out. [via] "local" does it
-     * on this phone, "cloud" with the keys; null keeps what was picked before (Try again).
+     * The person's choice on a big chat: transcribe the voice messages ([go]: also Resume, Try again and Finish the
+     * rest) or leave them out. [via] "local" does it on this phone, "cloud" with the keys as Settings says; null keeps
+     * what was picked before.
      */
     fun chooseVoice(ctx: Context, id: Long, go: Boolean, via: String? = null) {
         val app = ctx.applicationContext
         update(app, id) {
             it.put("voiceState", if (go) "run" else "off").remove("error"); it.remove("resumeAt"); it.remove("waitWhy"); it.remove("modelPct")
-            if (via != null) it.put("voiceVia", via)
+            if (via == "cloud") it.remove("voiceVia") else if (via != null) it.put("voiceVia", via)
         }
         if (go) runVoice(app, id) else flushChat(app, id)
         changed()
     }
+
+    /** Pause: the chat stops after the voice message it's on and waits, with what's done in the note, until Resume. */
+    fun pauseVoice(ctx: Context, id: Long) {
+        val app = ctx.applicationContext
+        update(app, id) { it.put("voiceState", "paused"); it.remove("resumeAt"); it.remove("waitWhy") }
+        flushChat(app, id)
+        changed()
+    }
+
+    /**
+     * What import [id] is transcribed with from now on: "GROQ", "OPENAI", "local" (this phone) or null (Settings'
+     * choice). A chat that's running switches at its next voice message; one waiting at a limit carries on at once.
+     */
+    fun setVia(ctx: Context, id: Long, via: String?) {
+        val app = ctx.applicationContext
+        update(app, id) { if (via == null) it.remove("voiceVia") else it.put("voiceVia", via); it.remove("resumeAt"); it.remove("waitWhy"); it.remove("error") }
+        val i = info(app, id)
+        if (i?.chat != null && i.voiceState == "run" && !isRunning(id)) runVoice(app, id)
+        changed()
+    }
+
+    /** Voice messages of chat [i] not transcribed yet (ones the export left out don't count). */
+    fun remaining(i: Info): Int = maxOf(0, i.o.optInt("voiceCount", 0) - voiceOf(i).values.count { it != WhatsAppChat.MISSING })
+
+    /**
+     * Everything brought in that the Imports page tracks: every WhatsApp chat with voice messages, whatever its state,
+     * and single recordings still being transcribed or that failed. Newest first.
+     */
+    fun imports(ctx: Context): List<Info> = ids(ctx).mapNotNull { info(ctx, it) }.filter {
+        (it.chat != null && it.o.optInt("voiceCount", 0) > 0) || (it.chat == null && it.audio != null && it.status in setOf("pending", "failed") && !Listen.isListen(it))
+    }.sortedByDescending { it.id }
 
     /** When the app opens: carries on with every chat that was transcribing when it was closed. */
     fun resumeChats(ctx: Context) {
@@ -226,16 +258,6 @@ object NoteImport {
                 val export = File(folder(app, id), cur.chat ?: return@Thread)
                 val chat = WhatsAppChat.read(export, cur.o.optString("name"))
                 val prefs = Prefs(app)
-                val via = cur.o.optString("voiceVia").ifEmpty { null }
-                val local = order(app, prefs, via) == listOf(SttChoice.LOCAL)
-                if (local && !ModelManager.isReady(app)) {
-                    // Tapped On this phone without the model on it: fetch it first, showing how far along it is.
-                    update(app, id) { it.put("waitWhy", "model").put("modelPct", 0) }
-                    changed()
-                    var last = -1
-                    LocalStt.ensureModel(app) { pct -> if (pct / 5 != last) { last = pct / 5; update(app, id) { it.put("modelPct", pct) }; changed() } }
-                    update(app, id) { it.remove("waitWhy"); it.remove("modelPct") }
-                }
                 var flushed = System.currentTimeMillis()
                 var sinceFlush = 0
                 val finished = LocalStt.hold { for (f in voiceFiles(chat)) {
@@ -243,6 +265,17 @@ object NoteImport {
                         cur = info(app, id) ?: return@hold false
                         if (cur.voiceState != "run" || !Notes.has(app, id)) return@hold false
                         if (f in voiceOf(cur)) break
+                        // Read each time, so a change on the Imports page takes effect at the next voice message.
+                        val via = cur.o.optString("voiceVia").ifEmpty { null }
+                        val local = order(app, prefs, via) == listOf(SttChoice.LOCAL)
+                        if (local && !ModelManager.isReady(app)) {
+                            // On this phone without the model on it: fetch it first, showing how far along it is.
+                            update(app, id) { it.put("waitWhy", "model").put("modelPct", 0) }
+                            changed()
+                            var last = -1
+                            LocalStt.ensureModel(app) { pct -> if (pct / 5 != last) { last = pct / 5; update(app, id) { it.put("modelPct", pct) }; changed() } }
+                            update(app, id) { it.remove("waitWhy"); it.remove("modelPct") }
+                        }
                         val at = cur.o.optLong("resumeAt", 0)
                         if (at > System.currentTimeMillis()) {
                             if (sinceFlush > 0) { flushChat(app, id); sinceFlush = 0; flushed = System.currentTimeMillis() }
@@ -319,7 +352,9 @@ object NoteImport {
         val days = maxOf(1, Math.ceil(secs / 3600 / 2).toInt())
         val sb = StringBuilder("${"%,d".format(count)} voice messages, about ${hours(secs)} of audio. ")
         when {
-            !groq && !openai -> sb.append("Add a Groq key (free) or an OpenAI key in Settings to have them done in the cloud. ")
+            !groq && !openai -> sb.append(if (prefs.key(SttChoice.GROQ.service).isNotEmpty())
+                "Your Groq key is kept for dictation (pick Groq in Settings › Speech & AI to use it here). An OpenAI API key does them in minutes for about $openaiCost. "
+                else "An OpenAI API key does them in minutes for about $openaiCost. ")
             openai && (!groq || (prefs.importStt ?: prefs.stt) == SttChoice.OPENAI) -> sb.append("With your OpenAI key that's done in minutes and costs about $openaiCost. ")
             else -> {
                 sb.append("A free Groq key only allows so much audio an hour and a day (about 2 hours a day), so with it Tokalot works through them a bit at a time, every hour or two, for about $days day${if (days == 1) "" else "s"}. ")
@@ -332,9 +367,9 @@ object NoteImport {
         return sb.toString()
     }
 
-    /** Whether a Groq and an OpenAI key can be used for imports (Groq can't when it's kept for dictation). */
+    /** Whether a Groq and an OpenAI key can be used for imports (Groq only when it's picked for them in Settings). */
     fun cloudKeys(prefs: Prefs): Pair<Boolean, Boolean> {
-        val spareGroq = prefs.importStt.let { it != null && it != SttChoice.GROQ }
+        val spareGroq = prefs.importStt != SttChoice.GROQ
         return Pair(!spareGroq && prefs.key(SttChoice.GROQ.service).isNotEmpty(), prefs.key(SttChoice.OPENAI.service).isNotEmpty())
     }
 
@@ -350,6 +385,7 @@ object NoteImport {
     fun voiceStatus(i: Info): String {
         val done = voiceOf(i).values.count { it != WhatsAppChat.MISSING }
         var line = "${"%,d".format(done)} of ${"%,d".format(i.o.optInt("voiceCount", 0))} voice messages transcribed"
+        if (i.voiceState == "paused") line += " · paused"
         if (i.o.optString("waitWhy") == "model") return "$line · downloading the on-device model, ${i.o.optInt("modelPct", 0)}%"
         keyTrouble?.let { line += " · $it" }
         val at = i.o.optLong("resumeAt", 0)
@@ -417,7 +453,7 @@ object NoteImport {
                 }
                 val file = audioFile(app, id) ?: throw IOException("The recording is missing")
                 val (segments, timed) = LocalStt.hold {
-                    transcribeAudio(app, Prefs(app), file, info(app, id)?.o?.optString("mime"), (info(app, id)?.duration ?: 0.0))
+                    transcribeAudio(app, Prefs(app), file, info(app, id)?.o?.optString("mime"), (info(app, id)?.duration ?: 0.0), info(app, id)?.o?.optString("voiceVia")?.ifEmpty { null })
                 }
                 val words = NoteMedia.align(segments, timed)
                 val text = NoteMedia.text(words).ifBlank { throw IOException("No speech in this recording") }
@@ -550,19 +586,22 @@ object NoteImport {
     // ---------- the cloud calls ----------
 
     /**
-     * Where a recording is transcribed: the service picked for imports in Settings (or else the Speech to text one)
-     * first, then the other keys as backup. Groq is left out entirely when another service is picked for imports, so
-     * its free allowance stays for dictation. On-device (picked, or [via] "local" from a chat's On this phone) uses
+     * Where a recording is transcribed: the service picked for imports in Settings first, then the other keys as
+     * backup. Groq is used only when it's picked (for imports, or for this one), never by default or as a backup, so
+     * its free allowance stays for dictation. [via] is one import's own pick (Imports page): "GROQ", "OPENAI" or
+     * "local", which counts like a pick in Settings. On-device (picked, or "local") uses
      * only the phone, never the cloud. With no key at all, the on-device model if it's on the phone.
      */
     fun order(app: Context, prefs: Prefs, via: String? = null): List<SttChoice> {
-        val picked = prefs.importStt
-        val first = picked ?: prefs.stt
-        if (via == "local" || (via == null && first == SttChoice.LOCAL)) return listOf(SttChoice.LOCAL)
-        val spareGroq = picked != null && picked != SttChoice.GROQ
+        val explicit = when (via) { "local" -> SttChoice.LOCAL; "GROQ" -> SttChoice.GROQ; "OPENAI" -> SttChoice.OPENAI; else -> null }
+        // Automatic (nothing picked): OpenAI if there's a key, otherwise this phone. Never Groq: a big chat would use
+        // up its free allowance and leave nothing for dictation until it resets.
+        val first = explicit ?: prefs.importStt ?: if (prefs.key(SttChoice.OPENAI.service).isNotEmpty()) SttChoice.OPENAI else SttChoice.LOCAL
+        if (first == SttChoice.LOCAL) return listOf(SttChoice.LOCAL)
+        val spareGroq = first != SttChoice.GROQ
         val cloud = (listOf(first) + listOf(SttChoice.GROQ, SttChoice.OPENAI))
             .distinct().filter { it.service != null && prefs.key(it.service).isNotEmpty() && !(spareGroq && it == SttChoice.GROQ) }
-        return cloud.ifEmpty { if (ModelManager.isReady(app)) listOf(SttChoice.LOCAL) else emptyList() }
+        return cloud.ifEmpty { listOf(SttChoice.LOCAL) }
     }
 
     /**
@@ -574,7 +613,7 @@ object NoteImport {
     private fun transcribeAudio(app: Context, prefs: Prefs, file: File, mime: String?, duration: Double, via: String? = null): Pair<List<NoteMedia.Segment>, List<NoteMedia.Word>> {
         val choices = order(app, prefs, via)
         if (choices == listOf(SttChoice.LOCAL)) {
-            if (!ModelManager.isReady(app)) throw IOException("Download the on-device model in Settings, or add a Groq key, to transcribe voice notes")
+            LocalStt.ensureModel(app) {} // the picked model, downloaded once (60 MB for Standard)
             val text = LocalStt.transcribe(app, file)
             val length = duration.takeIf { it > 0 } ?: durationOf(file)
             return Pair(if (text.isEmpty()) emptyList() else listOf(NoteMedia.Segment(0.0, length, text)), emptyList())

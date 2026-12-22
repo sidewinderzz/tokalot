@@ -6,13 +6,19 @@ the text of each GitHub release. Add a "## <versionName>" section, newest first,
 versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per change.
 -->
 
-## 1.98 · 2026-12-21
+## 2.00 · 2026-12-22
 - Keyboard: words spelled the way they sound, texting style, stay as you typed them: "cud", "wud", "shud", "luv", "wat", "nite", "neva", "thanx" and about a hundred more. They were being swapped for a different word ("cud" became "did"), often a moment later. Where the word they stand for makes no sense ("on my wat") it's still fixed.
 - Keyboard: a dot typed after a space for a file type or web address stays put: "save it as .tap" no longer turns into "as. Tap". The dot still moves onto the word before when a space or nothing follows it, as at the end of a sentence.
 - Keyboard: < and > are on the second symbols page (tap =\<), next to %. Long-press ( or ) on the ?123 page for < > [ ] { } too. © and ® moved into a long press on ™.
 - Keyboard: a new test switch, "Neural autocorrect check (test)" in Settings › Keyboard, off by default. On, a small neural network on the phone looks at each change autocorrect wants to make, as you type and in its second look at earlier words, and stops the ones it is fairly sure are wrong, so words you typed on purpose stay. It was trained on simulated typing, not on anyone's messages. Nothing leaves the phone.
 - Keyboard: letters of an abbreviation typed in lower case stay as you typed them: "ai" isn't turned into "air" and "ttf" isn't swapped for another word, either as you type or by the keyboard's second look a few words later. Only a slip the sentence plainly wants fixed ("the ai is cold") still becomes the word.
 - Keyboard: a word you put back stays put back. Undoing a fix (backspace straight after it, Undo on the bar, or deleting the fix and typing your word again) now holds in that app for 3 hours. Before, many chat apps reset their text box now and then, and the keyboard forgot, so the same fix came back a few words later.
+
+## 1.98 · 2026-12-21
+- Imports page (Settings › Imports, or the Imports button on a chat's card): every WhatsApp chat and recording you brought in, how many voice messages are done, and what's left.
+- Pause and Resume a chat. A chat you stopped earlier has "Finish the rest", which transcribes only the voice messages it hadn't got to.
+- "Transcribe with" for each import: Groq, OpenAI or This phone. Changing it while a chat runs takes effect at the next voice message. Waiting at Groq's limit? "Use this phone now" carries on with the on-device model straight away.
+- Voice notes and chats never use Groq unless you pick it: by default they use OpenAI if you have a key, otherwise this phone, so a big chat can't use up the Groq allowance you dictate with.
 
 ## 1.97 · 2026-12-21
 - WhatsApp chats and shared voice notes can be transcribed on the phone with the on-device model: free, private, no daily limit. A big chat's card has an "On this phone" button, and it downloads the model first if it isn't on the phone yet.
