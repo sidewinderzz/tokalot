@@ -486,6 +486,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         KeyboardToolbar.NUMBERS -> R.drawable.ic_kb_numbers
         KeyboardToolbar.ONE_HAND -> R.drawable.ic_kb_one_hand
         KeyboardToolbar.SETTINGS -> R.drawable.ic_kb_settings
+        KeyboardToolbar.FLOAT -> R.drawable.ic_float
         else -> 0
     }
 

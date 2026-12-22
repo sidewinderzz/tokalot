@@ -58,8 +58,8 @@ class OfflineFlowService : AccessibilityService() {
         private const val IDLE_ALPHA = 0.76f // resting opacity: just enough to recede; colour (not transparency) does most of the quieting
         private val IDLE_BAR = Color.parseColor("#AEAEB2") // soft grey bars while resting
         private val BUBBLE_TEXT = Color.parseColor("#E2E2E6") // undo / copied hint text, a touch softer than white
-        /** Screen-reader actions for the flick menu's choices, in [FlickLayout.ORDER]. */
-        private val FLICK_IDS = listOf(R.id.flick_note, R.id.flick_reminder, R.id.flick_list)
+        /** Screen-reader actions for the flick menu's choices, in [FlickLayout.MENU]. */
+        private val FLICK_IDS = listOf(R.id.flick_note, R.id.flick_reminder, R.id.flick_list, R.id.flick_float)
         private const val PAD_DP = 8        // margin inside the window around the square, for its shadow
         private const val MIN_SAMPLES = Recorder.SAMPLE_RATE / 2 // half a second
         private const val SIDE_ARM_DP = 64 // how far sideways the button is slid to switch a recording to on-device
@@ -218,6 +218,7 @@ class OfflineFlowService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        NoteFloat.hostGone(this)
         if (instance != null) log("service destroyed")
         instance = null
         runCatching { accessibilityButtonController.unregisterAccessibilityButtonCallback(shortcut) }
@@ -332,13 +333,14 @@ class OfflineFlowService : AccessibilityService() {
         frame.accessibilityDelegate = object : View.AccessibilityDelegate() {
             override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
                 super.onInitializeAccessibilityNodeInfo(host, info)
-                if (state == State.IDLE && flickOn()) FlickLayout.ORDER.forEachIndexed { i, c ->
-                    info.addAction(AccessibilityNodeInfo.AccessibilityAction(FLICK_IDS[i], "New ${c.label.lowercase()}"))
+                if (state == State.IDLE && flickOn()) FlickLayout.MENU.forEachIndexed { i, c ->
+                    info.addAction(AccessibilityNodeInfo.AccessibilityAction(FLICK_IDS[i],
+                        if (c == FlickLayout.Choice.FLOAT) "Float a note" else "New ${c.label.lowercase()}"))
                 }
             }
             override fun performAccessibilityAction(host: View, action: Int, args: android.os.Bundle?): Boolean {
                 val i = FLICK_IDS.indexOf(action)
-                if (i in FlickLayout.ORDER.indices && state == State.IDLE && flickOn()) { startFromMenu(FlickLayout.ORDER[i]); return true }
+                if (i in FlickLayout.MENU.indices && state == State.IDLE && flickOn()) { startFromMenu(FlickLayout.MENU[i]); return true }
                 return super.performAccessibilityAction(host, action, args)
             }
         }
@@ -647,6 +649,7 @@ class OfflineFlowService : AccessibilityService() {
         v.items = FlickLayout.layout(
             (p.x + winW / 2).toFloat(), (p.y + winH / 2).toFloat(), dm.widthPixels.toFloat(), dm.heightPixels.toFloat(),
             v.reach, v.itemR * 1.5f, dp(8).toFloat(), // the 1.5 leaves room for the label beyond each circle
+            FlickLayout.MENU,
         )
         v.selected = null
         v.pulse = 0f
@@ -719,10 +722,13 @@ class OfflineFlowService : AccessibilityService() {
     /** Picked in the flick menu (or a screen reader's action): record that kind of note now, as the tile does. */
     private fun startFromMenu(c: FlickLayout.Choice) {
         if (state != State.IDLE) return
+        // Float isn't a recording: it puts a note over the screen to read while recording elsewhere.
+        if (c == FlickLayout.Choice.FLOAT) { NoteFloat.toggle(this); return }
         val mode = when (c) {
             FlickLayout.Choice.NOTE -> Manual.NOTE
             FlickLayout.Choice.REMINDER -> Manual.REMINDER
             FlickLayout.Choice.LIST -> Manual.LIST
+            FlickLayout.Choice.FLOAT -> return
         }
         manual = mode
         startRecording()
@@ -733,6 +739,7 @@ class OfflineFlowService : AccessibilityService() {
             FlickLayout.Choice.NOTE -> "Voice note · tap to finish"
             FlickLayout.Choice.REMINDER -> "Reminder · say what and when, tap to finish"
             FlickLayout.Choice.LIST -> "Checklist · say the items, tap to finish"
+            FlickLayout.Choice.FLOAT -> ""
         })
     }
 

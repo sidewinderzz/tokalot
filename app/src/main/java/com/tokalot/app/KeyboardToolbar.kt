@@ -15,9 +15,11 @@ object KeyboardToolbar {
     const val NUMBERS = "numbers"
     const val ONE_HAND = "onehand"
     const val SETTINGS = "settings"
+    /** Float a note (beta): a note or shared transcript over the screen, to read while recording a reply. */
+    const val FLOAT = "float"
 
     /** Every button there is, in the order the menu offers them. */
-    val ALL = listOf(FIX, CLIPBOARD, MIC, EMOJI, GIF, THEME, NUMBERS, ONE_HAND, SETTINGS)
+    val ALL = listOf(FIX, CLIPBOARD, MIC, EMOJI, GIF, FLOAT, THEME, NUMBERS, ONE_HAND, SETTINGS)
     /** Clipboard in the middle, AI fix on the left, the mic on the right. */
     val DEFAULT = listOf(FIX, CLIPBOARD, MIC)
 
@@ -31,6 +33,7 @@ object KeyboardToolbar {
         NUMBERS -> "Number row"
         ONE_HAND -> "One-handed"
         SETTINGS -> "Settings"
+        FLOAT -> "Float a note"
         else -> item
     }
 
