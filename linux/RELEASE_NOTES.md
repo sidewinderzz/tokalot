@@ -5,6 +5,7 @@
 - A voice note whose key ran out of credit no longer gets stuck. OpenAI's newer "You have no credits remaining" reply was read as a short rate limit, so Tokalot waited instead of moving on; now it counts as out of credit and the recording is transcribed on this computer (the on-device model downloads first if needed).
 - Failed voice notes and chats have an "On this computer" button, so you can always transcribe them with the on-device model yourself.
 - Card errors are in plain words ("the OpenAI key is out of credit") instead of the raw HTTP reply.
+- Automatic for voice notes and chats now leaves alone whichever service you dictate with, not just Groq: it uses another key if you have one, otherwise this computer. Pick your dictation service for them yourself if you want it used.
 
 ## New in 0.34.0
 

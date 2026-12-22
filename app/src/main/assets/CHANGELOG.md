@@ -10,6 +10,7 @@ versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per 
 - A voice note whose key ran out of credit no longer gets stuck. OpenAI's newer "You have no credits remaining" reply was read as a short rate limit, so Tokalot waited instead of moving on; now it counts as out of credit and the recording is transcribed on this phone (the on-device model downloads first if needed).
 - Failed voice notes and chats have an "On this phone" button, so you can always transcribe them with the on-device model yourself.
 - Card errors are in plain words ("the OpenAI key is out of credit") instead of the raw HTTP reply.
+- Automatic for voice notes and chats now leaves alone whichever service you dictate with, not just Groq: it uses another key if you have one, otherwise this phone. Pick your dictation service for them yourself if you want it used.
 
 ## 1.98 · 2026-12-21
 - Imports page (Settings › Imports, or the Imports button on a chat's card): every WhatsApp chat and recording you brought in, how many voice messages are done, and what's left.

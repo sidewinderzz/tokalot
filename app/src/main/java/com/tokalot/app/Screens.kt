@@ -484,7 +484,7 @@ internal fun MainActivity.voiceCard(jobs: List<NoteImport.Info>): View {
                 val phoneFirst = prefs.importStt == SttChoice.LOCAL || (!groq && !openai)
                 add("Leave them out") { NoteImport.chooseVoice(this, j.id, false) }
                 if (groq && !openai) add("Add a paid key") { openSettings(SettingsScreen.KEYS) }
-                if (!groq && !openai) add("Add an OpenAI key") { openSettings(SettingsScreen.KEYS) }
+                if (!groq && !openai) add(if (NoteImport.dictationService(prefs) == SttChoice.OPENAI) "Add a key" else "Add an OpenAI key") { openSettings(SettingsScreen.KEYS) }
                 else add(if (groq && !openai) "Use my free key" else "Use my key", filled = !phoneFirst) { NoteImport.chooseVoice(this, j.id, true, "cloud") }
                 add("On this phone", filled = phoneFirst) { NoteImport.chooseVoice(this, j.id, true, "local") }
             }
@@ -1593,14 +1593,21 @@ class SettingsScreen(private val a: MainActivity) {
         }
         col.addView(stt)
 
-        // --- Voice notes and chats: their own service, so a long chat can't use up Groq's free allowance for dictation.
+        // --- Voice notes and chats: their own service, so a long chat can't use up the service you dictate with.
         section(col, "Voice notes and WhatsApp chats")
         val imp = card()
+        val dict = NoteImport.dictationService(prefs)
+        val keep = dict?.let { " Never ${it.label}, the service you dictate with, so a big chat can't use it up." }.orEmpty()
+        fun backup(c: SttChoice): String {
+            val others = listOf(SttChoice.OPENAI, SttChoice.GROQ).filter { it != c && it != dict }.map { it.label }
+            return (listOf("Your ${c.label} key first") + others.map { "then $it" } + "then this phone").joinToString(", ") + "."
+        }
+        fun pickNote(c: SttChoice) = backup(c) + if (c == dict) " This is also your dictation service, so a big chat can use up its allowance or credit." else keep
         val impChoices = listOf<Pair<SttChoice?, String>>(
-            null to "OpenAI if you have a key, otherwise this phone. Never Groq, so a big chat can't use up the free allowance you dictate with.",
-            SttChoice.OPENAI to "Your OpenAI key, with this phone as backup. Never Groq.",
+            null to "Another key if you have one, otherwise this phone.$keep",
+            SttChoice.OPENAI to pickNote(SttChoice.OPENAI),
             SttChoice.LOCAL to "On this phone only. Free, private, no limits, slower: best while charging.",
-            SttChoice.GROQ to "Groq first, then OpenAI, then this phone. A big chat can use up Groq's free allowance for the day.",
+            SttChoice.GROQ to pickNote(SttChoice.GROQ),
         )
         impChoices.forEachIndexed { i, (c, note) ->
             if (i > 0) imp.addView(divider())

@@ -1265,7 +1265,7 @@ public sealed class MainWindow : Window
                 body = NoteImport.Advice(S, j);
                 // The service picked in Settings decides which way is the main (filled) button.
                 var computerFirst = S.ImportStt == "LOCAL" || (!groq && !openai);
-                if (!groq && !openai) Add("Add an OpenAI key", () => OpenSettingsAt(KeysPage));
+                if (!groq && !openai) Add(NoteImport.DictationService(S) == "OPENAI" ? "Add a key" : "Add an OpenAI key", () => OpenSettingsAt(KeysPage));
                 else Add(groq && !openai ? "Use my free key" : "Use my key", () => NoteImport.ChooseVoice(S, j.Id, true, "cloud"), filled: !computerFirst);
                 Add("On this computer", () => NoteImport.ChooseVoice(S, j.Id, true, "local"), filled: computerFirst);
                 if (groq && !openai) Add("Add a paid key", () => OpenSettingsAt(KeysPage));
@@ -3362,14 +3362,22 @@ public sealed class MainWindow : Window
         }).ToArray()));
         if (S.Stt != "LOCAL") col.Children.Add(ModelField(S.SttModelPinned(S.SttOption), S.SttModel(S.SttOption), v => { S.SttModels[S.Stt] = v.Trim(); SaveSoon(); }));
 
-        // --- Voice notes and chats: their own service, so a long chat can't use up Groq's free allowance for dictation.
+        // --- Voice notes and chats: their own service, so a long chat can't use up the service you dictate with.
         Section(col, "Voice notes and WhatsApp chats");
+        var dict = NoteImport.DictationService(S);
+        var keep = dict != null ? $" Never {Catalog.SttById(dict).Label}, the service you dictate with, so a big chat can't use it up." : "";
+        string PickNote(string id)
+        {
+            var others = new[] { "OPENAI", "GROQ" }.Where(o => o != id && o != dict).Select(o => "then " + Catalog.SttById(o).Label);
+            var order = string.Join(", ", new[] { $"Your {Catalog.SttById(id).Label} key first" }.Concat(others).Append("then this computer")) + ".";
+            return order + (id == dict ? " This is also your dictation service, so a big chat can use up its allowance or credit." : keep);
+        }
         col.Children.Add(Ui.List(new (string Id, string Label, string Note)[]
         {
-            ("", "Automatic", "OpenAI if you have a key, otherwise this computer. Never Groq, so a big chat can't use up the free allowance you dictate with."),
-            ("OPENAI", "OpenAI", "Your OpenAI key, with this computer as backup. Never Groq."),
-            ("LOCAL", "On-device", "On this PC only. Free, private, no limits, slower."),
-            ("GROQ", "Groq Whisper", "Groq first, then OpenAI, then this computer. A big chat can use up Groq's free allowance for the day."),
+            ("", "Automatic", "Another key if you have one, otherwise this computer." + keep),
+            ("OPENAI", "OpenAI", PickNote("OPENAI")),
+            ("LOCAL", "On-device", "On this computer only. Free, private, no limits, slower."),
+            ("GROQ", "Groq Whisper", PickNote("GROQ")),
         }.Select(o =>
         {
             var service = o.Id is "" or "LOCAL" ? null : Catalog.SttById(o.Id).Service;

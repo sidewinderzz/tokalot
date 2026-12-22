@@ -352,9 +352,11 @@ object NoteImport {
         val days = maxOf(1, Math.ceil(secs / 3600 / 2).toInt())
         val sb = StringBuilder("${"%,d".format(count)} voice messages, about ${hours(secs)} of audio. ")
         when {
-            !groq && !openai -> sb.append(if (prefs.key(SttChoice.GROQ.service).isNotEmpty())
-                "Your Groq key is kept for dictation (pick Groq in Settings › Speech & AI to use it here). An OpenAI API key does them in minutes for about $openaiCost. "
-                else "An OpenAI API key does them in minutes for about $openaiCost. ")
+            !groq && !openai -> {
+                val kept = dictationService(prefs)?.takeIf { prefs.key(it.service!!).isNotEmpty() }
+                if (kept != null) sb.append("Your ${kept.label} key is kept for dictation (pick it under Voice notes and WhatsApp chats in Settings › Speech & AI to use it here). ")
+                if (kept != SttChoice.OPENAI) sb.append("An OpenAI API key does them in minutes for about $openaiCost. ")
+            }
             openai && (!groq || (prefs.importStt ?: prefs.stt) == SttChoice.OPENAI) -> sb.append("With your OpenAI key that's done in minutes and costs about $openaiCost. ")
             else -> {
                 sb.append("A free Groq key only allows so much audio an hour and a day (about 2 hours a day), so with it Tokalot works through them a bit at a time, every hour or two, for about $days day${if (days == 1) "" else "s"}. ")
@@ -367,10 +369,11 @@ object NoteImport {
         return sb.toString()
     }
 
-    /** Whether a Groq and an OpenAI key can be used for imports (Groq only when it's picked for them in Settings). */
+    /** Whether a Groq and an OpenAI key can be used for imports (the dictation service only when it's picked for them). */
     fun cloudKeys(prefs: Prefs): Pair<Boolean, Boolean> {
-        val spareGroq = prefs.importStt != SttChoice.GROQ
-        return Pair(!spareGroq && prefs.key(SttChoice.GROQ.service).isNotEmpty(), prefs.key(SttChoice.OPENAI.service).isNotEmpty())
+        val spare = dictationService(prefs).takeIf { it != prefs.importStt }
+        fun ok(c: SttChoice) = prefs.key(c.service!!).isNotEmpty() && c != spare
+        return Pair(ok(SttChoice.GROQ), ok(SttChoice.OPENAI))
     }
 
     fun hours(seconds: Double) = when {
@@ -586,21 +589,26 @@ object NoteImport {
     // ---------- the cloud calls ----------
 
     /**
-     * Where a recording is transcribed: the service picked for imports in Settings first, then the other keys as
-     * backup. Groq is used only when it's picked (for imports, or for this one), never by default or as a backup, so
-     * its free allowance stays for dictation. [via] is one import's own pick (Imports page): "GROQ", "OPENAI" or
-     * "local", which counts like a pick in Settings. On-device (picked, or "local") uses
-     * only the phone, never the cloud. With no key at all, the on-device model if it's on the phone.
+     * The service the person dictates with, which imports leave alone unless it's picked for them: a big chat would
+     * use up its allowance (or credit) and leave nothing for dictation. Null when dictation runs on the phone.
+     */
+    fun dictationService(prefs: Prefs): SttChoice? = prefs.stt.takeIf { it.service != null }
+
+    /**
+     * Where a recording is transcribed: the service picked for imports first, then the other keys as backup, then the
+     * phone. The service used for dictation is never used unless it's the one picked (for imports, or for this one),
+     * so it stays free for dictation. Automatic (nothing picked): the first other key, OpenAI before Groq, otherwise
+     * this phone. [via] is one import's own pick (Imports page): "GROQ", "OPENAI" or "local", which counts like a pick
+     * in Settings. On-device (picked, or "local") uses only the phone, never the cloud.
      */
     fun order(app: Context, prefs: Prefs, via: String? = null): List<SttChoice> {
         val explicit = when (via) { "local" -> SttChoice.LOCAL; "GROQ" -> SttChoice.GROQ; "OPENAI" -> SttChoice.OPENAI; else -> null }
-        // Automatic (nothing picked): OpenAI if there's a key, otherwise this phone. Never Groq: a big chat would use
-        // up its free allowance and leave nothing for dictation until it resets.
-        val first = explicit ?: prefs.importStt ?: if (prefs.key(SttChoice.OPENAI.service).isNotEmpty()) SttChoice.OPENAI else SttChoice.LOCAL
+        val picked = explicit ?: prefs.importStt
+        val spare = dictationService(prefs).takeIf { it != picked }
+        fun usable(c: SttChoice) = c.service != null && prefs.key(c.service).isNotEmpty() && c != spare
+        val first = picked ?: listOf(SttChoice.OPENAI, SttChoice.GROQ).firstOrNull { usable(it) } ?: SttChoice.LOCAL
         if (first == SttChoice.LOCAL) return listOf(SttChoice.LOCAL)
-        val spareGroq = first != SttChoice.GROQ
-        val cloud = (listOf(first) + listOf(SttChoice.GROQ, SttChoice.OPENAI))
-            .distinct().filter { it.service != null && prefs.key(it.service).isNotEmpty() && !(spareGroq && it == SttChoice.GROQ) }
+        val cloud = (listOf(first) + listOf(SttChoice.OPENAI, SttChoice.GROQ)).distinct().filter { usable(it) }
         return cloud.ifEmpty { listOf(SttChoice.LOCAL) }
     }
 
