@@ -188,8 +188,31 @@ public static class CloudStt
         using var req = new HttpRequestMessage(HttpMethod.Post, baseUrl + "/audio/transcriptions") { Content = form };
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
         using var res = await Net.Http.SendAsync(req, ct);
+        SttAllowance.Heard(baseUrl, (int)res.StatusCode,
+            res.Headers.TryGetValues("x-ratelimit-remaining-requests", out var left) ? left.FirstOrDefault() : null);
         return ((int)res.StatusCode, await res.Content.ReadAsStringAsync(ct));
     }
+}
+
+/**
+ * How many speech requests the service still allows today, as its last reply said (Groq sends
+ * x-ratelimit-remaining-requests with every answer). Some keys get as few as 100 a day, and "Transcribe while I
+ * talk" spends one per piece, so a few long dictations used it up and the rest fell back to the local model.
+ * When it runs low, dictations go up whole: one request each. In memory only. Same as Android's SttAllowance.
+ */
+public static class SttAllowance
+{
+    /** Below this many requests left today, recordings are no longer sent in pieces. */
+    public const int Low = 30;
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> Left = new();
+
+    public static void Heard(string baseUrl, int code, string? remaining)
+    {
+        if (int.TryParse(remaining?.Trim(), out var n)) Left[baseUrl] = n;
+        else if (code == 429) Left[baseUrl] = 0;
+    }
+
+    public static bool IsLow(string baseUrl) => Left.TryGetValue(baseUrl, out var n) && n < Low;
 }
 
 /**

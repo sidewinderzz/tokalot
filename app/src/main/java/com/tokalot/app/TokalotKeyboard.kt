@@ -145,7 +145,6 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         /** How long "Save" and "Learned · undo" stay on the bar, typing or not. */
         private const val OFFER_MS = 5000L
         /** The AI word check is tried this often before a word is learned without it. */
-        private const val CHECK_TRIES = 2
         /** The clipboard list: kept out of backups (see [ClipHistory]). */
         private const val CLIPS_FILE = "keyboard_clips.json"
         /** How long a new screenshot or copied picture is offered on the bar. */
@@ -1522,6 +1521,14 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         if (proof && check != null) main.postDelayed(proofTick, PROOF_MS)
     }
 
+    /** The last dictation typed into the text box [dictatedIn]: its words are never changed afterwards. */
+    private var dictated: String? = null
+    private var dictatedIn = -1
+
+    /** Which of [spans] (read from [before]) lie in the last dictation typed into this box: those the keyboard never changes. */
+    private fun dictatedSpans(before: String, spans: List<SentenceModel.Companion.Span>): Set<Int> =
+        TextTools.spansInside(before, dictated?.takeIf { dictatedIn == session }, spans.map { it.start to it.end })
+
     /** The sentence before the cursor as [SentenceCheck] wants it, with the taps of the words still remembered. */
     private fun typedSentence(spans: List<SentenceModel.Companion.Span>): List<SentenceCheck.Typed> {
         val left = ArrayList(recent)
@@ -1599,6 +1606,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         val spans = SentenceModel.spans(if (ended) text else before)
         if (spans.size < 2) return
         val sentence = typedSentence(spans)
+        val frozen = dictatedSpans(if (ended) text else before, spans)
         val gen = ++backGen
         val box = session
         // The last few words as one stream of taps: the pieces still remembered that are the sentence's last words.
@@ -1629,7 +1637,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
                 }
             }
             // Once the sentence is finished its last word is read too, with the end of the sentence after it.
-            val fix = read(c, sentence, maxOf(0, spans.size - 1 - SentenceCheck.AFTER) until (if (ended) spans.size else spans.size - 1), gen, ended)
+            val fix = read(c, sentence, maxOf(0, spans.size - 1 - SentenceCheck.AFTER) until (if (ended) spans.size else spans.size - 1), gen, ended, frozen)
                 ?.filter { it.sure }?.maxByOrNull { it.gain } ?: return@execute
             main.post {
                 if (gen != backGen || box != session || instance !== this || busy()) return@post
@@ -1640,10 +1648,11 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     }
 
     /** The words at [range] of [sentence] that read better as another, or null once the text has moved on ([gen]). */
-    private fun read(c: SentenceCheck, sentence: List<SentenceCheck.Typed>, range: IntRange, gen: Int, ended: Boolean = false): List<SentenceCheck.Fix>? {
+    private fun read(c: SentenceCheck, sentence: List<SentenceCheck.Typed>, range: IntRange, gen: Int, ended: Boolean = false, frozen: Set<Int> = emptySet()): List<SentenceCheck.Fix>? {
         val out = ArrayList<SentenceCheck.Fix>()
         for (i in range) {
             if (gen != backGen) return null
+            if (i in frozen) continue
             runCatching { c.checkAt(sentence, i, ended) }
                 .onFailure { android.util.Log.w("TokalotKeyboard", "reading the sentence again failed", it) }.getOrNull()?.let { out += it }
         }
@@ -1743,10 +1752,11 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         val spans = SentenceModel.spans(before)
         if (spans.size < 3) return
         val sentence = typedSentence(spans)
+        val frozen = dictatedSpans(before, spans)
         val gen = ++backGen
         val box = session
         reader.execute {
-            val fixes = read(c, sentence, spans.indices, gen, ended) ?: return@execute
+            val fixes = read(c, sentence, spans.indices, gen, ended, frozen) ?: return@execute
             if (fixes.isEmpty()) return@execute
             main.post {
                 if (gen != backGen || box != session || instance !== this || busy() || word.isNotEmpty()) return@post
@@ -1861,14 +1871,14 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         if (enough) vet(p.word)
     }
 
-    /** Words whose AI check couldn't be made, and how often: after [CHECK_TRIES] the word is learned without it. */
-    private val checkFails = HashMap<String, Int>()
 
     /**
      * [w] has been used often enough to learn. With "Check new words with AI" on, the cleanup model is asked first
      * whether it's a typo; a typo is not learned and stops being counted. Words saved by hand never come here.
      */
     private fun vet(w: String) {
+        // Two words a missed space ran together ("page.Also"): never a word, and it would reach dictation's spelling list.
+        if (TextTools.glued(w)) return
         val p = Prefs(this)
         if (!p.kbCheckWords || !p.cleanupReady) { learn(w); return }
         val app = applicationContext
@@ -1879,17 +1889,15 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
                 val bad = junk.getOrNull()
                 when {
                     bad == null -> {
-                        // No answer (offline, a key problem): asked again at the next use, then learned regardless.
-                        val n = (checkFails[w] ?: 0) + 1
-                        if (n >= CHECK_TRIES) { checkFails.remove(w); learn(w) }
-                        else { checkFails[w] = n; synchronized(LOCK) { learnLog?.again(w) } }
+                        // No answer (offline, a key problem, the service's limit): asked again at the next use. Never
+                        // learned unchecked: a typo learned here goes into the dictionary dictation spells by too.
+                        synchronized(LOCK) { learnLog?.again(w) }
                     }
                     bad -> {
-                        checkFails.remove(w)
                         synchronized(LOCK) { learnLog?.refuse(w) }
                         offer("Not saved “$w” · save") { learn(w) }
                     }
-                    else -> { checkFails.remove(w); learn(w) }
+                    else -> learn(w)
                 }
             }
         }.start()
@@ -3604,6 +3612,9 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         if (prefs.fitSentence) t = TextTools.fit(t, TextTools.spot(before, after), prefs.words, lowercase = !fitted)
         t = TextTools.pad(t, before.lastOrNull(), after.firstOrNull())
         ic.commitText(t, 1)
+        // The look back and the proofreader leave these words alone: the dictation's cleanup already chose them.
+        dictated = t.trim().takeIf { it.isNotEmpty() }
+        dictatedIn = session
         updateShift()
         // What was just said steers the typing that follows it.
         main.postDelayed({ if (instance === this) refreshSpoken() }, 1500)

@@ -2,6 +2,48 @@ package com.tokalot.app
 
 /** Plain-code text handling: noise stripping, the no-AI fallback cleanup, and snippets. */
 object TextTools {
+    /**
+     * Two words run together by a missed space ("did.We", "page.Also", "verticalAlso", "sideOf"): a lower-case word
+     * of 2+ letters, maybe a full stop, then a capitalised word. Never a real name (iPhone, eBay, GitHub, McKay, macOS
+     * all fail it). Such an entry is kept out of the speech model's hint and the cleanup's spelling list, where it
+     * would teach them to glue sentences together, and is never learned.
+     */
+    private val GLUED = Regex("""^\p{Ll}{2,}[.!?]?\p{Lu}\p{Ll}+$""")
+    /**
+     * What to tell the user when a speech service turned a dictation down. A used-up daily limit or an account with no
+     * credit is said plainly: otherwise the dictation quietly falls back to the weaker on-device model and it just
+     * seems to have got worse.
+     */
+    fun sttTrouble(label: String, message: String?): String {
+        val m = message.orEmpty()
+        return when {
+            "429" in m && Regex("(?i)per day|RPD").containsMatchIn(m) -> "$label's daily limit is used up (it resets within a day)"
+            Regex("(?i)no credits|insufficient_quota|exceeded your current quota").containsMatchIn(m) -> "$label has no credit left on its account"
+            else -> "$label failed: ${m.take(80)}"
+        }
+    }
+
+    fun glued(word: String) = GLUED.matches(word)
+
+    /** The dictionary as the speech model and the cleanup are given it: without [glued] entries. */
+    fun speechWords(words: List<String>) = words.filterNot { glued(it) }
+
+    /**
+     * Which of [spans] (start to end, places in [before]) lie wholly inside the last occurrence of [inserted] in
+     * [before]. When [before] starts partway into [inserted] (a long dictation), the part of it that is there counts.
+     */
+    fun spansInside(before: String, inserted: String?, spans: List<Pair<Int, Int>>): Set<Int> {
+        if (inserted.isNullOrEmpty() || spans.isEmpty()) return emptySet()
+        var from = before.lastIndexOf(inserted)
+        var to = from + inserted.length
+        if (from < 0) {
+            // The window before the cursor begins inside the dictation: its longest tail that the window starts with.
+            val cut = (1 until inserted.length).firstOrNull { inserted.length - it >= 8 && before.startsWith(inserted.substring(it)) } ?: return emptySet()
+            from = 0; to = inserted.length - cut
+        }
+        return spans.indices.filter { spans[it].first >= from && spans[it].second <= to }.toSet()
+    }
+
     private val NOISE = Regex("""\[[^\]]*]|\((?:music|laughs?|applause|silence|inaudible|blank_audio|noise)[^)]*\)|\*[^*]*\*""", RegexOption.IGNORE_CASE)
     private val FILLERS = Regex("""(?i)\b(?:um+|uh+|erm|hmm+)\b[,.]?\s*""") // not "er"/"mm": real words (the ER, 5 mm)
     private val SPACES = Regex("""\s+""")

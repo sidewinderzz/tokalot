@@ -126,8 +126,9 @@ public static class Cleanup
         var timeoutMs = 15000 + text.Length * 5; // long dictations take longer to rewrite
         var key = s.Key(choice.Service);
         var model = s.CleanupModel(choice);
-        var system = shell ? ShellPrompt(appLabel, s.Words, hasSnippets)
-            : SystemPrompt(s.StyleFor(category), category, appLabel, s.Words, s.CustomInstructions, hasSnippets, s.AutoLanguage, s.Polish);
+        var words = TextTools.SpeechWords(s.Words);
+        var system = shell ? ShellPrompt(appLabel, words, hasSnippets)
+            : SystemPrompt(s.StyleFor(category), category, appLabel, words, s.CustomInstructions, hasSnippets, s.AutoLanguage, s.Polish);
         if (pieces && !shell) system = system.TrimEnd() + "\n\n" + LiveStt.CleanupNote;
         var user = "<transcript>\n" + text + "\n</transcript>";
         long inTok = 0, outTok = 0;
