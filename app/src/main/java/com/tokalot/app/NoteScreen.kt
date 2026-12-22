@@ -194,6 +194,8 @@ class NoteScreen(private val a: MainActivity, private val id: Long, private val 
             else items += "Move to Home" to {
                 if (runCatching { Notes.setHome(this, id, true) }.isSuccess) toast("Moved to Home") else toast("Couldn't move it")
             }
+            // Float a note (beta): this note over any app, to read while recording a reply.
+            items += "Float on screen" to { if (NoteFloat.show(this, id)) toast("Floating. Open the app you're replying in.") }
             items += "Copy text" to { copy(note.text) }
             items += "Share" to {
                 startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND)

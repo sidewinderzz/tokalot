@@ -31,6 +31,7 @@ class FlickMenuView(ctx: Context, private val accent: Int) : View(ctx) {
         FlickLayout.Choice.NOTE to ctx.getDrawable(R.drawable.ic_note)?.mutate(),
         FlickLayout.Choice.REMINDER to ctx.getDrawable(R.drawable.ic_bell)?.mutate(),
         FlickLayout.Choice.LIST to ctx.getDrawable(R.drawable.ic_checklist)?.mutate(),
+        FlickLayout.Choice.FLOAT to ctx.getDrawable(R.drawable.ic_float)?.mutate(),
     )
 
     private val disc = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#EE2C2C30") }

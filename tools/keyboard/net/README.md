@@ -25,3 +25,19 @@ holdout2 hurried 16.05 -> 16.34%.
 
 Cuts a person's own dictations down to sentences of common words only (no names, numbers, links or topic words),
 for a small share of the public model's training text. Run on their own computer; its output is never committed.
+
+## The picker (app/src/main/java/com/tokalot/app/Picker.kt)
+
+Scores autocorrect's shortlist at each space (the word as typed, the engine's pick, its best other readings; 16
+numbers each, see Autocorrect.pickerItems) and puts in the best. The engine's guards run first: put-back and kept
+words, texting short forms, sound-spellings, abbreviations, apostrophe/capital fixes are never handed to it, and a
+correctly spelled word the engine left alone is only swapped at softmax share >= PICK_REAL (0.9). Same test switch.
+
+    BOPTS="-Ddecoder=1 -Dpharvest=/tmp/p.csv" ./bench.sh retro real /tmp/gen.txt typical 41 1   # also hurried
+    python3 ../net/train_picker.py --out /tmp/picker.txt --wrong-weight 3 /tmp/p*.csv
+    BOPTS="-Ddecoder=1 -Dpicker=/tmp/picker.txt" ./bench.sh retro real data/holdout2.txt typical 11 2
+
+First picker (2026-12-22, 58,202 shortlists from 6,000 generated sentences): over 8 bench runs 759 -> 709 word
+errors. holdout2 typical 6.04 -> 4.96% (seed 11), 5.38 -> 5.34% (seed 14); holdout2 hurried 16.05 -> 14.64%;
+holdout2 careful 1.51 -> 1.61%; tune typical 3.83 -> 3.96%, hurried 18.02 -> 17.06%, careful 2.35 -> 1.83%;
+keep.txt clean 9 -> 11 ("Yeami" now read as "Team" at the space).

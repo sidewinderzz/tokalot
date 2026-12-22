@@ -2710,6 +2710,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
             KeyboardToolbar.EMOJI -> openEmoji()
             KeyboardToolbar.GIF -> openGif(gifKind)
             KeyboardToolbar.SETTINGS -> openApp(settings = true)
+            KeyboardToolbar.FLOAT -> floatNote()
             KeyboardToolbar.THEME -> {
                 // Flips what's showing now; "Match phone" comes back from the menu or Settings.
                 prefs.kbTheme = if (kv?.theme?.dark == true) "light" else "dark"
@@ -2789,6 +2790,17 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     }
 
     override fun onMenuClose() = closeMenu()
+
+    override fun onMenuFloat() {
+        closeMenu()
+        floatNote()
+    }
+
+    /** Float a note (beta): the panel over the screen, or closed again. Without a way to show it, Tokalot asks for one. */
+    private fun floatNote() {
+        if (NoteFloat.isShowing || OfflineFlowService.instance != null || android.provider.Settings.canDrawOverlays(this)) NoteFloat.toggle(this)
+        else runCatching { startActivity(FloatActivity.intent(this)) }
+    }
 
     // ------------------------------------------------------------------ things to paste on the bar
 
