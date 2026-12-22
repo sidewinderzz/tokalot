@@ -6,6 +6,19 @@ the text of each GitHub release. Add a "## <versionName>" section, newest first,
 versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per change.
 -->
 
+## 2.00 · 2026-12-22
+- Keyboard: words spelled the way they sound, texting style, stay as you typed them: "cud", "wud", "shud", "luv", "wat", "nite", "neva", "thanx" and about a hundred more. They were being swapped for a different word ("cud" became "did"), often a moment later. Where the word they stand for makes no sense ("on my wat") it's still fixed.
+- Keyboard: a dot typed after a space for a file type or web address stays put: "save it as .tap" no longer turns into "as. Tap". The dot still moves onto the word before when a space or nothing follows it, as at the end of a sentence.
+- Keyboard: < and > are on the second symbols page (tap =\<), next to %. Long-press ( or ) on the ?123 page for < > [ ] { } too. © and ® moved into a long press on ™.
+- Keyboard: a new test switch, "Neural autocorrect (test)" in Settings › Keyboard, off by default. On, two small neural networks on the phone help autocorrect: one picks the word at each space from the ones that fit your taps and the sentence (in our typing tests about 7% fewer wrong words, and up to a fifth fewer on messages it never saw), the other stops changes it is fairly sure are wrong. Words you put back, texting short forms and words typed on purpose stay protected. Trained on simulated typing; nothing leaves the phone.
+- Keyboard: letters of an abbreviation typed in lower case stay as you typed them: "ai" isn't turned into "air" and "ttf" isn't swapped for another word, either as you type or by the keyboard's second look a few words later. Only a slip the sentence plainly wants fixed ("the ai is cold") still becomes the word.
+- Keyboard: a word you put back stays put back. Undoing a fix (backspace straight after it, Undo on the bar, or deleting the fix and typing your word again) now holds in that app for 3 hours. Before, many chat apps reset their text box now and then, and the keyboard forgot, so the same fix came back a few words later.
+
+## 1.99 · 2026-12-22
+- Float a note (beta): a small panel that floats over any app, so you can read a note or a shared voice message while you record your reply in WhatsApp. Pick from "Shared & imported" (voice messages and chats shared into Tokalot) or "My notes", then switch between the Full text, its Summary and its Points. Making a summary or the points saves them with the note.
+- The panel never takes the keyboard or the touches beside it. It sizes itself to what it shows, drags by its top bar, resizes from its corner, shrinks to a small button with –, and A− / A+ change the text size. ▶ scrolls it by itself like a teleprompter (hold ▶ to change the speed; touching the text stops it).
+- Open it from the keyboard (its menu, or add "Float a note" to the top bar), the floating mic's hold menu (the new Float choice), a "Float a note" Quick Settings tile, a long-press on the Tokalot icon, or Float on screen in a note's ⋮ menu. With the accessibility switch on it needs nothing else; without it, Android asks once for "Display over other apps".
+
 ## 1.98 · 2026-12-21
 - Imports page (Settings › Imports, or the Imports button on a chat's card): every WhatsApp chat and recording you brought in, how many voice messages are done, and what's left.
 - Pause and Resume a chat. A chat you stopped earlier has "Finish the rest", which transcribes only the voice messages it hadn't got to.

@@ -180,7 +180,8 @@ class TapDecoder(private val words: KeyboardWords, private val model: SentenceMo
             // The piece as it stands, and (not for the last one, or one that is locked) what else its taps could be.
             val others = if (locked[i] || !wordy(i)) emptyList() else cands(p.typed, taps, start[i], end[i], null, null)
             shownCost[i] = others.firstOrNull { it.lower == low }?.cost ?: 0f
-            val asShown = held { Cand(p.shown, low, shownCost[i], max(words.probOf(p.shown), words.probOf(low))) }
+            // The letters of an abbreviation ("ai", "ttf") are a word as typed, not a garble to be read again freely.
+            val asShown = held { Cand(p.shown, low, shownCost[i], max(max(words.probOf(p.shown), words.probOf(low)), ac.abbreviationProb(p.shown))) }
             // The last piece has nothing after it yet, and autocorrect has had its say: only a piece that is no word gets another.
             val plain = if (locked[i] || i == n - 1 && held { isWord(p.shown) }) listOf(asShown) else listOf(asShown) + others.filter { it.lower != low }
             add(start[i], Edge(end[i], plain, 0f, p.typed, i, i))
@@ -278,7 +279,7 @@ class TapDecoder(private val words: KeyboardWords, private val model: SentenceMo
         // What stands in the text, as a reading of its own.
         val asShown = held { (0 until n).map { i ->
             val low = pieces[i].shown.lowercase()
-            Item(pieces[i].shown, low, max(words.probOf(pieces[i].shown), words.probOf(low)), EDIT * shownCost[i], i, i)
+            Item(pieces[i].shown, low, max(max(words.probOf(pieces[i].shown), words.probOf(low)), ac.abbreviationProb(pieces[i].shown)), EDIT * shownCost[i], i, i)
         } }
         fun score(items: List<Item>): Float {
             var t = 0f
@@ -329,6 +330,8 @@ class TapDecoder(private val words: KeyboardWords, private val model: SentenceMo
         val w = p.shown
         if (w.isEmpty() || w.length > 24 || w.any { it.isDigit() } || w.drop(1).any { it.isUpperCase() }) return true
         if (w[0].isUpperCase() && w != "I" && !(i == 0 && sentenceStart)) return true
+        // A word spelled the way it sounds ("cud", "luv"), left as typed, was typed so on purpose.
+        if (w == p.typed && ac.soundSpelling(w) != null) return true
         return keep(w.lowercase()) || keep(p.typed.lowercase())
     }
 
