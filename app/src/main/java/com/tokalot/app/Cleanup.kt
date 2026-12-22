@@ -145,8 +145,9 @@ object Cleanup {
         val key = prefs.key(choice.service)
         val model = prefs.cleanupModel(choice)
         // shell: Terminal command mode, with what is known about the phone.
-        val system = if (shell != null) shellPrompt(appLabel, prefs.words, hasSnippets, shell)
-            else systemPrompt(prefs.styleFor(category), category, appLabel, prefs.words, prefs.customInstructions, hasSnippets, prefs.autoLanguage, polish, spot, typed)
+        val words = TextTools.speechWords(prefs.words)
+        val system = if (shell != null) shellPrompt(appLabel, words, hasSnippets, shell)
+            else systemPrompt(prefs.styleFor(category), category, appLabel, words, prefs.customInstructions, hasSnippets, prefs.autoLanguage, polish, spot, typed)
                 .let { if (pieces) it.trimEnd() + "\n\n" + LiveStt.CLEANUP_NOTE else it }
         val user = "<transcript>\n$text\n</transcript>"
         // A long dictation takes the model longer to write out again: 15 s plus 1 s per 200 characters, up to a minute.

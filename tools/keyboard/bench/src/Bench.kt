@@ -71,6 +71,7 @@ fun main(args: Array<String>) {
                 println(args[i + 1] + " | " + args[i + 2].split(',').joinToString { "$it ${n.logProb(it)}" } + " | top " + n.top(8)); i += 3 }
             "eos" -> { for (c in args[i + 1].split('|')) { val n = B.model!!.after(c.trim().split(' ').filter { it.isNotEmpty() }); println("${c.trim()} . ${n.endLogProb()}") }; i += 2 }
             "twins" -> { twins(args[i + 1]); i += 2 }
+            "dictated" -> { dictated(args[i + 1]); i += 2 }
             "live" -> { live(args[i + 1], args[i + 2].toFloat(), args[i + 3].toInt()); i += 4 }
             "dec" -> { dec(args[i + 1]); i += 2 }
             "c" -> { val ws = args[i + 1].split(' ').map { SentenceCheck.Typed(it) }; println(args[i + 1] + " => " + B.check.check(ws, 0, true).joinToString { "${it.from}->${it.to} (${"%.1f".format(it.gain)}${if (it.sure) " sure" else ""})" }); i += 2 }
@@ -448,4 +449,31 @@ fun twins(file: String) {
     }
     println("twins ${File(file).name}: $n words. Written right: left alone $kept, wrongly changed $brokeSure, wrongly offered $brokeHint. Written wrong: fixed $fixed, offered $offered, missed $missed")
     println("  wrongly touched: $bad"); println("  missed: $miss")
+}
+
+/**
+ * dictated <file>: each line is text that dictation typed (no taps). The keyboard's proofread reads the sentence
+ * before the cursor once typing pauses and changes a word it is sure about; this counts how many dictated words
+ * it would change. Every one is the keyboard undoing the dictation's cleanup. -Dshow=N lists them.
+ */
+fun dictated(file: String) {
+    val show = System.getProperty("show")?.toInt() ?: 0
+    var words = 0; var changed = 0; var lines = 0; var shown = 0
+    for (line in File(file).readLines().map { it.trim() }.filter { it.isNotEmpty() }) {
+        lines++
+        // proofread reads one sentence at a time (the one before the cursor), so each sentence is read on its own.
+        for (s in line.split(Regex("(?<=[.!?])\\s+"))) {
+            val before = s.trimEnd(' ', '.', '!', '?')
+            val ended = before.length < s.trimEnd(' ').length
+            val spans = SentenceModel.spans(before)
+            if (spans.size < 3) continue
+            words += spans.size
+            val sentence = spans.map { SentenceCheck.Typed(it.word) }
+            val fixes = spans.indices.mapNotNull { B.check.checkAt(sentence, it, ended) }
+            val sure = fixes.filter { it.sure && (it.index < spans.size - 1 || ended) }.maxByOrNull { it.gain } ?: continue
+            changed++
+            if (shown < show) { shown++; println("  ${sure.from} -> ${sure.to}  (${sure.why}): $s") }
+        }
+    }
+    println("dictated: $lines lines, $words words, proofread would change $changed words (%.2f%% of words)".format(100.0 * changed / maxOf(1, words)))
 }
