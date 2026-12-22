@@ -6,10 +6,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/sidewinderzz/tokalot/releases/latest"><img src="https://img.shields.io/github/v/release/sidewinderzz/tokalot?style=for-the-badge&label=Android%20APK&color=F2A93B&logo=android&logoColor=white" alt="Download the latest Android APK"></a>
-  &nbsp;
-  <a href="https://github.com/sidewinderzz/tokalot/releases/download/desktop/TokalotSetup.exe"><img src="https://img.shields.io/badge/Windows-Download%20installer-F2A93B?style=for-the-badge" alt="Download the Windows installer"></a>
+  <a href="https://sidewinderzz.github.io/tokalot/"><img src="https://img.shields.io/badge/%E2%AC%87%20Download%20Tokalot-F2A93B?style=for-the-badge" alt="Download Tokalot" height="48"></a>
 </p>
+<p align="center"><b><a href="https://sidewinderzz.github.io/tokalot/">Download page</a></b> picks the right file for your device: Android, Windows, Mac or Linux.</p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/Android-8.0%2B-3A3A3C?logo=android&logoColor=white" alt="Android 8.0+">
@@ -25,6 +24,19 @@
 **Tokalot** *(talk-a-lot)* is voice typing for your phone and your PC. Talk, and Tokalot types what you meant: filler words gone, self-corrections applied, formatted for the app you're in. On Android a small button floats above the keyboard you already use. On Windows you hold **Ctrl+Win** in any app, and there are early Linux (**Ctrl+Super**) and Mac (**Ctrl+Cmd**) builds that work the same way. You bring your own API keys, so there's no subscription, account or Tokalot server.
 
 <sub>Inspired by <a href="https://wisprflow.ai">Wispr Flow</a>, which is excellent and worth paying for if you want a polished product. Tokalot is an independent, open-source take for people who'd rather bring their own keys. Not affiliated with Wispr.</sub>
+
+## Download
+
+| Your device | Download |
+|---|---|
+| **Windows** (most PCs, Intel or AMD) | [**TokalotSetup.exe**](https://github.com/sidewinderzz/tokalot/releases/download/desktop/TokalotSetup.exe) |
+| **Windows on ARM** (Snapdragon laptops) | [**TokalotSetup-arm64.exe**](https://github.com/sidewinderzz/tokalot/releases/download/desktop/TokalotSetup-arm64.exe) |
+| **Android** phone or tablet | [**Tokalot .apk**](https://sidewinderzz.github.io/tokalot/?get=android) |
+| **Mac** with Apple silicon (M1 or newer), experimental | [**Tokalot for Mac**](https://sidewinderzz.github.io/tokalot/?get=mac) |
+| **Linux**, Intel or AMD, beta | [**Tokalot for Linux**](https://sidewinderzz.github.io/tokalot/?get=linux) |
+| **Linux on ARM** (Raspberry Pi 4/5), beta | [**Tokalot for Linux ARM**](https://sidewinderzz.github.io/tokalot/?get=linux-arm) |
+
+Not sure which Windows you have? Open **Settings › System › About**: if **System type** says "ARM-based processor", pick Windows on ARM. If in doubt, the regular Windows one also runs on ARM PCs and moves itself to the ARM build at its next update. Step-by-step install help is on the [download page](https://sidewinderzz.github.io/tokalot/), and every older version is under [Releases](https://github.com/sidewinderzz/tokalot/releases).
 
 ## How it works
 
@@ -116,7 +128,7 @@ If a provider is down or out of free quota, Tokalot tries another one you have a
 
 ### Android
 
-1. **Install.** Download the APK from [Releases](https://github.com/sidewinderzz/tokalot/releases/latest) and open it on your phone. Want new features early? Install the [beta](https://github.com/sidewinderzz/tokalot/releases/download/android-beta/Tokalot-beta.apk) instead, or turn on **Get beta updates** under Settings › About.
+1. **Install.** Open the [download page](https://sidewinderzz.github.io/tokalot/) on your phone, tap **Download for Android** and open the file. Want new features early? Install the [beta](https://github.com/sidewinderzz/tokalot/releases/download/android-beta/Tokalot-beta.apk) instead, or turn on **Get beta updates** under Settings › About.
 2. **Add a key.** Get a free key at [console.groq.com/keys](https://console.groq.com/keys) and paste it in Tokalot's ☰ Settings.
 3. **Allow the mic and turn on the accessibility switch.** The app explains exactly what that permission is used for before it takes you there.
 4. **Talk.** Tap any text box, then tap the floating button.
@@ -148,14 +160,14 @@ No text box? Turn on **Voice notes (beta)** in Settings, then hold **Ctrl+Shift+
 
 ### Linux (beta)
 
-A port of the Windows app, for X11 and Wayland desktops on 64-bit Intel/AMD and ARM64 (such as a Raspberry Pi 4/5): hold **Ctrl+Super** and talk. Download the newest `Tokalot-linux-x64` or `Tokalot-linux-arm64` build from [Releases](https://github.com/sidewinderzz/tokalot/releases) (tagged `linux-v…`, marked pre-release) and follow [linux/README.md](linux/README.md). It needs two one-time permissions, which the app shows you with a Copy button.
+A port of the Windows app, for X11 and Wayland desktops on 64-bit Intel/AMD and ARM64 (such as a Raspberry Pi 4/5): hold **Ctrl+Super** and talk. Get it from the [download page](https://sidewinderzz.github.io/tokalot/?get=linux) ([ARM64 here](https://sidewinderzz.github.io/tokalot/?get=linux-arm)) and follow [linux/README.md](linux/README.md). It needs two one-time permissions, which the app shows you with a Copy button.
 
 > [!WARNING]
 > The Linux build has only been run under WSL so far, not on a real Linux desktop. Recording, pasting, the tray icon and the on-screen indicator may need fixes on your setup. If you try it, please open an issue with your distro, desktop and the output of `Tokalot --diagnose`.
 
 ### Mac (experimental)
 
-A port of the Linux app for Macs with Apple silicon (M1 or newer) on macOS 15 or newer: hold **Ctrl+Cmd** and talk. Download the newest `Tokalot-mac-arm64` zip from [Releases](https://github.com/sidewinderzz/tokalot/releases) (tagged `mac-v…`, marked pre-release), move Tokalot.app to Applications and follow [mac/README.md](mac/README.md). The app isn't signed by Apple yet, so the first start needs **System Settings › Privacy & Security › Open Anyway**, and it asks for three permissions (Input Monitoring, Accessibility, Microphone), which the app shows you with a button to each.
+A port of the Linux app for Macs with Apple silicon (M1 or newer) on macOS 15 or newer: hold **Ctrl+Cmd** and talk. Get it from the [download page](https://sidewinderzz.github.io/tokalot/?get=mac), move Tokalot.app to Applications and follow [mac/README.md](mac/README.md). The app isn't signed by Apple yet, so the first start needs **System Settings › Privacy & Security › Open Anyway**, and it asks for three permissions (Input Monitoring, Accessibility, Microphone), which the app shows you with a button to each.
 
 > [!WARNING]
 > The Mac build has only been run on GitHub's build machines, never by a person on a real Mac. The shortcut, the microphone, pasting, the permission prompts, the menu-bar icon and the recording indicator have not been tried by hand and may need fixes. If you try it, please comment on the ["Mac testers wanted" issue](https://github.com/sidewinderzz/tokalot/issues/6) with your Mac, macOS version and the output of `Tokalot --diagnose`.
