@@ -15,7 +15,26 @@ object B {
         KeyboardWords.load(it, File("$A/en_US_extra.txt").bufferedReader(), File("$A/en_US_chat.txt").bufferedReader()) }
         .also { w -> if (System.getProperty("nopairs") == null) GZIPInputStream(File("$A/en_US_pairs.txt.gz").inputStream()).bufferedReader().use { w.addPairs(it) } }
     var model: SentenceModel? = null
-    val ac = Autocorrect(words).also { a -> if (System.getProperty("actrace") != null) a.trace = { println("        " + it) } }
+    val ac = Autocorrect(words).also { a ->
+        if (System.getProperty("actrace") != null) a.trace = { println("        " + it) }
+        System.getProperty("picker")?.let { a.picker = Picker.load(File(it).readText()) ?: error("bad picker file") }
+        System.getProperty("preal")?.let { Autocorrect.PICK_REAL = it.toFloat() }
+        System.getProperty("pharvest")?.let { path ->
+            val out = java.io.PrintWriter(java.io.FileWriter(path, true), true)
+            a.observe = { _, forms, items ->
+                val m = meantNow
+                // The meant word as written ("I", not "i"); failing that, in any case.
+                val at = m?.let { forms.indexOf(it).takeIf { i -> i >= 0 } ?: forms.indexOfFirst { f -> f.equals(it, ignoreCase = true) } } ?: -1
+                if (at >= 0) {
+                    groups++
+                    for ((i, x) in items.withIndex()) out.println(x.joinToString(",") + ",${if (i == at) 1 else 0},$groups")
+                }
+            }
+        }
+    }
+    /** The word meant where the bench is typing now, for labelling the picker's shortlists (-Dpharvest). */
+    var meantNow: String? = null
+    private var groups = 0
     var retro = false
     val decoder by lazy { TapDecoder(words, model!!, ac).also { d -> if (System.getProperty("trace") != null) d.trace = { println("        " + it) }; System.getProperty("dsure")?.let { d.sure = it.toFloat() } } }
     val useDecoder get() = System.getProperty("decoder") != null

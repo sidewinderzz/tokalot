@@ -53,6 +53,12 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
      * [predict] set it). With it, "what came before" is the whole sentence so far, not just a word or two.
      */
     private var next: SentenceModel.NextWords? = null
+    /** The learned picker ([Picker]): where set, it picks the word at the space from the engine's shortlist. */
+    var picker: Picker? = null
+    /** For the test bench: each shortlist the picker would see (the forms, item 0 the word as typed, and their numbers). */
+    var observe: ((typed: String, forms: List<String>, items: List<FloatArray>) -> Unit)? = null
+    /** [choose] left the word alone because the user protected it (kept, put back, typed on purpose): the picker isn't asked. */
+    private var guarded = false
 
     /** A real word is only swapped for a near miss of it when that is this much likelier (see [choose]). */
     /** How strongly (natural log of its chance) the model must expect a word for a short non-word one letter off to become it. */
@@ -123,6 +129,11 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
 
     companion object {
         const val SWAP_LEAD = 4.5f
+        /** At most this many words on the picker's shortlist ([pickerItems]). */
+        const val PICK_MAX = 8
+        /** How sure (softmax share) the picker must be to swap a real word the engine left alone. */
+        var PICK_REAL = 0.9f
+        private const val UNKNOWN_LP = -20f
         /** About one chance in fifty: among the ten likeliest next words. */
         const val LED_MIN = -4f
         private const val LED_TRIES = 12
@@ -411,7 +422,21 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         // The typed word's own score, to compare corrections with.
         val typedScore = typedForm?.let { score(it, 0f, prev, prev2 = prev2) }
         reason = null
-        val pickForm = if (auto && !leave && typed.length >= 1) choose(typed, typedForm, typedScore, cands.values, prev, prev2) else null
+        guarded = false
+        var picked = if (auto && !leave && typed.length >= 1) choose(typed, typedForm, typedScore, cands.values, prev, prev2) else null
+        // The same letters written properly ("i" is "I", "dont" is "don't") is settled: the picker isn't asked.
+        if (picked != null && reason == Why.SPELLING) guarded = true
+        if (auto && !leave && !guarded && typed.length >= 1 && (picker != null || observe != null)) {
+            val (forms, items) = pickerItems(typed, typedForm, cands.values, picked)
+            observe?.invoke(typed, forms, items)
+            picker?.let { p ->
+                val (i, sure) = p.pick(items)
+                // A real word left alone by the engine ("far") is only swapped when the picker is very sure.
+                val chosen = if (i <= 0) null else if (typedForm != null && picked == null && sure < PICK_REAL) null else forms[i]
+                if (chosen != picked) { picked = chosen; reason = if (chosen == null) null else Why.SENTENCE }
+            }
+        }
+        val pickForm = picked
 
         val pickWord = pickForm?.let { matchCase(it, typed) }
         val offer = cands.values.filter { words.form(it.id) != pickForm && !words.offensive(it.id) && words.prob(it.id) > 0 &&
@@ -480,6 +505,47 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         val common = words.probOf(word) >= DIGIT_PROB && typed.count { it.isLetter() } >= 3
         reason = Why.SLIP
         return Result(listOf(typed, word), if (auto && inner && common) 1 else -1, false, why = if (auto && inner && common) Why.SLIP else null)
+    }
+
+    /**
+     * The picker's shortlist for [typed]: the word as typed first, then the engine's pick ([engine]) and the best
+     * other readings, at most [PICK_MAX] in all, each described by [Picker.F] numbers. Lower case, as the model spells.
+     */
+    private fun pickerItems(typed: String, typedForm: Int?, cands: Collection<Cand>, engine: String?): Pair<List<String>, List<FloatArray>> {
+        val n = next
+        val lowerTyped = typed.lowercase()
+        val key = KeyboardWords.key(typed)
+        val forms = ArrayList<String>(); val items = ArrayList<FloatArray>()
+        val pool = cands.filter { !words.offensive(it.id) && words.prob(it.id) > 0 && words.form(it.id) != typed }
+            .sortedByDescending { if (it.whole != null) it.wholeScore else it.score }
+        fun lp(f: String): Float = f.lowercase().split(' ').let { ws -> if (ws.size == 1) n?.logProb(ws[0]) ?: UNKNOWN_LP else ws.sumOf { (n?.logProb(it) ?: UNKNOWN_LP).toDouble() }.toFloat() }
+        fun add(form: String, c: Cand?, isTyped: Boolean) {
+            if (forms.any { it == form }) return
+            val x = FloatArray(Picker.F)
+            val id = c?.id ?: if (isTyped) typedForm ?: -1 else words.idOf(form)
+            x[0] = if (isTyped) 1f else 0f
+            x[1] = if (form == (engine ?: typed)) 1f else 0f
+            x[2] = (if (isTyped) 0f else c?.let { it.whole ?: it.cost } ?: 1f).coerceAtMost(4f)
+            x[3] = if (c != null && c.whole == null) 1f else 0f
+            x[4] = (if (id >= 0) words.prob(id) else -40) / 255f
+            x[5] = lp(form) / 10f
+            x[7] = (c?.let { if (it.whole != null) it.wholeScore else it.score } ?: (if (isTyped && typedForm != null) score(typedForm, 0f, null) else 0f)).coerceIn(-20f, 30f) / 10f
+            x[8] = kotlin.math.ln(1f + (history?.count(form) ?: 0))
+            x[9] = (form.length - typed.length) / 5f
+            x[10] = if (!isTyped && KeyboardWords.key(form) == key) 1f else 0f
+            x[11] = if (typed[0].isLowerCase() && named(form)) 1f else 0f
+            x[12] = if (typedForm != null) 1f else 0f
+            x[13] = typed.length / 10f
+            x[14] = if (form.contains(' ')) 1f else 0f
+            x[15] = ((n?.lift(form.lowercase()) ?: 0f) / 5f).coerceIn(-3f, 3f)
+            forms += form; items += x
+        }
+        add(typed, cands.firstOrNull { words.form(it.id) == typed }, true)
+        if (engine != null && engine != typed) add(engine, cands.firstOrNull { words.form(it.id) == engine }, false)
+        for (c in pool) { if (forms.size >= PICK_MAX) break; add(words.form(c.id), c, false) }
+        val best = items.maxOf { it[5] }
+        for (x in items) x[6] = x[5] - best
+        return forms to items
     }
 
     /**
@@ -632,16 +698,18 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
     /** What autocorrect would put in place of [typed], or null to leave it. */
     private fun choose(typed: String, typedForm: Int?, typedScore: Float?, cands: Collection<Cand>, prev: String?, prev2: String? = null): String? {
         // A word the user has kept typing is theirs, and so is one whose correction they keep undoing.
-        if ((history?.count(typed) ?: 0) >= 2) return null
-        if (keep?.invoke(typed) == true) return null
+        if ((history?.count(typed) ?: 0) >= 2) { guarded = true; return null }
+        if (keep?.invoke(typed) == true) { guarded = true; return null }
         // A typo the user keeps fixing the same way by hand is fixed that way.
         if (typedForm == null) ownFix?.invoke(typed)?.let { reason = Why.YOURS; return it }
         val lowerTyped = typed.lowercase()
+        // A texting short form ("u", "np") is the engine's to decide, as before: the picker never sees it.
+        if (lowerTyped in SHORTHAND) guarded = true
         // In an app with a formal style, texting short forms are written out.
         if (formal) WRITTEN_OUT[lowerTyped]?.let { reason = Why.STYLE; return it }
         // A word spelled the way it sounds ("cud", "luv") where the word it spells fits was typed so on purpose; a
         // formal style writes it out. Where that word makes no sense ("on my wat") it was a slip after all.
-        soundFits(typed, next)?.let { full -> if (formal) { reason = Why.STYLE; return if (typed[0].isUpperCase()) full.replaceFirstChar { it.uppercaseChar() } else full }; return null }
+        soundFits(typed, next)?.let { full -> guarded = true; if (formal) { reason = Why.STYLE; return if (typed[0].isUpperCase()) full.replaceFirstChar { it.uppercaseChar() } else full }; return null }
         val sc = words.shortcut(typed)
         if (sc != null && sc.second >= 14) {
             val typedProb = typedForm?.let { words.prob(it) } ?: -1
@@ -665,7 +733,7 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
             val form = words.form(best.id)
             val gap = (n.logProb(form.lowercase()) ?: return null) - EDIT * best.whole!! - (n.logProb(typed.lowercase()) ?: ABBR_UNKNOWN)
             trace?.invoke("abbreviation $typed: best $form gap=${"%.2f".format(gap)}")
-            if (gap < ABBR_GAP) return null
+            if (gap < ABBR_GAP) { guarded = true; return null }
             reason = Why.SENTENCE
             return form
         }
@@ -674,7 +742,7 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
             // capitalised one exists is handled below), or a rare word where context strongly wants a near miss.
             val typedProb = words.prob(typedForm)
             // An apostrophe that was typed was meant ("time's" isn't "times").
-            if (typed.contains('\'')) return null
+            if (typed.contains('\'')) { guarded = true; return null }
             // "Ill", "Id" and "Lets" don't start a message: "I'll", "I'd" and "Let's" do.
             if (atStart && prev == null) START_SHORT[lowerTyped]?.let { reason = Why.SPELLING; return it }
             if (lowerTyped == "lets") next?.let { n ->
@@ -682,7 +750,7 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
                 if (subject >= SUBJECT_LP) { reason = Why.SENTENCE; return "let's" }
             }
             // A real word the user says in dictations is theirs, however rare the list has it.
-            if ((spoken?.count(typed) ?: 0) >= 2) return null
+            if ((spoken?.count(typed) ?: 0) >= 2) { guarded = true; return null }
             // A word the list barely has may be a common one with a letter left out ("py" for "pay").
             val reach = if (typedProb < RARE_WORD) 1.0f else if (typed.length == 2) TWO_LETTERS else 0.65f
             // A swear word is never put in place of a real word ("duck", "shot").
@@ -697,13 +765,13 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         // A hyphen between two words was meant ("re-enter", "set-up" stay as typed).
         if (typed.contains('-')) {
             val parts = typed.split('-').filter { it.isNotEmpty() }
-            if (parts.isNotEmpty() && parts.all { it.length <= 2 || words.probOf(it) > 0 }) return null
+            if (parts.isNotEmpty() && parts.all { it.length <= 2 || words.probOf(it) > 0 }) { guarded = true; return null }
         }
         // An apostrophe that was typed stays, when the word before it is one ("time's", "minute's").
         val cut = typed.lastIndexOf('\'')
         if (cut > 0 && typed.length - cut <= 3 && typed.substring(0, cut).let { stem -> words.formsOf(KeyboardWords.key(stem)).any { words.form(it) == stem && words.prob(it) > 0 } } &&
             words.formsOf(KeyboardWords.key(typed)).none { words.form(it).equals(typed, ignoreCase = true) } &&
-            typed.substring(cut + 1).lowercase() in POSSESSIVE) return null
+            typed.substring(cut + 1).lowercase() in POSSESSIVE) { guarded = true; return null }
         // Not a word as typed. The same letters with an apostrophe or accent (don't, I'm, café) win outright.
         val key = KeyboardWords.key(typed)
         // Not a lone letter's possessive, though ("ds" is a slip, never "D's"): that one has to be typed.

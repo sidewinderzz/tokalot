@@ -58,6 +58,8 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         private var model: SentenceModel? = null
         /** The neural judge's weights, read once the test switch is first on ([loadJudge]). */
         private var judge: Judge? = null
+        /** The learned word picker's weights ([Picker]), read with the judge's. */
+        private var picker: Picker? = null
         /** The swipe network, while "Sharper swipe typing" is on. */
         private var swipeNet: SwipeNet? = null
         private var swipeNetLoading = false
@@ -571,6 +573,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         } } }
         absorbCounts()
         fitApp()
+        usePicker()
         if (glide == null) glide = Glide(w)
         useSwipeNet()
         emoji?.let { e -> panel?.let { if (it.data == null) it.data = e } }
@@ -741,6 +744,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         phrases = fixBack && prefs.kbPhrase
         judgeHere = smart && prefs.kbJudge
         if (judgeHere && judge == null) loadJudge()
+        usePicker()
         proof = smart && plainBox && prefs.kbProof
         diary = personal && prefs.kbDiary
         donate = personal && prefs.kbDonate
@@ -1632,8 +1636,22 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         Thread {
             val text = runCatching { app.assets.open("keyboard/judge.txt").bufferedReader().use { it.readText() } }
                 .onFailure { android.util.Log.w("TokalotKeyboard", "judge didn't load", it) }.getOrNull()
-            main.post { val w = words; if (judge == null && w != null && text != null) judge = Judge.load(w, model, text) }
+            val pick = runCatching { app.assets.open("keyboard/picker.txt").bufferedReader().use { Picker.load(it.readText()) } }
+                .onFailure { android.util.Log.w("TokalotKeyboard", "picker didn't load", it) }.getOrNull()
+            main.post {
+                val w = words
+                if (judge == null && w != null && text != null) judge = Judge.load(w, model, text)
+                if (picker == null) picker = pick
+                instance?.usePicker()
+            }
         }.start()
+    }
+
+    /** The learned picker chooses the word at the space where the test switch is on (see [judgeHere]). */
+    private fun usePicker() {
+        val a = ac ?: return
+        val p = picker.takeIf { judgeHere }
+        if (a.picker !== p) synchronized(LOCK) { a.picker = p }
     }
 
     /**

@@ -337,7 +337,9 @@ object Real {
             if (start) t = t.replaceFirstChar { it.uppercaseChar() }
             val wx = xs.toFloatArray(); val wy = ys.toFloatArray()
             val s0 = System.nanoTime()
+            B.meantNow = meantAt(ctx.size, 1)
             val r = B.suggest(t, ctx, wx, wy, start)
+            B.meantNow = null
             val dt = System.nanoTime() - s0; suggestNs += dt; suggests++; slowest = maxOf(slowest, dt)
             var out = r.correction ?: t
             if (out != t) {
