@@ -433,9 +433,11 @@ public static class NoteImport
         var openaiCost = Money(i.VoiceSeconds / 60 * 0.006);
         var days = Math.Max(1, (int)Math.Ceiling(hours / 2));
         if (!groq && !openai)
-            sb.Append(s.Key(Catalog.Stt.First(o => o.Id == "GROQ").Service).Length > 0
-                ? $"Your Groq key is kept for dictation (pick Groq in Settings › Speech & AI to use it here). An OpenAI API key does them in minutes for about {openaiCost}. "
-                : $"An OpenAI API key does them in minutes for about {openaiCost}. ");
+        {
+            var kept = DictationService(s) is { } d && Catalog.SttById(d).Service is { } svc && s.Key(svc).Length > 0 ? d : null;
+            if (kept != null) sb.Append($"Your {Catalog.SttById(kept).Label} key is kept for dictation (pick it under Voice notes and WhatsApp chats in Settings › Speech & AI to use it here). ");
+            if (kept != "OPENAI") sb.Append($"An OpenAI API key does them in minutes for about {openaiCost}. ");
+        }
         else if (openai && (!groq || First(s) == "OPENAI"))
             sb.Append($"With your OpenAI key that's done in minutes and costs about {openaiCost}. ");
         else
@@ -523,33 +525,49 @@ public static class NoteImport
     }
 
     /**
-     * The service an import starts with: its own pick ([via] "GROQ", "OPENAI" or "local"), else the one picked for
-     * imports in Settings, else OpenAI if there's a key, otherwise this computer. Never Groq unless picked: a big chat
-     * would use up its free allowance and leave nothing for dictation until it resets.
+     * The service the person dictates with ("GROQ" or "OPENAI"), which imports leave alone unless it's picked for them:
+     * a big chat would use up its allowance (or credit) and leave nothing for dictation. Null when dictation runs here.
      */
-    private static string First(Settings s, string? via = null) => via switch
+    public static string? DictationService(Settings s) => s.Stt is "GROQ" or "OPENAI" ? s.Stt : null;
+
+    /** The import's own pick ([via] "GROQ", "OPENAI" or "local"), else the one picked for imports in Settings, else null (Automatic). */
+    private static string? Picked(Settings s, string? via) => via switch
     {
         "local" => "LOCAL",
         "GROQ" or "OPENAI" => via,
-        _ => s.ImportStt is { Length: > 0 } i ? i : s.Key(Catalog.Stt.First(o => o.Id == "OPENAI").Service).Length > 0 ? "OPENAI" : "LOCAL",
+        _ => s.ImportStt is { Length: > 0 } i ? i : null,
     };
 
-    /** Whether a Groq and an OpenAI key can be used for imports (Groq only when it's picked for them in Settings). */
-    public static (bool Groq, bool OpenAi) CloudKeys(Settings s) =>
-        (s.ImportStt == "GROQ" && s.Key(Catalog.Stt.First(o => o.Id == "GROQ").Service).Length > 0,
-            s.Key(Catalog.Stt.First(o => o.Id == "OPENAI").Service).Length > 0);
+    private static bool Usable(Settings s, string id, string? spare) =>
+        id != spare && Catalog.SttById(id).Service is { } svc && s.Key(svc).Length > 0;
+
+    /** The service an import starts with: its pick, else (Automatic) the first key that isn't the dictation service, OpenAI before Groq, else this computer. */
+    private static string First(Settings s, string? via = null)
+    {
+        var picked = Picked(s, via);
+        var spare = DictationService(s) is { } d && d != picked ? d : null;
+        return picked ?? new[] { "OPENAI", "GROQ" }.FirstOrDefault(id => Usable(s, id, spare)) ?? "LOCAL";
+    }
+
+    /** Whether a Groq and an OpenAI key can be used for imports (the dictation service only when it's picked for them). */
+    public static (bool Groq, bool OpenAi) CloudKeys(Settings s)
+    {
+        var spare = DictationService(s) is { } d && d != s.ImportStt ? d : null;
+        return (Usable(s, "GROQ", spare), Usable(s, "OPENAI", spare));
+    }
 
     /**
-     * Where a recording is transcribed: [First], then the other keys as backup. Groq is used only when it's picked (for
-     * imports, or for this one), never by default or as a backup, so its free allowance stays for dictation.
-     * On-device uses only this computer, never the cloud.
+     * Where a recording is transcribed: [First], then the other keys as backup, then this computer. The service used
+     * for dictation is never used unless it's the one picked (for imports, or for this one), so it stays free for
+     * dictation. On-device uses only this computer, never the cloud.
      */
     public static List<string> Order(Settings s, string? via)
     {
+        var picked = Picked(s, via);
+        var spare = DictationService(s) is { } d && d != picked ? d : null;
         var first = First(s, via);
         if (first == "LOCAL") return new() { "LOCAL" };
-        var cloud = new[] { first, "GROQ", "OPENAI" }.Distinct()
-            .Where(id => !(first != "GROQ" && id == "GROQ") && s.Key(Catalog.SttById(id).Service).Length > 0).ToList();
+        var cloud = new[] { first, "OPENAI", "GROQ" }.Distinct().Where(id => Usable(s, id, spare)).ToList();
         if (cloud.Count == 0) cloud.Add("LOCAL");
         return cloud;
     }
@@ -614,11 +632,17 @@ public static class NoteImport
             else if (last != null) KeyTrouble = "backup failed: " + (last.Message.Length > 80 ? last.Message[..80] : last.Message);
             throw limit;
         }
-        // Every key failed: the on-device model, if it's downloaded.
-        if (ModelManager.IsReady)
+        // Every key failed: the on-device model. When the keys were refused or out of credit, waiting won't help, so the
+        // model is downloaded if it isn't here yet rather than leaving the recording stuck; otherwise only if downloaded.
+        if (ModelManager.IsReady || refused.Count == order.Count)
         {
             List<(double, double, string)> segs;
-            try { segs = await LocalSegments(file); }
+            try
+            {
+                if (!ModelManager.IsReady && await ModelManager.Download(new Progress<int>()) is { } err)
+                    throw new IOException("Couldn't download the on-device model: " + err);
+                segs = await LocalSegments(file);
+            }
             catch (Exception e) { throw last ?? e; }
             KeyTrouble = refused.Count > 0 ? $"{string.Join(" and ", refused)} key refused, used the on-device model" : null;
             return FromLocal(segs);
@@ -626,6 +650,25 @@ public static class NoteImport
         if (refused.Count == order.Count) KeyTrouble = $"{string.Join(" and ", refused)} key refused";
         throw last ?? new IOException("Couldn't transcribe it");
     }
+
+    /**
+     * Whether a 429 means the account is out of credit rather than busy for a moment. OpenAI has worded it several
+     * ways ("insufficient_quota", "exceeded your current quota", "You have no credits remaining"), so any mention of
+     * credit, quota or billing counts. Same as Android's NoteImport.outOfCredit.
+     */
+    public static bool OutOfCredit(string msg)
+    {
+        var m = msg.ToLowerInvariant();
+        return m.Contains("quota") || m.Contains("credit") || m.Contains("billing");
+    }
+
+    /** A stored error in plain words for a card: an out-of-credit reply says so, not the raw HTTP text. */
+    public static string PlainError(string error) =>
+        error.Length == 0 ? "unknown error"
+        : (error.StartsWith("Out of credit") || error.Contains("HTTP 429") || error.Contains("HTTP 402")) && OutOfCredit(error)
+            ? "the OpenAI key is out of credit. Add credit at platform.openai.com, or transcribe it on this computer."
+        : error.Contains("HTTP 401") || error.Contains("HTTP 403") ? "the key was refused. Check it in Settings, or transcribe it on this computer."
+        : error;
 
     private static (List<NoteMedia.Segment>, List<NoteMedia.Word>, double) FromLocal(List<(double Start, double End, string Text)> segs)
     {
@@ -663,7 +706,7 @@ public static class NoteImport
                 ?? (res.Headers.RetryAfter?.Date is { } d ? (d - DateTimeOffset.UtcNow).TotalSeconds : null);
             var code = (int)res.StatusCode;
             // OpenAI says 429 for an account out of credit too; waiting won't fix that, so it's treated like a refused key.
-            if (code == 429 && (body.Contains("insufficient_quota") || body.Contains("exceeded your current quota"))) code = 402;
+            if (code == 429 && OutOfCredit(body)) code = 402;
             throw new HttpFail(code, $"HTTP {(int)res.StatusCode}: {Net.ErrorMessage(body)}", wait);
         }
         return JsonNode.Parse(body) ?? throw new IOException("Empty response");
