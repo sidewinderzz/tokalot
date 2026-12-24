@@ -4111,7 +4111,7 @@
    "release": "desktop"
   },
   "914294724": {
-   "count": 94,
+   "count": 103,
    "name": "releases.win.json",
    "release": "desktop"
   },
@@ -4121,7 +4121,7 @@
    "release": "desktop"
   },
   "914295131": {
-   "count": 7,
+   "count": 8,
    "name": "releases.win-arm64.json",
    "release": "desktop"
   },
@@ -4136,7 +4136,7 @@
    "release": "v1.98"
   },
   "914303624": {
-   "count": 1,
+   "count": 2,
    "name": "Tokalot-mac-arm64-0.30.0.zip",
    "release": "mac-v0.30.0"
   },
@@ -4151,6 +4151,6 @@
    "release": "android-beta"
   }
  },
- "total": 3011,
- "updated": "2026-12-24T10:38:23Z"
+ "total": 3022,
+ "updated": "2026-12-24T17:45:34Z"
 }
