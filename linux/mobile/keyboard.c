@@ -174,6 +174,7 @@ static double dict_level, anim_phase;
 static double level_hist[LEVEL_BARS];
 static char dict_text[256];
 static gboolean cancel_pending;
+static gint64 mic_start_lock_until_us;
 static GIOChannel *watch_chan;
 static char watch_buf[1024];
 static size_t watch_buf_len;
@@ -568,8 +569,10 @@ static void update_suggestions(void)
     clear_suggestions();
     if (!dictionary || !english || private_field) return;
 
-    // Prefer real surrounding text when the compositor supplies it.
-    if (active && surrounding && cursor == anchor && cursor <= strlen(surrounding)) {
+    // Prefer real surrounding text when the compositor supplies it; never fall
+    // through to the local buffer if the cursor is inside a word or selecting.
+    if (active && surrounding) {
+        if (cursor != anchor || cursor > strlen(surrounding)) return;
         unsigned start = cursor;
         while (start > 0 && g_ascii_isalpha(surrounding[start - 1])) start--;
         unsigned n = cursor - start;
@@ -584,8 +587,8 @@ static void update_suggestions(void)
                 suggest_cap = g_ascii_isupper(surrounding[start]);
                 suggest_from_buffer = FALSE;
             }
-            return;
         }
+        return;
     }
 
     // Fallback: local buffer of letters typed since the last word boundary.
@@ -965,7 +968,8 @@ static void set_dict_state(unsigned next, const char *text)
 
 static void push_level(double lvl)
 {
-    lvl = MAX(0.0, MIN(1.0, lvl));
+    // Match Pill.cs Bars.Render: sqrt(clamp(level * 6, 0, 1))
+    lvl = sqrt(MAX(0.0, MIN(1.0, lvl * 6.0)));
     dict_level = lvl;
     for (int i = 0; i < LEVEL_BARS - 1; i++) level_hist[i] = level_hist[i + 1];
     level_hist[LEVEL_BARS - 1] = lvl;
@@ -1091,7 +1095,6 @@ static void start_watch(void)
         }
         return;
     }
-    shutdown(fd, SHUT_WR);
     watch_connected = TRUE;
     watch_backoff_ms = 1200;
     watch_chan = g_io_channel_unix_new(fd);
@@ -1405,8 +1408,9 @@ static gboolean correct_space(void)
 {
     if (!dictionary || !english || private_field || no_auto_field) return FALSE;
 
-    // 1. Prefer surrounding text when available.
-    if (active && surrounding && cursor == anchor && cursor <= strlen(surrounding)) {
+    // 1. Prefer surrounding text when available; never fall through if cursor is mid-word or selecting.
+    if (active && surrounding) {
+        if (cursor != anchor || cursor > strlen(surrounding)) return FALSE;
         unsigned start = cursor;
         while (start > 0 && g_ascii_isalpha(surrounding[start - 1])) start--;
         unsigned n = cursor - start;
@@ -1424,6 +1428,7 @@ static gboolean correct_space(void)
             clear_typed();
             return TRUE;
         }
+        return FALSE;
     }
 
     // 2. Fallback: local word buffer for apps with no surrounding text (e.g. XWayland).
@@ -1467,6 +1472,9 @@ static void mic_done(GObject *object, GAsyncResult *result, gpointer data)
 static void mic(void)
 {
     if (active && private_field) return;
+    gint64 now = g_get_monotonic_time();
+    // Ignore double taps for 600 ms after starting so fast taps don't stop recording.
+    if (now < mic_start_lock_until_us) return;
     // Second tap while starting must NOT cancel silently; X sends "cancel".
     if (dict_state == DICT_STARTING) return;
 
@@ -1477,6 +1485,7 @@ static void mic(void)
         return;
     } else {
         cancel_pending = FALSE;
+        mic_start_lock_until_us = now + 600000;
         set_dict_state(DICT_STARTING, "Starting…");
         if (watch_connected && send_sock_command("toggle")) return;
     }
@@ -2067,7 +2076,7 @@ static void draw_dictation_strip(cairo_t *cr, PangoLayout *text, double w, doubl
         for (int i = 0; i < LEVEL_BARS; i++) {
             double v = level_hist[i];
             double gentle = 0.08 + 0.06 * sin(anim_phase + i * 0.55);
-            double amp = MAX(gentle, MIN(1.0, v * 1.35));
+            double amp = MAX(gentle, MIN(1.0, v));
             double bh = (4.0 + 24.0 * amp) * sy;
             set_color(cr, theme.accent, 0.50 + 0.50 * amp);
             rounded_rect(cr, wx0 + i * step + (step - bw) * 0.5, cy - bh * 0.5, bw, bh, bw * 0.5);
