@@ -142,6 +142,7 @@ static unsigned serial, pending_cursor, pending_anchor, cursor, anchor;
 static char *pending_text, *surrounding;
 static gboolean pending_active, active, pending_plain, plain;
 static gboolean pending_private, private_field, pending_terminal, terminal_field;
+static gboolean pending_no_auto, no_auto_field;
 static gboolean fixed, english = TRUE, dictionary, has_sources;
 static gboolean hidden, manual, shifted, symbols, control, utility_bar, mic_busy, swipe, mouse_down;
 static gboolean long_fired;
@@ -170,6 +171,13 @@ static unsigned suggest_count;
 static gboolean suggest_is_corr;
 static unsigned suggest_replace_len;
 static gboolean suggest_cap;
+static gboolean suggest_from_buffer;
+
+// Local word buffer for apps that send no surrounding text (e.g. XWayland, terminals).
+enum { TYPED_MAX = 30, TYPED_TIMEOUT_US = 5000000 };
+static char typed_buf[TYPED_MAX + 1];
+static unsigned typed_len;
+static gint64 typed_last_us;
 
 static const char osk_name[] = "sm.puri.OSK0";
 static const char osk_path[] = "/sm/puri/OSK0";
@@ -457,32 +465,93 @@ static double unit(void)
     return canvas ? gtk_widget_get_allocated_width(canvas) / 10.0 : LOGICAL_W / 10.0;
 }
 
+static void clear_typed(void)
+{
+    typed_len = 0;
+    typed_buf[0] = '\0';
+    typed_last_us = 0;
+}
+
+static gboolean typed_fresh(void)
+{
+    if (typed_len == 0) return FALSE;
+    if (g_get_monotonic_time() - typed_last_us > TYPED_TIMEOUT_US) {
+        clear_typed();
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static void typed_push_char(char c)
+{
+    if (private_field || !english) {
+        clear_typed();
+        return;
+    }
+    gint64 now = g_get_monotonic_time();
+    if (typed_len > 0 && now - typed_last_us > TYPED_TIMEOUT_US)
+        typed_len = 0;
+    if (typed_len < TYPED_MAX) {
+        typed_buf[typed_len++] = c;
+        typed_buf[typed_len] = '\0';
+        typed_last_us = now;
+    } else {
+        // Too long to track safely for Backspace replacement.
+        clear_typed();
+    }
+}
+
+static void typed_pop_char(void)
+{
+    if (!typed_fresh()) return;
+    typed_buf[--typed_len] = '\0';
+    typed_last_us = typed_len ? g_get_monotonic_time() : 0;
+}
+
 static void clear_suggestions(void)
 {
     suggest_count = 0;
     suggest_is_corr = FALSE;
     suggest_replace_len = 0;
     suggest_cap = FALSE;
+    suggest_from_buffer = FALSE;
 }
 
 static void update_suggestions(void)
 {
     clear_suggestions();
-    if (!dictionary || !english || !active || !plain || private_field || !surrounding) return;
-    if (cursor != anchor || cursor > strlen(surrounding)) return;
-    unsigned start = cursor;
-    while (start > 0 && g_ascii_isalpha(surrounding[start - 1])) start--;
-    unsigned n = cursor - start;
-    if (n < 1 || n > 30) return;
-    if (start && !g_ascii_isspace(surrounding[start - 1])) return;
-    if (surrounding[cursor] && !g_ascii_isspace(surrounding[cursor])) return;
+    if (!dictionary || !english || private_field) return;
 
-    char *word = g_ascii_strdown(surrounding + start, n);
-    suggest_count = words_suggest(word, suggest_words, &suggest_is_corr);
-    g_free(word);
-    if (suggest_count > 0) {
-        suggest_replace_len = n;
-        suggest_cap = g_ascii_isupper(surrounding[start]);
+    // Prefer real surrounding text when the compositor supplies it.
+    if (active && surrounding && cursor == anchor && cursor <= strlen(surrounding)) {
+        unsigned start = cursor;
+        while (start > 0 && g_ascii_isalpha(surrounding[start - 1])) start--;
+        unsigned n = cursor - start;
+        if (n >= 1 && n <= TYPED_MAX &&
+            (!start || g_ascii_isspace(surrounding[start - 1])) &&
+            (!surrounding[cursor] || g_ascii_isspace(surrounding[cursor]))) {
+            char *word = g_ascii_strdown(surrounding + start, n);
+            suggest_count = words_suggest(word, suggest_words, &suggest_is_corr);
+            g_free(word);
+            if (suggest_count > 0) {
+                suggest_replace_len = n;
+                suggest_cap = g_ascii_isupper(surrounding[start]);
+                suggest_from_buffer = FALSE;
+            }
+            return;
+        }
+    }
+
+    // Fallback: local buffer of letters typed since the last word boundary.
+    if (typed_fresh()) {
+        char *word = g_ascii_strdown(typed_buf, typed_len);
+        suggest_count = words_suggest(word, suggest_words, &suggest_is_corr);
+        g_free(word);
+        if (suggest_count > 0) {
+            suggest_replace_len = typed_len;
+            suggest_cap = g_ascii_isupper(typed_buf[0]);
+            suggest_from_buffer = TRUE;
+        }
     }
 }
 
@@ -503,6 +572,7 @@ static void reset_input(void)
     cancel_press();
     shifted = symbols = control = FALSE;
     g_clear_pointer(&surrounding, g_free);
+    clear_typed();
     clear_suggestions();
 }
 
@@ -539,9 +609,10 @@ static void im_cause(void *data, struct zwp_input_method_v2 *obj, uint32_t cause
 static void im_content(void *data, struct zwp_input_method_v2 *obj,
                        uint32_t hint, uint32_t purpose)
 {
-    // text-input-v3: password=8, pin=9, terminal=13.
+    // text-input-v3: url=5, email=6, password=8, pin=9, terminal=13.
     pending_private = (hint & (0x40 | 0x80)) || purpose == 8 || purpose == 9;
     pending_terminal = !pending_private && purpose == 13;
+    pending_no_auto = pending_private || pending_terminal || purpose == 5 || purpose == 6;
     pending_plain = !pending_private && (purpose <= 1 || purpose == 7);
 }
 
@@ -553,10 +624,12 @@ static void im_done(void *data, struct zwp_input_method_v2 *obj)
     plain = pending_plain;
     private_field = pending_private;
     terminal_field = pending_terminal;
+    no_auto_field = pending_no_auto;
     if (terminal_field != was_terminal) utility_bar = terminal_field;
-    if (!plain) {
+    if (private_field) {
         g_clear_pointer(&pending_text, g_free);
         g_clear_pointer(&surrounding, g_free);
+        clear_typed();
         clear_suggestions();
     } else if (pending_text) {
         g_free(surrounding);
@@ -565,7 +638,8 @@ static void im_done(void *data, struct zwp_input_method_v2 *obj)
         anchor = pending_anchor;
         update_suggestions();
     } else {
-        clear_suggestions();
+        g_clear_pointer(&surrounding, g_free);
+        update_suggestions();
     }
     set_visible(!hidden && (fixed || manual || active));
     if (canvas) gtk_widget_queue_draw(canvas);
@@ -1161,24 +1235,69 @@ static void emit_utf8(const char *text)
     }
 }
 
+static void send_ascii_word(const char *text)
+{
+    for (const char *c = text; *c; c++) {
+        if (*c == ' ') {
+            send_key(KEY_SPACE, 0);
+            continue;
+        }
+        for (unsigned i = 0; i < key_count; i++) {
+            if (keys[i].action || g_ascii_tolower(keys[i].label[0]) != g_ascii_tolower(*c)) continue;
+            send_key(keys[i].code, g_ascii_isupper(*c) ? shift_mask : 0);
+            break;
+        }
+    }
+}
+
+static void replace_from_buffer(const char *replacement, unsigned remove_len)
+{
+    if (remove_len == 0 || remove_len > typed_len) return;
+    for (unsigned i = 0; i < remove_len; i++)
+        send_key(KEY_BACKSPACE, 0);
+    send_ascii_word(replacement);
+    clear_typed();
+    clear_suggestions();
+}
+
 static gboolean correct_space(void)
 {
-    if (!dictionary || !english || !active || !plain || private_field || !surrounding ||
-        cursor != anchor || cursor > strlen(surrounding)) return FALSE;
-    unsigned start = cursor;
-    while (start > 0 && g_ascii_isalpha(surrounding[start - 1])) start--;
-    unsigned n = cursor - start;
-    if (n < 2 || n > 30 || (start && !g_ascii_isspace(surrounding[start - 1]))) return FALSE;
-    if (surrounding[cursor] && !g_ascii_isspace(surrounding[cursor])) return FALSE;
-    char *word = g_ascii_strdown(surrounding + start, n);
-    const char *correction = words_correct(word);
-    g_free(word);
-    if (!correction) return FALSE;
-    char *text = g_strconcat(correction, " ", NULL);
-    if (g_ascii_isupper(surrounding[start])) text[0] = g_ascii_toupper(text[0]);
-    commit_text(text, n);
-    g_free(text);
-    return TRUE;
+    if (!dictionary || !english || private_field || no_auto_field) return FALSE;
+
+    // 1. Prefer surrounding text when available.
+    if (active && surrounding && cursor == anchor && cursor <= strlen(surrounding)) {
+        unsigned start = cursor;
+        while (start > 0 && g_ascii_isalpha(surrounding[start - 1])) start--;
+        unsigned n = cursor - start;
+        if (n >= 2 && n <= TYPED_MAX &&
+            (!start || g_ascii_isspace(surrounding[start - 1])) &&
+            (!surrounding[cursor] || g_ascii_isspace(surrounding[cursor]))) {
+            char *word = g_ascii_strdown(surrounding + start, n);
+            const char *correction = words_correct(word);
+            g_free(word);
+            if (!correction) return FALSE;
+            char *text = g_strconcat(correction, " ", NULL);
+            if (g_ascii_isupper(surrounding[start])) text[0] = g_ascii_toupper(text[0]);
+            commit_text(text, n);
+            g_free(text);
+            clear_typed();
+            return TRUE;
+        }
+    }
+
+    // 2. Fallback: local word buffer for apps with no surrounding text (e.g. XWayland).
+    if (typed_fresh() && typed_len >= 2) {
+        char *word = g_ascii_strdown(typed_buf, typed_len);
+        const char *correction = words_correct(word);
+        g_free(word);
+        if (!correction) return FALSE;
+        char *text = g_strconcat(correction, " ", NULL);
+        if (g_ascii_isupper(typed_buf[0])) text[0] = g_ascii_toupper(text[0]);
+        replace_from_buffer(text, typed_len);
+        g_free(text);
+        return TRUE;
+    }
+    return FALSE;
 }
 
 static void mic_done(GObject *object, GAsyncResult *result, gpointer data)
@@ -1256,6 +1375,7 @@ static void tap(Key key)
     case MIC_CANCEL: mic_cancel(); break;
     case DISMISS_SAY: set_dict_state(DICT_IDLE, NULL); break;
     case PASTE:
+        clear_typed();
         if (!active || !private_field)
             send_key(KEY_V, ctrl_mask | (terminal_field ? shift_mask : 0));
         break;
@@ -1269,27 +1389,52 @@ static void tap(Key key)
     }
     case HIDE: hidden = TRUE; manual = FALSE; set_visible(FALSE); break;
     case SHIFT: shifted = !shifted; break;
-    case SYMBOLS: symbols = !symbols; shifted = FALSE; break;
-    case CTRL: control = !control; break;
+    case SYMBOLS: symbols = !symbols; shifted = FALSE; clear_typed(); break;
+    case CTRL: control = !control; clear_typed(); break;
     case SUGGEST0:
     case SUGGEST1:
     case SUGGEST2: {
         unsigned idx = key.action - SUGGEST0;
-        if (idx < suggest_count && active && plain && !private_field) {
+        if (idx < suggest_count && !private_field) {
             char *text = g_strconcat(suggest_words[idx], " ", NULL);
             if (suggest_cap) text[0] = g_ascii_toupper(text[0]);
-            commit_text(text, suggest_replace_len);
+            if (suggest_from_buffer) {
+                replace_from_buffer(text, suggest_replace_len);
+            } else if (active) {
+                commit_text(text, suggest_replace_len);
+                clear_typed();
+            }
             g_free(text);
         }
         break;
     }
-    default:
-        if (key.action != SPACE || control || !correct_space()) {
+    case BACK:
+        send_key(KEY_BACKSPACE, 0);
+        typed_pop_char();
+        update_suggestions();
+        break;
+    default: {
+        gboolean is_letter = !key.action && !symbols && !control &&
+                             key.label[0] && key.label[1] == '\0' && g_ascii_isalpha(key.label[0]);
+        if (key.action == SPACE) {
+            if (control || !correct_space()) {
+                send_key(key.code, control ? ctrl_mask : 0);
+                clear_typed();
+            }
+        } else if (is_letter) {
+            char ch = shifted ? g_ascii_toupper(key.label[0]) : g_ascii_tolower(key.label[0]);
+            send_key(key.code, shifted ? shift_mask : 0);
+            typed_push_char(ch);
+            update_suggestions();
+        } else {
             xkb_mod_mask_t mods = (control ? ctrl_mask : 0);
             if (!key.action && (key.level || shifted)) mods |= shift_mask;
             send_key(key.code, mods);
+            clear_typed();
         }
         shifted = control = FALSE;
+        break;
+    }
     }
 }
 
@@ -1297,6 +1442,9 @@ static gboolean repeat_back(gpointer data)
 {
     if (pressed < 0) { repeat = 0; return G_SOURCE_REMOVE; }
     send_key(KEY_BACKSPACE, 0);
+    typed_pop_char();
+    update_suggestions();
+    if (canvas) gtk_widget_queue_draw(canvas);
     return G_SOURCE_CONTINUE;
 }
 
@@ -1313,6 +1461,7 @@ static gboolean fire_long_press(gpointer data)
     if (pressed < 0 || swipe || !keys[pressed].hint[0]) return G_SOURCE_REMOVE;
     long_fired = TRUE;
     emit_utf8(keys[pressed].hint);
+    clear_typed();
     shifted = control = FALSE;
     if (canvas) gtk_widget_queue_draw(canvas);
     return G_SOURCE_REMOVE;
@@ -1366,7 +1515,7 @@ static void begin(double x, double y)
 static void move(double x, double y)
 {
     if (pressed < 0 || keys[pressed].action || !english || symbols || control ||
-        !dictionary || (active && !plain) || long_fired) return;
+        !dictionary || private_field || long_fired) return;
     Point point = { (float)(x / unit()), (float)(y / unit()) };
     Point previous = path[path_count - 1];
     if (hypotf(point.x - previous.x, point.y - previous.y) < .12f) return;
@@ -1391,20 +1540,9 @@ static void end(double x, double y)
         if (word) {
             char *text = g_strconcat(word, " ", NULL);
             if (shifted) text[0] = g_ascii_toupper(text[0]);
-            if (active) commit_text(text, 0);
-            else {
-                for (char *c = text; *c; c++) {
-                    if (*c == ' ') {
-                        send_key(KEY_SPACE, 0);
-                        continue;
-                    }
-                    for (unsigned i = 0; i < key_count; i++) {
-                        if (keys[i].action || g_ascii_tolower(keys[i].label[0]) != g_ascii_tolower(*c)) continue;
-                        send_key(keys[i].code, g_ascii_isupper(*c) ? shift_mask : 0);
-                        break;
-                    }
-                }
-            }
+            if (active && plain) commit_text(text, 0);
+            else send_ascii_word(text);
+            clear_typed();
             g_free(text);
             shifted = FALSE;
         }
