@@ -36,7 +36,8 @@ static Point centers[26], path[256];
 static unsigned path_count;
 static unsigned serial, pending_cursor, pending_anchor, cursor, anchor;
 static char *pending_text, *surrounding;
-static gboolean pending_active, active, pending_plain, plain, fixed, english, dictionary;
+static gboolean pending_active, active, pending_plain, plain, pending_private, private_field;
+static gboolean fixed, english, dictionary;
 static gboolean hidden, manual, shifted, symbols, control, mic_busy, swipe, mouse_down;
 static int pressed = -1;
 static guint repeat;
@@ -45,6 +46,9 @@ static GSettings *sources, *osk_settings;
 static GDBusConnection *osk_bus;
 static const char osk_name[] = "sm.puri.OSK0";
 static const char osk_path[] = "/sm/puri/OSK0";
+static const char paste_interface[] = "org.tokalot.Keyboard";
+
+static void send_key(unsigned code, xkb_mod_mask_t mods);
 
 static void set_visible(gboolean visible)
 {
@@ -70,6 +74,15 @@ static void osk_method(GDBusConnection *bus, const char *sender, const char *pat
     const char *interface, const char *method, GVariant *args,
     GDBusMethodInvocation *invocation, gpointer data)
 {
+    if (!strcmp(interface, paste_interface)) {
+        gboolean terminal;
+        g_variant_get(args, "(b)", &terminal);
+        gboolean accepted = !active || !private_field;
+        if (accepted) send_key(KEY_V, ctrl_mask | (terminal ? shift_mask : 0));
+        g_dbus_method_invocation_return_value(invocation, g_variant_new("(b)", accepted));
+        return;
+    }
+
     gboolean visible;
     g_variant_get(args, "(b)", &visible);
     manual = visible;
@@ -91,14 +104,18 @@ static void osk_acquired(GDBusConnection *bus, const char *name, gpointer data)
         "<node><interface name='sm.puri.OSK0'>"
         "<method name='SetVisible'><arg type='b' direction='in'/></method>"
         "<property name='Visible' type='b' access='read'/>"
+        "</interface><interface name='org.tokalot.Keyboard'>"
+        "<method name='Paste'><arg type='b' direction='in'/><arg type='b' direction='out'/></method>"
         "</interface></node>", NULL);
-    GError *error = NULL;
-    if (g_dbus_connection_register_object(bus, osk_path, info->interfaces[0],
-                                          &methods, NULL, NULL, &error))
-        osk_bus = g_object_ref(bus);
-    else {
-        g_printerr("Tokalot Keyboard: %s\n", error->message);
-        g_error_free(error);
+    for (unsigned i = 0; info->interfaces[i]; i++) {
+        GError *error = NULL;
+        if (g_dbus_connection_register_object(bus, osk_path, info->interfaces[i],
+                                              &methods, NULL, NULL, &error)) {
+            if (i == 0) osk_bus = g_object_ref(bus);
+        } else {
+            g_printerr("Tokalot Keyboard: %s\n", error->message);
+            g_error_free(error);
+        }
     }
     g_dbus_node_info_unref(info);
 }
@@ -129,6 +146,7 @@ static void im_activate(void *data, struct zwp_input_method_v2 *obj)
 {
     pending_active = TRUE;
     pending_plain = TRUE;
+    pending_private = FALSE;
     hidden = manual = FALSE;
     reset_input();
     g_clear_pointer(&pending_text, g_free);
@@ -157,7 +175,8 @@ static void im_content(void *data, struct zwp_input_method_v2 *obj,
                        uint32_t hint, uint32_t purpose)
 {
     // text-input-v3: normal, alpha or name input only, and never a private field.
-    pending_plain = !(hint & (0x40 | 0x80)) && (purpose <= 1 || purpose == 7);
+    pending_private = (hint & (0x40 | 0x80)) || purpose == 8 || purpose == 9;
+    pending_plain = !pending_private && (purpose <= 1 || purpose == 7);
 }
 
 static void im_done(void *data, struct zwp_input_method_v2 *obj)
@@ -165,6 +184,7 @@ static void im_done(void *data, struct zwp_input_method_v2 *obj)
     serial++;
     active = pending_active;
     plain = pending_plain;
+    private_field = pending_private;
     if (!plain) {
         g_clear_pointer(&pending_text, g_free);
         g_clear_pointer(&surrounding, g_free);
@@ -378,7 +398,7 @@ static void mic_done(GObject *object, GAsyncResult *result, gpointer data)
 
 static void mic(void)
 {
-    if (mic_busy || (active && !plain)) return;
+    if (mic_busy || (active && private_field)) return;
     const char *helper = g_getenv("TOKALOT_MOBILE_LAUNCHER");
     GError *error = NULL;
     GSubprocess *process = g_subprocess_new(G_SUBPROCESS_FLAGS_STDERR_PIPE, &error,
@@ -398,7 +418,7 @@ static void tap(Key key)
 {
     switch (key.action) {
     case MIC: mic(); break;
-    case PASTE: if (!active || plain) send_key(KEY_V, ctrl_mask); break;
+    case PASTE: if (!active || !private_field) send_key(KEY_V, ctrl_mask); break;
     case LANGUAGE: {
         const char *args[] = { "omarchy-shell", "shell", "call", "omamobile.keyboard", "languages", "", NULL };
         if (sources) g_spawn_async(NULL, (char **)args, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL);

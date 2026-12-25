@@ -22,7 +22,9 @@ connection and API key for dictation.
 4. Focus a text field. In XWayland apps such as the Tokalot window, double-tap
    Omamobile's home pill to open the keyboard manually. The keyboard exports
    `sm.puri.OSK0` for the pill and the quick-settings toggle. Tap keys or swipe across English US QWERTY. Tap **Mic**
-   to start or finish a dictation. **Hide** dismisses the keyboard until a new
+   to start or finish a dictation. The dictation app asks the running Tokalot
+   keyboard to send the paste shortcut, so Hyprland can reuse its active
+   virtual device. **Hide** dismisses the keyboard until a new
    focus. In an app without Wayland text-input support, `--keyboard --always`
    gives manual tap typing and swipe via virtual keys.
 

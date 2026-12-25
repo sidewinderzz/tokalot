@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 pkgname=tokalot-mobile
 pkgver=0.34.0
-pkgrel=1
+pkgrel=2
 pkgdesc='Tokalot dictation and touch keyboard for Wayland phones'
 arch=('aarch64')
 url='https://github.com/sidewinderzz/tokalot'
