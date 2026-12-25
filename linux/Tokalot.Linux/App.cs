@@ -134,22 +134,74 @@ public sealed partial class App : Application
         return 1;
     }
 
-    /** One connection to the running copy: a dictation command, or nothing at all from a second launch (show the window). */
+    /** One connection to the running copy: "watch" streams dictation state, a dictation command runs once, or empty shows the window. */
     private void Answer(Socket c)
     {
         c.ReceiveTimeout = 1000;
         var buf = new byte[32];
         int got = 0;
-        try { for (int n; got < buf.Length && (n = c.Receive(buf, got, buf.Length - got, SocketFlags.None)) > 0;) got += n; }
-        catch (SocketException) { return; }
-        if (got == 0) { Dispatcher.UIThread.Post(ShowWindow); return; }
+        try
+        {
+            for (int n; got < buf.Length && (n = c.Receive(buf, got, buf.Length - got, SocketFlags.None)) > 0;)
+            {
+                got += n;
+                if (memchr_nl(buf, got)) break;
+            }
+        }
+        catch (SocketException) { c.Dispose(); return; }
+        static bool memchr_nl(byte[] b, int len) { for (int i = 0; i < len; i++) if (b[i] == (byte)'\n') return true; return false; }
+        if (got == 0) { c.Dispose(); Dispatcher.UIThread.Post(ShowWindow); return; }
         var command = Encoding.ASCII.GetString(buf, 0, got).Trim();
-        string answer = "ok";
-        if (!Controller.Commands.Contains(command)) answer = "Unknown command";
-        // Like the shortcut, nothing starts on the lock screen. Asked here, so commands keep their order.
-        else if (command is "press" or "toggle" && !Session.Usable) answer = "The screen is locked";
-        else Dispatcher.UIThread.Post(() => Controller?.Command(command));
-        c.Send(Encoding.UTF8.GetBytes(answer));
+        if (command == "watch")
+        {
+            new Thread(() => WatchLoop(c)) { IsBackground = true, Name = "Tokalot watch" }.Start();
+            return;
+        }
+        try
+        {
+            string answer = "ok";
+            if (!Controller.Commands.Contains(command)) answer = "Unknown command";
+            // Like the shortcut, nothing starts on the lock screen. Asked here, so commands keep their order.
+            else if (command is "press" or "toggle" && !Session.Usable) answer = "The screen is locked";
+            else Dispatcher.UIThread.Post(() => Controller?.Command(command));
+            c.Send(Encoding.UTF8.GetBytes(answer));
+        }
+        finally { c.Dispose(); }
+    }
+
+    private void WatchLoop(Socket c)
+    {
+        using var socket = c;
+        using var signal = new AutoResetEvent(false);
+        var queue = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        void Enqueue(string line)
+        {
+            queue.Enqueue(line);
+            try { signal.Set(); } catch { }
+        }
+        var ctrl = Controller;
+        if (ctrl == null) return;
+        socket.SendTimeout = 1500;
+        var initial = ctrl.SubscribeWatch(Enqueue);
+        try
+        {
+            socket.Send(Encoding.UTF8.GetBytes(initial + "\n"));
+            while (true)
+            {
+                while (queue.TryDequeue(out var line))
+                {
+                    socket.Send(Encoding.UTF8.GetBytes(line + "\n"));
+                }
+                // Wake periodically so a dead peer without pending lines is cleaned up.
+                if (!signal.WaitOne(5000) && socket.Poll(0, SelectMode.SelectRead) && socket.Available == 0)
+                    return;
+            }
+        }
+        catch { }
+        finally
+        {
+            ctrl.UnsubscribeWatch(Enqueue);
+        }
     }
 
     private TrayIcon? tray;
@@ -204,14 +256,14 @@ public sealed partial class App : Application
             var listener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
             listener.Bind(new UnixDomainSocketEndPoint(ShowSocket));
             if (OperatingSystem.IsLinux()) File.SetUnixFileMode(ShowSocket, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-            listener.Listen(4);
+            listener.Listen(8);
             new Thread(() =>
             {
                 while (true)
                 {
                     Socket c;
                     try { c = listener.Accept(); } catch { return; }
-                    using (c) try { Answer(c); } catch { } // the other side went away
+                    try { Answer(c); } catch { try { c.Dispose(); } catch { } } // Answer owns disposal so watch can outlive this turn
                 }
             }) { IsBackground = true, Name = "Tokalot show signal" }.Start();
         }

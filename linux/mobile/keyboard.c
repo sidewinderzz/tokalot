@@ -5,6 +5,9 @@
 #include <gdk/gdkwayland.h>
 #include <gtk/gtk.h>
 #include <gtk-layer-shell.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <glib-unix.h>
 #include <linux/input-event-codes.h>
 #include <math.h>
 #include <pango/pangocairo.h>
@@ -12,6 +15,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <unistd.h>
 #include <xkbcommon/xkbcommon.h>
 #include "input-method-unstable-v2-client.h"
@@ -33,6 +38,7 @@ enum {
 
 enum {
     MIC = 1,
+    MIC_CANCEL,
     PASTE,
     GRID,
     HIDE,
@@ -50,6 +56,7 @@ enum {
     SUGGEST0,
     SUGGEST1,
     SUGGEST2,
+    DISMISS_SAY,
 };
 
 enum {
@@ -69,12 +76,24 @@ enum {
     ICON_GRID,
     ICON_CLIPBOARD,
     ICON_MIC,
+    ICON_CLOSE,
+    ICON_CHECK,
     ICON_SHIFT,
     ICON_BACK,
     ICON_ENTER,
     ICON_HIDE,
     ICON_GLOBE,
 };
+
+enum {
+    DICT_IDLE = 0,
+    DICT_STARTING,
+    DICT_LISTENING,
+    DICT_WORKING,
+    DICT_SAY,
+};
+
+enum { LEVEL_BARS = 18 };
 
 typedef struct {
     double x, width;
@@ -128,12 +147,23 @@ static gboolean hidden, manual, shifted, symbols, control, utility_bar, mic_busy
 static gboolean long_fired;
 static gboolean render_mode;
 static int pressed = -1;
-static guint repeat, long_timer;
+static guint repeat, long_timer, anim_timer, say_timer, watch_source, watch_retry_timer;
 static GdkEventSequence *finger;
 static GSettings *sources, *osk_settings;
 static GDBusConnection *osk_bus;
 static char *message;
 static Theme theme;
+
+static unsigned dict_state;
+static double dict_level, anim_phase;
+static double level_hist[LEVEL_BARS];
+static char dict_text[256];
+static gboolean cancel_pending;
+static GIOChannel *watch_chan;
+static char watch_buf[1024];
+static size_t watch_buf_len;
+static unsigned watch_backoff_ms = 1200;
+static gboolean watch_connected;
 
 static const char *suggest_words[3];
 static unsigned suggest_count;
@@ -674,68 +704,305 @@ static void add_char_key(double y, double h, double x, double width, const char 
     add_key(k);
 }
 
+static void start_watch(void);
+static void set_dict_state(unsigned next, const char *text);
+
+static char *show_sock_path(void)
+{
+    const char *custom = g_getenv("TOKALOT_DATA");
+    if (custom && *custom) return g_build_filename(custom, "show.sock", NULL);
+    return g_build_filename(g_get_user_config_dir(), "Tokalot", "show.sock", NULL);
+}
+
+static gboolean send_sock_command(const char *cmd)
+{
+    char *path = show_sock_path();
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (fd < 0) { g_free(path); return FALSE; }
+    struct sockaddr_un addr = { .sun_family = AF_UNIX };
+    if (strlen(path) >= sizeof addr.sun_path) { close(fd); g_free(path); return FALSE; }
+    strcpy(addr.sun_path, path);
+    g_free(path);
+    int rc = connect(fd, (struct sockaddr *)&addr, sizeof addr);
+    if (rc < 0 && errno != EINPROGRESS) { close(fd); return FALSE; }
+    char line[64];
+    int len = g_snprintf(line, sizeof line, "%s\n", cmd);
+    ssize_t wrote = write(fd, line, (size_t)len);
+    shutdown(fd, SHUT_WR);
+    close(fd);
+    return wrote == len;
+}
+
+static gboolean anim_tick(gpointer data)
+{
+    if (dict_state != DICT_STARTING && dict_state != DICT_LISTENING && dict_state != DICT_WORKING) {
+        anim_timer = 0;
+        return G_SOURCE_REMOVE;
+    }
+    anim_phase += 0.22;
+    if (canvas) gtk_widget_queue_draw(canvas);
+    return G_SOURCE_CONTINUE;
+}
+
+static void sync_anim_timer(void)
+{
+    gboolean want = (dict_state == DICT_STARTING || dict_state == DICT_LISTENING || dict_state == DICT_WORKING);
+    if (want && !anim_timer && !render_mode)
+        anim_timer = g_timeout_add(66, anim_tick, NULL);
+    else if (!want && anim_timer) {
+        g_source_remove(anim_timer);
+        anim_timer = 0;
+    }
+}
+
+static gboolean clear_say_cb(gpointer data)
+{
+    say_timer = 0;
+    if (dict_state == DICT_SAY) set_dict_state(DICT_IDLE, NULL);
+    return G_SOURCE_REMOVE;
+}
+
+static void set_dict_state(unsigned next, const char *text)
+{
+    if (say_timer) {
+        g_source_remove(say_timer);
+        say_timer = 0;
+    }
+    if (next == DICT_IDLE) {
+        cancel_pending = FALSE;
+        dict_level = 0;
+        memset(level_hist, 0, sizeof level_hist);
+    }
+    dict_state = next;
+    if (text && *text) g_strlcpy(dict_text, text, sizeof dict_text);
+    else dict_text[0] = '\0';
+    if (next == DICT_SAY && !render_mode)
+        say_timer = g_timeout_add(3000, clear_say_cb, NULL);
+    sync_anim_timer();
+    if (canvas) gtk_widget_queue_draw(canvas);
+}
+
+static void push_level(double lvl)
+{
+    lvl = MAX(0.0, MIN(1.0, lvl));
+    dict_level = lvl;
+    for (int i = 0; i < LEVEL_BARS - 1; i++) level_hist[i] = level_hist[i + 1];
+    level_hist[LEVEL_BARS - 1] = lvl;
+}
+
+static void handle_watch_line(char *line)
+{
+    g_strchomp(line);
+    if (!*line) return;
+    if (!strcmp(line, "idle")) {
+        if (dict_state != DICT_SAY) set_dict_state(DICT_IDLE, NULL);
+    } else if (!strcmp(line, "starting")) {
+        if (cancel_pending) {
+            cancel_pending = FALSE;
+            send_sock_command("cancel");
+            set_dict_state(DICT_IDLE, NULL);
+        } else {
+            set_dict_state(DICT_STARTING, "Starting…");
+        }
+    } else if (g_str_has_prefix(line, "listening")) {
+        if (cancel_pending) {
+            cancel_pending = FALSE;
+            send_sock_command("cancel");
+            set_dict_state(DICT_IDLE, NULL);
+            return;
+        }
+        double lvl = 0;
+        const char *sp = strchr(line, ' ');
+        if (sp) lvl = g_ascii_strtod(sp + 1, NULL);
+        push_level(lvl);
+        if (dict_state != DICT_LISTENING) set_dict_state(DICT_LISTENING, "Listening");
+        else if (canvas) gtk_widget_queue_draw(canvas);
+    } else if (!strcmp(line, "working")) {
+        set_dict_state(DICT_WORKING, "Writing…");
+    } else if (g_str_has_prefix(line, "say ")) {
+        set_dict_state(DICT_SAY, line + 4);
+    }
+}
+
+static void drop_watch(gboolean schedule_retry);
+
+static gboolean retry_watch_cb(gpointer data)
+{
+    watch_retry_timer = 0;
+    start_watch();
+    return G_SOURCE_REMOVE;
+}
+
+static void drop_watch(gboolean schedule_retry)
+{
+    watch_connected = FALSE;
+    watch_buf_len = 0;
+    if (watch_source) { g_source_remove(watch_source); watch_source = 0; }
+    if (watch_chan) { g_io_channel_unref(watch_chan); watch_chan = NULL; }
+    if (dict_state == DICT_LISTENING || dict_state == DICT_WORKING)
+        set_dict_state(DICT_IDLE, NULL);
+    if (schedule_retry && !watch_retry_timer && !render_mode) {
+        watch_retry_timer = g_timeout_add(watch_backoff_ms, retry_watch_cb, NULL);
+        watch_backoff_ms = MIN(5000, watch_backoff_ms + 800);
+    }
+}
+
+static gboolean on_watch_io(GIOChannel *chan, GIOCondition cond, gpointer data)
+{
+    if (cond & (G_IO_HUP | G_IO_ERR | G_IO_NVAL)) {
+        drop_watch(TRUE);
+        return G_SOURCE_REMOVE;
+    }
+    int fd = g_io_channel_unix_get_fd(chan);
+    while (1) {
+        if (watch_buf_len >= sizeof watch_buf - 1) watch_buf_len = 0;
+        ssize_t n = read(fd, watch_buf + watch_buf_len, sizeof watch_buf - 1 - watch_buf_len);
+        if (n < 0) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK) return G_SOURCE_CONTINUE;
+            drop_watch(TRUE);
+            return G_SOURCE_REMOVE;
+        }
+        if (n == 0) {
+            drop_watch(TRUE);
+            return G_SOURCE_REMOVE;
+        }
+        watch_buf_len += (size_t)n;
+        watch_buf[watch_buf_len] = '\0';
+        char *start = watch_buf;
+        char *nl;
+        while ((nl = strchr(start, '\n')) != NULL) {
+            *nl = '\0';
+            handle_watch_line(start);
+            start = nl + 1;
+        }
+        size_t rem = strlen(start);
+        if (start != watch_buf && rem > 0) memmove(watch_buf, start, rem);
+        watch_buf_len = rem;
+    }
+}
+
+static void start_watch(void)
+{
+    if (render_mode || watch_chan) return;
+    char *path = show_sock_path();
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (fd < 0) { g_free(path); drop_watch(TRUE); return; }
+    struct sockaddr_un addr = { .sun_family = AF_UNIX };
+    if (strlen(path) >= sizeof addr.sun_path) { close(fd); g_free(path); drop_watch(TRUE); return; }
+    strcpy(addr.sun_path, path);
+    g_free(path);
+    int rc = connect(fd, (struct sockaddr *)&addr, sizeof addr);
+    if (rc < 0 && errno != EINPROGRESS) {
+        close(fd);
+        if (!watch_retry_timer) {
+            watch_retry_timer = g_timeout_add(watch_backoff_ms, retry_watch_cb, NULL);
+            watch_backoff_ms = MIN(5000, watch_backoff_ms + 800);
+        }
+        return;
+    }
+    const char req[] = "watch\n";
+    ssize_t w = write(fd, req, sizeof req - 1);
+    if (w < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
+        close(fd);
+        if (!watch_retry_timer) {
+            watch_retry_timer = g_timeout_add(watch_backoff_ms, retry_watch_cb, NULL);
+            watch_backoff_ms = MIN(5000, watch_backoff_ms + 800);
+        }
+        return;
+    }
+    shutdown(fd, SHUT_WR);
+    watch_connected = TRUE;
+    watch_backoff_ms = 1200;
+    watch_chan = g_io_channel_unix_new(fd);
+    g_io_channel_set_close_on_unref(watch_chan, TRUE);
+    g_io_channel_set_encoding(watch_chan, NULL, NULL);
+    watch_source = g_io_add_watch(watch_chan, G_IO_IN | G_IO_HUP | G_IO_ERR | G_IO_NVAL, on_watch_io, NULL);
+}
+
+static void warm_app_background(void)
+{
+    if (render_mode || g_getenv("TOKALOT_NO_AUTOSTART")) return;
+    const char *helper = g_getenv("TOKALOT_MOBILE_LAUNCHER");
+    const char *args[] = { helper ? helper : "tokalot-mobile", "--background", NULL };
+    g_spawn_async(NULL, (char **)args, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
+                  NULL, NULL, NULL, NULL);
+}
+
 static void layout_keys(double w, double h)
 {
     key_count = 0;
     double sx = w / (double)LOGICAL_W;
     double sy = h / (double)LOGICAL_H;
 
-    // Band 0: top strip (48 dp)
+    // Band 0: top strip (48 dp) - becomes full dictation bar while not idle
     double strip_y = 0, strip_h = 48 * sy;
-    add_key((Key){ .x = 4 * sx, .width = 36 * sx, .y = strip_y + 5 * sy, .height = 38 * sy,
-                   .action = GRID, .role = ROLE_STRIP_ICON, .icon = ICON_GRID,
-                   .raw_px = TRUE, .latched = utility_bar });
-    add_key((Key){ .x = 44 * sx, .width = 36 * sx, .y = strip_y + 5 * sy, .height = 38 * sy,
-                   .action = PASTE, .role = ROLE_STRIP_ICON, .icon = ICON_CLIPBOARD,
-                   .raw_px = TRUE, .disabled = private_field });
+    if (dict_state == DICT_SAY) {
+        add_key((Key){ .x = 8 * sx, .width = (LOGICAL_W - 16) * sx, .y = strip_y + 4 * sy, .height = 40 * sy,
+                       .action = DISMISS_SAY, .role = ROLE_SUGGEST, .raw_px = TRUE });
+    } else if (dict_state == DICT_STARTING || dict_state == DICT_LISTENING || dict_state == DICT_WORKING) {
+        double mic_d = 38 * MIN(sx, sy);
+        add_key((Key){ .x = 6 * sx, .width = 38 * sx, .y = strip_y + 5 * sy, .height = 38 * sy,
+                       .action = MIC_CANCEL, .role = ROLE_STRIP_ICON, .icon = ICON_CLOSE, .raw_px = TRUE });
+        add_key((Key){ .x = 334 * sx - mic_d * 0.5, .width = mic_d, .y = strip_y + (strip_h - mic_d) * 0.5,
+                       .height = mic_d, .action = MIC, .role = ROLE_MIC_DISC,
+                       .icon = (dict_state == DICT_LISTENING) ? ICON_CHECK : ICON_MIC,
+                       .raw_px = TRUE, .latched = TRUE });
+    } else {
+        add_key((Key){ .x = 4 * sx, .width = 36 * sx, .y = strip_y + 5 * sy, .height = 38 * sy,
+                       .action = GRID, .role = ROLE_STRIP_ICON, .icon = ICON_GRID,
+                       .raw_px = TRUE, .latched = utility_bar });
+        add_key((Key){ .x = 44 * sx, .width = 36 * sx, .y = strip_y + 5 * sy, .height = 38 * sy,
+                       .action = PASTE, .role = ROLE_STRIP_ICON, .icon = ICON_CLIPBOARD,
+                       .raw_px = TRUE, .disabled = private_field });
 
-    double mid_l = 84 * sx, mid_r = 308 * sx, mid_w = mid_r - mid_l;
-    if (!message) {
-        if (utility_bar) {
-            const char *labels[] = { "Tab", "Ctrl", "Esc", "←", "→" };
-            unsigned actions[] = { TAB, CTRL, ESC, LEFT, RIGHT };
-            unsigned codes[] = { KEY_TAB, 0, KEY_ESC, KEY_LEFT, KEY_RIGHT };
-            double bw = mid_w / 5.0;
-            for (int i = 0; i < 5; i++) {
-                Key k = {
-                    .x = mid_l + i * bw + 1.5 * sx,
-                    .width = bw - 3 * sx,
-                    .y = strip_y + 8 * sy,
-                    .height = 32 * sy,
-                    .code = codes[i],
-                    .action = actions[i],
-                    .role = ROLE_STRIP_KEY,
-                    .raw_px = TRUE,
-                    .latched = (actions[i] == CTRL && control),
-                };
-                g_strlcpy(k.label, labels[i], sizeof k.label);
-                add_key(k);
-            }
-        } else if (suggest_count > 0) {
-            double slot_w = mid_w / 3.0;
-            for (unsigned i = 0; i < suggest_count && i < 3; i++) {
-                Key k = {
-                    .x = mid_l + i * slot_w,
-                    .width = slot_w,
-                    .y = strip_y + 4 * sy,
-                    .height = 40 * sy,
-                    .action = SUGGEST0 + i,
-                    .role = ROLE_SUGGEST,
-                    .raw_px = TRUE,
-                    .bold = (i == 0 && suggest_is_corr),
-                };
-                g_strlcpy(k.label, suggest_words[i], sizeof k.label);
-                if (suggest_cap) k.label[0] = g_ascii_toupper(k.label[0]);
-                add_key(k);
+        double mid_l = 84 * sx, mid_r = 308 * sx, mid_w = mid_r - mid_l;
+        if (!message) {
+            if (utility_bar) {
+                const char *labels[] = { "Tab", "Ctrl", "Esc", "←", "→" };
+                unsigned actions[] = { TAB, CTRL, ESC, LEFT, RIGHT };
+                unsigned codes[] = { KEY_TAB, 0, KEY_ESC, KEY_LEFT, KEY_RIGHT };
+                double bw = mid_w / 5.0;
+                for (int i = 0; i < 5; i++) {
+                    Key k = {
+                        .x = mid_l + i * bw + 1.5 * sx,
+                        .width = bw - 3 * sx,
+                        .y = strip_y + 8 * sy,
+                        .height = 32 * sy,
+                        .code = codes[i],
+                        .action = actions[i],
+                        .role = ROLE_STRIP_KEY,
+                        .raw_px = TRUE,
+                        .latched = (actions[i] == CTRL && control),
+                    };
+                    g_strlcpy(k.label, labels[i], sizeof k.label);
+                    add_key(k);
+                }
+            } else if (suggest_count > 0) {
+                double slot_w = mid_w / 3.0;
+                for (unsigned i = 0; i < suggest_count && i < 3; i++) {
+                    Key k = {
+                        .x = mid_l + i * slot_w,
+                        .width = slot_w,
+                        .y = strip_y + 4 * sy,
+                        .height = 40 * sy,
+                        .action = SUGGEST0 + i,
+                        .role = ROLE_SUGGEST,
+                        .raw_px = TRUE,
+                        .bold = (i == 0 && suggest_is_corr),
+                    };
+                    g_strlcpy(k.label, suggest_words[i], sizeof k.label);
+                    if (suggest_cap) k.label[0] = g_ascii_toupper(k.label[0]);
+                    add_key(k);
+                }
             }
         }
-    }
 
-    // Circular waveform Mic button on right
-    double mic_d = 38 * MIN(sx, sy);
-    add_key((Key){ .x = 334 * sx - mic_d * 0.5, .width = mic_d, .y = strip_y + (strip_h - mic_d) * 0.5,
-                   .height = mic_d, .action = MIC, .role = ROLE_MIC_DISC, .icon = ICON_MIC,
-                   .raw_px = TRUE, .latched = mic_busy, .disabled = private_field });
+        // Circular waveform Mic button on right
+        double mic_d = 38 * MIN(sx, sy);
+        add_key((Key){ .x = 334 * sx - mic_d * 0.5, .width = mic_d, .y = strip_y + (strip_h - mic_d) * 0.5,
+                       .height = mic_d, .action = MIC, .role = ROLE_MIC_DISC, .icon = ICON_MIC,
+                       .raw_px = TRUE, .latched = mic_busy, .disabled = private_field });
+    }
 
     // Row vertical positions (matching 1080x1018 reference proportions, without system home pill)
     double y_num = 50 * sy, h_num = 40 * sy;
@@ -921,26 +1188,46 @@ static void mic_done(GObject *object, GAsyncResult *result, gpointer data)
     GSubprocess *process = G_SUBPROCESS(object);
     if (!g_subprocess_communicate_utf8_finish(process, result, NULL, &details, &error) ||
         !g_subprocess_get_successful(process)) {
-        g_free(message);
-        message = g_strdup(details && *details ? g_strstrip(details) : "Could not start dictation");
-        g_printerr("%s\n", message);
+        const char *err = (details && *details) ? g_strstrip(details) : "Could not start dictation";
+        cancel_pending = FALSE;
+        set_dict_state(DICT_SAY, err);
+        g_printerr("%s\n", err);
+    } else if (cancel_pending) {
+        cancel_pending = FALSE;
+        send_sock_command("cancel");
+        set_dict_state(DICT_IDLE, NULL);
     }
     g_clear_error(&error);
     g_free(details);
     mic_busy = FALSE;
+    if (!watch_chan) start_watch();
     if (canvas) gtk_widget_queue_draw(canvas);
 }
 
 static void mic(void)
 {
-    if (mic_busy || (active && private_field)) return;
+    if (active && private_field) return;
+    // Second tap while starting must NOT cancel silently; X sends "cancel".
+    if (dict_state == DICT_STARTING) return;
+
+    if (dict_state == DICT_LISTENING) {
+        set_dict_state(DICT_WORKING, "Writing…");
+        if (send_sock_command("toggle")) return;
+    } else if (dict_state == DICT_WORKING) {
+        return;
+    } else {
+        cancel_pending = FALSE;
+        set_dict_state(DICT_STARTING, "Starting…");
+        if (watch_connected && send_sock_command("toggle")) return;
+    }
+
+    if (mic_busy) return;
     const char *helper = g_getenv("TOKALOT_MOBILE_LAUNCHER");
     GError *error = NULL;
     GSubprocess *process = g_subprocess_new(G_SUBPROCESS_FLAGS_STDERR_PIPE, &error,
                                             helper ? helper : "tokalot-mobile", "--mic", NULL);
     if (!process) {
-        g_free(message);
-        message = g_strdup(error->message);
+        set_dict_state(DICT_SAY, error->message);
         g_error_free(error);
         return;
     }
@@ -949,10 +1236,25 @@ static void mic(void)
     g_object_unref(process);
 }
 
+static void mic_cancel(void)
+{
+    if (dict_state == DICT_STARTING && mic_busy) {
+        cancel_pending = TRUE;
+        send_sock_command("cancel");
+        set_dict_state(DICT_IDLE, NULL);
+        return;
+    }
+    cancel_pending = FALSE;
+    send_sock_command("cancel");
+    set_dict_state(DICT_IDLE, NULL);
+}
+
 static void tap(Key key)
 {
     switch (key.action) {
     case MIC: mic(); break;
+    case MIC_CANCEL: mic_cancel(); break;
+    case DISMISS_SAY: set_dict_state(DICT_IDLE, NULL); break;
     case PASTE:
         if (!active || !private_field)
             send_key(KEY_V, ctrl_mask | (terminal_field ? shift_mask : 0));
@@ -1253,6 +1555,24 @@ static void draw_icon(cairo_t *cr, unsigned icon, double cx, double cy, double s
         }
         break;
     }
+    case ICON_CHECK: {
+        double r = sz * 0.42;
+        cairo_move_to(cr, cx - r * 0.85, cy + r * 0.05);
+        cairo_line_to(cr, cx - r * 0.20, cy + r * 0.68);
+        cairo_line_to(cr, cx + r * 0.90, cy - r * 0.58);
+        cairo_set_line_width(cr, MAX(1.8, 2.2 * s));
+        cairo_stroke(cr);
+        break;
+    }
+    case ICON_CLOSE: {
+        double r = sz * 0.34;
+        cairo_move_to(cr, cx - r, cy - r);
+        cairo_line_to(cr, cx + r, cy + r);
+        cairo_move_to(cr, cx + r, cy - r);
+        cairo_line_to(cr, cx - r, cy + r);
+        cairo_stroke(cr);
+        break;
+    }
     case ICON_SHIFT: {
         double hw = sz * 0.48, stem = sz * 0.22, top = cy - sz * 0.44, mid = cy + sz * 0.06, bot = cy + sz * 0.42;
         cairo_move_to(cr, cx, top);
@@ -1350,6 +1670,85 @@ static void draw_centered_text(cairo_t *cr, PangoLayout *text, const char *value
     pango_cairo_show_layout(cr, text);
 }
 
+static void draw_fitted_text(cairo_t *cr, PangoLayout *text, const char *value,
+                             double x, double cy, double max_w,
+                             double base_px, double min_px, PangoWeight weight)
+{
+    PangoFontDescription *font = make_font(base_px, weight);
+    pango_layout_set_font_description(text, font);
+    pango_layout_set_width(text, -1);
+    pango_layout_set_alignment(text, PANGO_ALIGN_LEFT);
+    pango_layout_set_text(text, value, -1);
+    int tw = 0;
+    pango_layout_get_pixel_size(text, &tw, NULL);
+    if (tw > max_w && max_w > 0) {
+        double px = MAX(min_px, base_px * (max_w / (double)tw) * 0.96);
+        pango_font_description_free(font);
+        font = make_font(px, weight);
+    }
+    draw_centered_text(cr, text, value, x, cy, max_w, font);
+    pango_font_description_free(font);
+}
+
+static void draw_dictation_strip(cairo_t *cr, PangoLayout *text, double w, double h, double s, double sy)
+{
+    double cy = 24 * sy;
+    if (dict_state == DICT_SAY) {
+        set_color(cr, theme.ink, 0.96);
+        draw_fitted_text(cr, text, dict_text, 12 * s, cy, (LOGICAL_W - 24) * s,
+                         13.5 * s, 10.5 * s, PANGO_WEIGHT_NORMAL);
+        return;
+    }
+    if (dict_state == DICT_STARTING) {
+        set_color(cr, theme.ink, 0.92);
+        draw_fitted_text(cr, text, dict_text[0] ? dict_text : "Starting…",
+                         52 * s, cy, (304 - 52) * s, 14.0 * s, 11.0 * s, PANGO_WEIGHT_MEDIUM);
+        return;
+    }
+    if (dict_state == DICT_WORKING) {
+        set_color(cr, theme.ink, 0.92);
+        draw_fitted_text(cr, text, dict_text[0] ? dict_text : "Writing…",
+                         56 * s, cy, 120 * s, 14.0 * s, 11.0 * s, PANGO_WEIGHT_MEDIUM);
+        // Gentle moving bar animation
+        double bx0 = 186 * s, bw = 3.2 * s, gap = 6.0 * s;
+        for (int i = 0; i < 5; i++) {
+            double wave = 0.5 + 0.5 * sin(anim_phase * 1.4 - i * 0.85);
+            double bh = (6.0 + 11.0 * wave) * sy;
+            set_color(cr, theme.accent, 0.45 + 0.55 * wave);
+            rounded_rect(cr, bx0 + i * (bw + gap), cy - bh * 0.5, bw, bh, bw * 0.5);
+            cairo_fill(cr);
+        }
+        return;
+    }
+    if (dict_state == DICT_LISTENING) {
+        set_color(cr, theme.ink, 0.95);
+        PangoFontDescription *lbl_f = make_font(13.5 * s, PANGO_WEIGHT_MEDIUM);
+        pango_layout_set_font_description(text, lbl_f);
+        pango_layout_set_width(text, -1);
+        pango_layout_set_alignment(text, PANGO_ALIGN_LEFT);
+        pango_layout_set_text(text, "Listening", -1);
+        int th = 0;
+        pango_layout_get_pixel_size(text, NULL, &th);
+        cairo_move_to(cr, 52 * s, cy - th * 0.5);
+        pango_cairo_show_layout(cr, text);
+        pango_font_description_free(lbl_f);
+
+        // Wide live waveform driven by level_hist[LEVEL_BARS]
+        double wx0 = 128 * s, wx1 = 300 * s, span = wx1 - wx0;
+        double step = span / (double)LEVEL_BARS;
+        double bw = MAX(2.0, step * 0.46);
+        for (int i = 0; i < LEVEL_BARS; i++) {
+            double v = level_hist[i];
+            double gentle = 0.08 + 0.06 * sin(anim_phase + i * 0.55);
+            double amp = MAX(gentle, MIN(1.0, v * 1.35));
+            double bh = (4.0 + 24.0 * amp) * sy;
+            set_color(cr, theme.accent, 0.50 + 0.50 * amp);
+            rounded_rect(cr, wx0 + i * step + (step - bw) * 0.5, cy - bh * 0.5, bw, bh, bw * 0.5);
+            cairo_fill(cr);
+        }
+    }
+}
+
 static void draw_surface(cairo_t *cr, double w, double h)
 {
     double s = w / (double)LOGICAL_W;
@@ -1370,7 +1769,7 @@ static void draw_surface(cairo_t *cr, double w, double h)
     PangoFontDescription *font_popup = make_font(27.0 * s, PANGO_WEIGHT_NORMAL);
 
     // Draw thin vertical dividers between suggestion slots when suggestions are visible.
-    if (!message && !utility_bar && suggest_count > 1) {
+    if (dict_state == DICT_IDLE && !message && !utility_bar && suggest_count > 1) {
         double mid_l = 84 * s, mid_w = (308 - 84) * s, slot_w = mid_w / 3.0;
         set_color(cr, theme.divider, 1.0);
         cairo_set_line_width(cr, MAX(1.0, 0.9 * s));
@@ -1481,13 +1880,16 @@ static void draw_surface(cairo_t *cr, double w, double h)
             break;
 
         case ROLE_MIC_DISC: {
+            double pulse = (dict_state == DICT_STARTING || dict_state == DICT_WORKING)
+                         ? (0.76 + 0.24 * (0.5 + 0.5 * sin(anim_phase * 1.6))) : 1.0;
             GdkRGBA disc = k.latched ? theme.accent
                          : (is_pressed ? theme.pressed : theme.special);
             double r = MIN(rw, rh) * 0.5;
             cairo_arc(cr, cx, cy, r, 0, 2 * M_PI);
-            set_color(cr, disc, k.disabled ? 0.45 : 1.0);
+            set_color(cr, disc, k.disabled ? 0.45 : pulse);
             cairo_fill(cr);
-            draw_icon(cr, ICON_MIC, cx, cy, r * 1.15, theme.ink, k.latched,
+            draw_icon(cr, k.icon ? k.icon : ICON_MIC, cx, cy, r * 1.15,
+                      k.latched ? theme.on_accent : theme.ink, k.latched,
                       k.disabled ? 0.30 : 0.95, s);
             break;
         }
@@ -1503,9 +1905,12 @@ static void draw_surface(cairo_t *cr, double w, double h)
         }
     }
 
-    if (message) {
+    if (dict_state != DICT_IDLE) {
+        draw_dictation_strip(cr, text, w, h, s, sy);
+    } else if (message) {
         set_color(cr, theme.ink, 0.90);
-        draw_centered_text(cr, text, message, 84 * s, 24 * sy, (308 - 84) * s, font_fn);
+        draw_fitted_text(cr, text, message, 84 * s, 24 * sy, (308 - 84) * s,
+                         13.5 * s, 10.5 * s, PANGO_WEIGHT_NORMAL);
     }
 
     // Swipe trail
@@ -1582,8 +1987,24 @@ static int render_png(const char *out_path, const char *state, const char *css_p
         control = TRUE;
     } else if (!g_strcmp0(state, "private")) {
         private_field = TRUE;
-    } else if (!g_strcmp0(state, "busy")) {
-        mic_busy = TRUE;
+    } else if (!g_strcmp0(state, "busy") || !g_strcmp0(state, "listening")) {
+        dict_state = DICT_LISTENING;
+        g_strlcpy(dict_text, "Listening", sizeof dict_text);
+        static const double sample_levels[LEVEL_BARS] = {
+            0.12, 0.25, 0.55, 0.35, 0.72, 0.92, 0.48, 0.22, 0.60,
+            0.84, 0.66, 0.32, 0.18, 0.45, 0.78, 0.52, 0.28, 0.14
+        };
+        memcpy(level_hist, sample_levels, sizeof level_hist);
+    } else if (!g_strcmp0(state, "starting")) {
+        dict_state = DICT_STARTING;
+        g_strlcpy(dict_text, "Starting…", sizeof dict_text);
+    } else if (!g_strcmp0(state, "working")) {
+        dict_state = DICT_WORKING;
+        g_strlcpy(dict_text, "Writing…", sizeof dict_text);
+        anim_phase = 1.2;
+    } else if (!g_strcmp0(state, "say")) {
+        dict_state = DICT_SAY;
+        g_strlcpy(dict_text, "The mic heard nothing. Check your sound settings.", sizeof dict_text);
     } else if (!g_strcmp0(state, "suggest")) {
         if (dictionary) {
             suggest_count = words_suggest("th", suggest_words, &suggest_is_corr);
@@ -1712,6 +2133,8 @@ int main(int argc, char **argv)
     }
     g_bus_own_name(G_BUS_TYPE_SESSION, osk_name, G_BUS_NAME_OWNER_FLAGS_NONE,
                    NULL, osk_acquired, NULL, NULL, NULL);
+    warm_app_background();
+    start_watch();
     if (fixed) set_visible(TRUE);
     gtk_main();
     return 0;
