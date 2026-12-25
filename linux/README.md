@@ -193,12 +193,29 @@ and everything you say in a terminal becomes a command.
 | `--background` | Start in the tray without opening the window (what "Start at login" uses) |
 | `--software` | Draw without the graphics card, if the window comes up blank. Automatic on X11 when a monitor uses fractional scaling (125%, 150%…), which can freeze graphics-card drawing |
 | `--gpu` | Draw with the graphics card even under fractional scaling |
+| `--dictate <command>` | Control the running Tokalot from a key your desktop binds (see below) |
 | `--diagnose` | Print what works on this machine and exit. Add `--download-model` to also fetch and test the offline model |
 | `--screenshots <folder>` | Developer tool: draw every page to PNG files with sample data. Needs no display |
 | `--transcribe <audio file>` | Developer tool: run the whole dictation on a recording (16 kHz WAV is best; other formats need ffmpeg) and print the text. Add `--terminal` to dictate as if into a terminal. It counts as a dictation, so use it with `TOKALOT_DATA` set to a scratch folder |
 | `TOKALOT_DATA=<folder>` | Use another data folder (a test copy that leaves your real data, keyring and autostart alone) |
 | `TOKALOT_PASTE=ctrl+v \| ctrl+shift+v \| shift+insert` | Force the paste shortcut |
 | `TOKALOT_CLIPBOARD=avalonia \| wl-copy \| xclip \| xsel` | Force how the clipboard is reached |
+
+### Dictating from a key of your own
+
+`Tokalot --dictate` needs no `input` group, so it also suits a computer or phone without a keyboard.
+Tokalot must already be running (`Tokalot --background`).
+
+- `press` and `release`: bind them to a key going down and up. Hold to talk, or tap for hands-free and tap again to finish.
+- `toggle`: for desktops that only report a key press. Once to start, again to finish.
+- `cancel`: what Esc does.
+
+On Hyprland (hyprlang config), for example:
+
+```
+bind = , F9, exec, ~/.local/opt/Tokalot/Tokalot --dictate press
+bindr = , F9, exec, ~/.local/opt/Tokalot/Tokalot --dictate release
+```
 
 ## Building
 

@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Tokalot Mobile
+Comment=Voice typing and dictation history
+Exec=tokalot-mobile
+Icon=audio-input-microphone
+Terminal=false
+Categories=Utility;Accessibility;
+
+Actions=Keyboard;
+
+[Desktop Action Keyboard]
+Name=Start Tokalot Keyboard
+Exec=tokalot-mobile --keyboard

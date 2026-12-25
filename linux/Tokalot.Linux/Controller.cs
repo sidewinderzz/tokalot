@@ -20,7 +20,7 @@ namespace Tokalot.Desktop;
 public sealed class Controller : IDisposable
 {
     // Starting: the microphone is being opened in the background (which can take seconds on Linux).
-    private enum State { Idle, Starting, Recording, Processing }
+    internal enum State { Idle, Starting, Recording, Processing }
 
     private const int TapMs = 350;          // shorter press = hands-free
     private const int ShortcutWindowMs = 600; // another key this soon = a desktop shortcut, not dictation
@@ -41,6 +41,7 @@ public sealed class Controller : IDisposable
     private readonly DispatcherTimer tick;
     private State state = State.Idle;
     private bool handsFree;
+    private bool byCommand;                // started by Command, so the keyboard can't say whether it is still held
     private bool ignoreNextRelease;
     private DateTime pressedAt;
     private DateTime? releasedAt;          // the shortcut was let go while the microphone was still starting
@@ -67,6 +68,9 @@ public sealed class Controller : IDisposable
     }
 
     public bool HotkeyWorks => hook.Installed;
+
+    /** No keyboard is attached (a phone): the shortcut can't be used, so nothing should ask for the permission to see it. */
+    public bool NoKeyboard => hook.NoKeyboard;
 
     /** Where the indicator is and whether it shows, for the log (diagnosing placement on new desktops). */
     internal string IndicatorState => $"{(indicator.IsVisible ? "shown" : "hidden")} at {indicator.ScreenBounds} ({indicator.Dock}, {indicator.Mode})";
@@ -111,14 +115,58 @@ public sealed class Controller : IDisposable
         Begin(handsFreeMode: true);
     }
 
+    /** What a command does, given what is going on (see Command). */
+    internal enum Act { None, Hold, HandsFree, LetGo, Finish, Cancel }
+
+    /** The words Command takes. */
+    internal static readonly string[] Commands = { "press", "release", "toggle", "cancel" };
+
+    internal static Act ActFor(string command, State state, bool handsFree, bool byCommand) => (command, state) switch
+    {
+        ("press", State.Idle) => Act.Hold,
+        // Also when it isn't hands-free: the release went missing, and this press must not leave the microphone on.
+        ("press", State.Recording) when handsFree || byCommand => Act.Finish,
+        ("release", State.Starting or State.Recording) when byCommand && !handsFree => Act.LetGo,
+        ("toggle", State.Idle) => Act.HandsFree,
+        ("toggle", State.Starting) when byCommand => Act.Cancel,
+        ("toggle", State.Recording) => Act.Finish,
+        ("cancel", not State.Idle) => Act.Cancel,
+        _ => Act.None,
+    };
+
+    /**
+     * Dictation driven from outside (a key the desktop binds, a phone's mic key) instead of by the shortcut.
+     * "press" and "release" act like the shortcut going down and up, so a quick tap is hands-free;
+     * "toggle" starts hands-free or finishes; "cancel" is Esc.
+     */
+    internal void Command(string command)
+    {
+        switch (ActFor(command, state, handsFree, byCommand))
+        {
+            case Act.Hold: Begin(handsFreeMode: false, command: true); break;
+            case Act.HandsFree: Begin(handsFreeMode: true, command: true); break;
+            case Act.LetGo:
+                if (state == State.Starting) releasedAt = DateTime.UtcNow;
+                else Released(DateTime.UtcNow);
+                break;
+            case Act.Finish: Finish(); break;
+            case Act.Cancel: if (state == State.Processing) CancelWork(); else Cancel(true); break;
+        }
+    }
+
     /**
      * Opens the microphone off the window's thread (trying each recorder program can take seconds when
      * none answers) and starts listening. A release, Esc or desktop shortcut that comes meanwhile is
      * handled once the microphone is open.
      */
-    private async void Begin(bool handsFreeMode)
+    private async void Begin(bool handsFreeMode, bool command = false)
     {
         if (micOpening) return; // a start that was cancelled is still finishing
+        if (!ModelManager.Supported && !Settings.Current.CloudSttReady)
+        {
+            Say("Choose Groq and add its key in Settings › Speech & AI.", 4500);
+            return;
+        }
 
         // Finding the focused app can mean starting a helper program; it runs beside the recording and is
         // only needed once the recording is over.
@@ -130,6 +178,7 @@ public sealed class Controller : IDisposable
         recorder.CueSamples = Settings.Current.Sounds ? Recorder.SampleRate * 6 / 10 : 0;
         state = State.Starting;
         handsFree = handsFreeMode;
+        byCommand = command;
         releasedAt = null;
         hook.Listening = true; // so Esc is reported while the microphone starts
         // No microphone would start a moment ago: say so straight away instead of trying them all again.
@@ -164,7 +213,7 @@ public sealed class Controller : IDisposable
         Sounds.Play(Sounds.Kind.Start);
         indicator.SetMode(IndicatorView.Mode.Listening);
         tick.Start();
-        if (handsFree) Hint($"Listening · click again or press {Host.Shortcut} to finish", 3500);
+        if (handsFree) Hint(byCommand ? "Listening · same again to finish" : $"Listening · click again or press {Host.Shortcut} to finish", 3500);
         // Let go while the microphone was starting: a tap or a hold, measured from when it really happened.
         else if (releasedAt is { } r) Released(r);
     }
@@ -172,6 +221,7 @@ public sealed class Controller : IDisposable
     private void OnReleased()
     {
         if (ignoreNextRelease) { ignoreNextRelease = false; return; }
+        if (byCommand) return; // only a "release" command ends what a command started
         if (state == State.Starting && !handsFree) { releasedAt = DateTime.UtcNow; return; }
         if (state != State.Recording || handsFree) return;
         Released(DateTime.UtcNow);
@@ -182,7 +232,7 @@ public sealed class Controller : IDisposable
         if ((at - pressedAt).TotalMilliseconds < TapMs)
         {
             handsFree = true;
-            Hint($"Hands-free · {Host.Shortcut} to finish · Esc to cancel", 3500);
+            Hint(byCommand ? "Hands-free · tap again to finish" : $"Hands-free · {Host.Shortcut} to finish · Esc to cancel", 3500);
             return;
         }
         Finish();
@@ -193,11 +243,11 @@ public sealed class Controller : IDisposable
         // The shortcut plus Z just after a polished dictation: put the user's own wording back.
         if (vk == HotkeyHook.KeyZ && plainText != null && DateTime.UtcNow < revertUntil)
         {
-            if (state == State.Recording && !handsFree) Cancel(false); // the press also started a recording
+            if (state == State.Recording && !handsFree && !byCommand) Cancel(false); // the press also started a recording
             if (state == State.Idle) Revert();
             return;
         }
-        if (state is not (State.Recording or State.Starting) || handsFree) return;
+        if (state is not (State.Recording or State.Starting) || handsFree || byCommand) return;
         // Shortcut+D, Shortcut+Arrow, etc.: the user meant a desktop shortcut.
         if ((DateTime.UtcNow - pressedAt).TotalMilliseconds < ShortcutWindowMs) Cancel(false);
     }
@@ -207,9 +257,11 @@ public sealed class Controller : IDisposable
         if (state != State.Recording) { tick.Stop(); return; }
         var s = Settings.Current;
         live?.Feed(recorder); // long dictations: send what's been said so far at each pause
+        // With nothing on the keyboard to check, a held command is watched like a hands-free recording.
+        var unheld = handsFree || byCommand;
         // Locked, or another user switched in, while a hands-free recording runs: stop, and keep what was said.
         // (Asked off the window's thread, every couple of seconds. Always "usable" where there is no loginctl.)
-        if (handsFree && !sessionCheck && (DateTime.UtcNow - sessionAsked).TotalSeconds > 2)
+        if (unheld && !sessionCheck && (DateTime.UtcNow - sessionAsked).TotalSeconds > 2)
         {
             sessionCheck = true;
             sessionAsked = DateTime.UtcNow;
@@ -219,12 +271,12 @@ public sealed class Controller : IDisposable
                 ui.Post(() =>
                 {
                     sessionCheck = false;
-                    if (!usable && state == State.Recording && handsFree) Cancel(true);
+                    if (!usable && state == State.Recording && (handsFree || byCommand)) Cancel(true);
                 });
             });
         }
         // In hold mode, ask the keyboards what is really held, in case a key-up never arrived.
-        if (!handsFree) hook.Poll();
+        if (!unheld) hook.Poll();
         if (recorder.Died)
         {
             // The recorder program quit (microphone unplugged, sound server restarted): keep what was heard.
@@ -236,10 +288,10 @@ public sealed class Controller : IDisposable
             Say("Reached the 10 minute limit. Transcribing…", 3000);
             Finish();
         }
-        else if (handsFree && s.AutoStop && (DateTime.UtcNow - recorder.LastVoiceAt).TotalSeconds > AutoStopSeconds)
+        else if (unheld && s.AutoStop && (DateTime.UtcNow - recorder.LastVoiceAt).TotalSeconds > AutoStopSeconds)
             Finish(trimSilence: true);
         // Hold mode, but the keys are up and the release never arrived (the keyboard was unplugged mid-press).
-        else if (!handsFree && !HotkeyHook.ComboHeld && (DateTime.UtcNow - pressedAt).TotalMilliseconds > ShortcutWindowMs)
+        else if (!unheld && !HotkeyHook.ComboHeld && (DateTime.UtcNow - pressedAt).TotalMilliseconds > ShortcutWindowMs)
             Finish();
     }
 
@@ -457,7 +509,7 @@ public sealed class Controller : IDisposable
         {
             state = State.Idle;
             indicator.SetMode(IndicatorView.Mode.Idle);
-            Say($"Too short. Hold {Host.Shortcut} while you talk.", 2200);
+            Say(byCommand ? "Too short. Try again and talk a little longer." : $"Too short. Hold {Host.Shortcut} while you talk.", 2200);
             return;
         }
         float peak = 0;

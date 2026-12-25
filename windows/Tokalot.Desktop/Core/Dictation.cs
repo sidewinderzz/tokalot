@@ -156,6 +156,8 @@ public sealed class Dictation : IDisposable
         }
         if (raw == null)
         {
+            if (!ModelManager.Supported)
+                throw new InvalidOperationException(warnings.FirstOrDefault() ?? "Choose Groq and add its API key in Settings › Speech & AI.");
             if (!ModelManager.IsReady)
                 throw new InvalidOperationException(warnings.Count == 0
                     ? "No speech model: add a Groq key or download the offline model in Settings"

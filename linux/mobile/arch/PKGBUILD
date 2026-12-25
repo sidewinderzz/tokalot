@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: MIT
+pkgname=tokalot-mobile
+pkgver=0.34.0
+pkgrel=1
+pkgdesc='Tokalot dictation and touch keyboard for Wayland phones'
+arch=('aarch64')
+url='https://github.com/sidewinderzz/tokalot'
+license=('MIT' 'Apache-2.0')
+depends=('gtk3' 'gtk-layer-shell' 'wayland' 'libxkbcommon' 'xkeyboard-config' 'zlib' 'pipewire' 'wtype'
+         'wl-clipboard' 'xorg-xwayland' 'icu' 'libx11' 'fontconfig' 'openssl' 'util-linux')
+optdepends=('gsettings-desktop-schemas: use the system keyboard language')
+options=('!strip' '!debug')
+# For a local build, put the release tarball beside this recipe and run
+# updpkgsums. A distribution recipe should use the signed-off release URL.
+source=("Tokalot-linux-mobile-arm64-${pkgver}.tar.gz" 'tokalot-mobile.desktop')
+sha256sums=('SKIP' 'SKIP')
+
+package() {
+    install -dm755 "$pkgdir/usr/lib/tokalot-mobile" "$pkgdir/usr/bin"
+    cp -a "$srcdir/Tokalot/." "$pkgdir/usr/lib/tokalot-mobile/"
+    ln -s ../lib/tokalot-mobile/tokalot-mobile "$pkgdir/usr/bin/tokalot-mobile"
+    install -Dm644 "$srcdir/tokalot-mobile.desktop" "$pkgdir/usr/share/applications/tokalot-mobile.desktop"
+    install -Dm644 "$srcdir/Tokalot/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+    install -Dm644 "$srcdir/Tokalot/keyboard/NOTICE" "$pkgdir/usr/share/licenses/$pkgname/NOTICE"
+}
