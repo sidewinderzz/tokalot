@@ -33,7 +33,8 @@ Wayland text-input apps that report surrounding text get conservative
 autocorrect when Space is pressed. English swipe and correction use Tokalot's
 English dictionary. Linux swipe scores sampled paths and word frequency and
 has no Android neural model or sentence ranking. Private fields disable
-swipe, correction and dictation in automatic mode. Manual mode cannot detect
+swipe, correction and dictation in automatic mode. Terminal fields take taps
+and dictation without swipe or autocorrect. Manual mode cannot detect
 field sensitivity.
 
 The keyboard reads the active XKB source from

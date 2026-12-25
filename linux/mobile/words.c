@@ -99,6 +99,16 @@ const char *words_correct(const char *word)
     int first = 0, second = 0;
     const char *best = NULL;
     char candidate[MAX_WORD + 1];
+    // A swapped pair keeps every letter the user pressed. Prefer a clear
+    // transposition such as tset → test over dropping a letter to get set.
+    for (size_t i = 0; i + 1 < n; i++) {
+        strcpy(candidate, word);
+        candidate[i] = word[i + 1];
+        candidate[i + 1] = word[i];
+        consider(candidate, &first, &second, &best);
+    }
+    if (first >= 85 && first - second >= 17) return best;
+
     for (size_t i = 0; i <= n; i++) {
         memcpy(candidate, word, i);
         if (i < n) {
@@ -107,11 +117,6 @@ const char *words_correct(const char *word)
             strcpy(candidate + i, word + i);
             for (char c = 'a'; c <= 'z'; c++) {
                 candidate[i] = c;
-                consider(candidate, &first, &second, &best);
-            }
-            if (i + 1 < n) {
-                candidate[i] = word[i + 1];
-                candidate[i + 1] = word[i];
                 consider(candidate, &first, &second, &best);
             }
         }

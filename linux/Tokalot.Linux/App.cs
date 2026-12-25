@@ -226,7 +226,7 @@ public sealed partial class App : Application
         catch { }
 
         if (!background) ShowWindow();
-        else if (!Controller!.HotkeyWorks)
+        else if (ModelManager.Supported && !Controller!.HotkeyWorks)
             Sh.Notify("Tokalot", "Couldn't listen for Ctrl+Super. Open Tokalot to see how to fix it.");
 
         _ = Sync.Run(); // no-op unless sync is on
@@ -242,7 +242,7 @@ public sealed partial class App : Application
         {
             tray = new TrayIcon
             {
-                ToolTipText = "Tokalot: hold Ctrl+Super to dictate",
+                ToolTipText = ModelManager.Supported ? "Tokalot: hold Ctrl+Super to dictate" : "Tokalot Mobile: tap the keyboard Mic to dictate",
                 Icon = new WindowIcon(AssetLoader.Open(new Uri("avares://Tokalot/Assets/icon.png"))),
                 IsVisible = true,
             };
