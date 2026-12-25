@@ -29,7 +29,7 @@
 
 enum {
     LOGICAL_W = 360,
-    LOGICAL_H = 327,
+    LOGICAL_H = 316,
     MAX_KEYS = 96,
     LONG_PRESS_MS = 380,
     REPEAT_DELAY_MS = 450,
@@ -41,6 +41,7 @@ enum {
     MIC_CANCEL,
     PASTE,
     GRID,
+    EMOJI,
     HIDE,
     LANGUAGE,
     SHIFT,
@@ -82,6 +83,7 @@ enum {
     ICON_NONE = 0,
     ICON_GRID,
     ICON_CLIPBOARD,
+    ICON_EMOJI,
     ICON_MIC,
     ICON_CLOSE,
     ICON_CHECK,
@@ -150,7 +152,7 @@ static char *pending_text, *surrounding;
 static gboolean pending_active, active, pending_plain, plain;
 static gboolean pending_private, private_field, pending_terminal, terminal_field;
 static gboolean pending_no_auto, no_auto_field;
-static gboolean fixed, english = TRUE, dictionary, has_sources;
+static gboolean fixed, english = TRUE, dictionary, has_sources, has_emoji;
 static gboolean hidden, manual, shifted, symbols, control, alt_mod, utility_bar, mic_busy, swipe, mouse_down;
 static gboolean grid_manual;
 static double term_scroll, term_drag_x, term_drag_start;
@@ -159,9 +161,10 @@ static gboolean term_probe_busy;
 static gboolean long_fired;
 static gboolean render_mode;
 static int pressed = -1;
-static guint repeat, long_timer, anim_timer, say_timer, watch_source, watch_retry_timer;
+static guint repeat, long_timer, anim_timer, say_timer, watch_source, watch_retry_timer, css_timer;
 static GdkEventSequence *finger;
 static GSettings *sources, *osk_settings;
+static GFileMonitor *css_monitor;
 static GDBusConnection *osk_bus;
 static char *message;
 static Theme theme;
@@ -398,6 +401,38 @@ static void load_colors(const char *override_css)
     g_free(raw);
     g_free(file);
     derive_theme_roles(has_special, has_pressed, has_latched);
+}
+
+static gboolean reload_css_cb(gpointer data)
+{
+    css_timer = 0;
+    load_colors(NULL);
+    if (canvas) gtk_widget_queue_draw(canvas);
+    return G_SOURCE_REMOVE;
+}
+
+static void on_css_changed(GFileMonitor *monitor, GFile *file, GFile *other,
+                           GFileMonitorEvent event, gpointer data)
+{
+    if (event != G_FILE_MONITOR_EVENT_CHANGED &&
+        event != G_FILE_MONITOR_EVENT_CHANGES_DONE_HINT &&
+        event != G_FILE_MONITOR_EVENT_CREATED) return;
+    if (css_timer) g_source_remove(css_timer);
+    css_timer = g_timeout_add(150, reload_css_cb, NULL);
+}
+
+static void watch_css(void)
+{
+    const char *state = g_getenv("XDG_STATE_HOME");
+    char *path = state && *state
+        ? g_build_filename(state, "omamobile", "keyboard.css", NULL)
+        : g_build_filename(g_get_home_dir(), ".local", "state", "omamobile", "keyboard.css", NULL);
+    GFile *file = g_file_new_for_path(path);
+    g_free(path);
+    css_monitor = g_file_monitor_file(file, G_FILE_MONITOR_NONE, NULL, NULL);
+    g_object_unref(file);
+    if (css_monitor)
+        g_signal_connect(css_monitor, "changed", G_CALLBACK(on_css_changed), NULL);
 }
 
 static void set_visible(gboolean visible)
@@ -1183,7 +1218,7 @@ static void layout_keys(double w, double h)
     double y_a = 147 * sy, h_a = 43 * sy;
     double y_z = 197 * sy, h_z = 43 * sy;
     double y_bot = 247 * sy, h_bot = 46 * sy;
-    double y_foot = 297 * sy, h_foot = 28 * sy;
+    double y_foot = 294 * sy, h_foot = 22 * sy;
 
     // Band 1: number row (1..0; shifted symbols in symbols mode)
     for (unsigned i = 0; i < 10; i++) {
@@ -1246,8 +1281,15 @@ static void layout_keys(double w, double h)
     add_char_key(y_bot, h_bot, 1.5, 1.0, "AB08", 0, FALSE, w);
     if (key_count > before_comma) keys[before_comma].role = ROLE_SPECIAL;
 
-    add_key((Key){ .x = 2.5, .width = 5.0, .y = y_bot, .height = h_bot,
-                   .code = KEY_SPACE, .action = SPACE, .role = ROLE_NORMAL });
+    if (has_emoji || render_mode) {
+        add_key((Key){ .x = 2.5, .width = 1.0, .y = y_bot, .height = h_bot,
+                       .action = EMOJI, .role = ROLE_SPECIAL, .icon = ICON_EMOJI });
+        add_key((Key){ .x = 3.5, .width = 4.0, .y = y_bot, .height = h_bot,
+                       .code = KEY_SPACE, .action = SPACE, .role = ROLE_NORMAL });
+    } else {
+        add_key((Key){ .x = 2.5, .width = 5.0, .y = y_bot, .height = h_bot,
+                       .code = KEY_SPACE, .action = SPACE, .role = ROLE_NORMAL });
+    }
 
     unsigned before_dot = key_count;
     add_char_key(y_bot, h_bot, 7.5, 1.0, "AB09", 0, FALSE, w);
@@ -1482,6 +1524,12 @@ static void tap(Key key)
         utility_bar = !utility_bar;
         grid_manual = utility_bar;
         break;
+    case EMOJI: {
+        const char *args[] = { "omarchy-menu-emoji", NULL };
+        clear_typed();
+        if (has_emoji) g_spawn_async(NULL, (char **)args, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL);
+        break;
+    }
     case LANGUAGE: {
         const char *args[] = { "omarchy-shell", "shell", "call", "omamobile.keyboard", "languages", "", NULL };
         if (sources) g_spawn_async(NULL, (char **)args, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL);
@@ -1805,6 +1853,19 @@ static void draw_icon(cairo_t *cr, unsigned icon, double cx, double cy, double s
         cairo_stroke(cr);
         break;
     }
+    case ICON_EMOJI: {
+        double r = sz * 0.45;
+        cairo_arc(cr, cx, cy, r, 0, 2 * M_PI);
+        cairo_stroke(cr);
+        double er = MAX(1.0, sz * 0.068);
+        cairo_arc(cr, cx - r * 0.34, cy - r * 0.16, er, 0, 2 * M_PI);
+        cairo_fill(cr);
+        cairo_arc(cr, cx + r * 0.34, cy - r * 0.16, er, 0, 2 * M_PI);
+        cairo_fill(cr);
+        cairo_arc(cr, cx, cy + r * 0.04, r * 0.48, M_PI * 0.20, M_PI * 0.80);
+        cairo_stroke(cr);
+        break;
+    }
     case ICON_MIC: {
         // Tokalot 5-bar waveform; 4th bar highlighted in accent when idle (matches reference).
         static const double heights[5] = { 0.34, 0.72, 1.00, 0.66, 0.34 };
@@ -2029,8 +2090,6 @@ static void draw_surface(cairo_t *cr, double w, double h)
     PangoFontDescription *font_letter = make_font(21.0 * s, PANGO_WEIGHT_NORMAL);
     PangoFontDescription *font_num = make_font(19.5 * s, PANGO_WEIGHT_NORMAL);
     PangoFontDescription *font_fn = make_font(13.5 * s, PANGO_WEIGHT_MEDIUM);
-    PangoFontDescription *font_sug = make_font(14.0 * s, PANGO_WEIGHT_NORMAL);
-    PangoFontDescription *font_sug_bold = make_font(14.0 * s, PANGO_WEIGHT_SEMIBOLD);
     PangoFontDescription *font_hint = make_font(9.0 * s, PANGO_WEIGHT_NORMAL);
     PangoFontDescription *font_popup = make_font(27.0 * s, PANGO_WEIGHT_NORMAL);
 
@@ -2144,9 +2203,10 @@ static void draw_surface(cairo_t *cr, double w, double h)
                 set_color(cr, theme.special, 0.85);
                 cairo_fill(cr);
             }
-            set_color(cr, k.bold ? theme.ink : theme.ink, k.bold ? 1.0 : 0.86);
-            draw_centered_text(cr, text, k.label, rx + 4 * s, cy, rw - 8 * s,
-                               k.bold ? font_sug_bold : font_sug);
+            set_color(cr, theme.ink, k.bold ? 1.0 : 0.86);
+            draw_fitted_text(cr, text, k.label, rx + 3 * s, cy, rw - 6 * s,
+                             14.0 * s, 10.0 * s,
+                             k.bold ? PANGO_WEIGHT_SEMIBOLD : PANGO_WEIGHT_NORMAL);
             break;
 
         case ROLE_MIC_DISC: {
@@ -2221,8 +2281,6 @@ static void draw_surface(cairo_t *cr, double w, double h)
     pango_font_description_free(font_letter);
     pango_font_description_free(font_num);
     pango_font_description_free(font_fn);
-    pango_font_description_free(font_sug);
-    pango_font_description_free(font_sug_bold);
     pango_font_description_free(font_hint);
     pango_font_description_free(font_popup);
     g_object_unref(text);
@@ -2352,6 +2410,10 @@ int main(int argc, char **argv)
     vk = zwp_virtual_keyboard_manager_v1_create_virtual_keyboard(vk_manager, seat);
     xkb = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
     load_colors(NULL);
+    watch_css();
+    char *emoji_prog = g_find_program_in_path("omarchy-menu-emoji");
+    has_emoji = emoji_prog != NULL;
+    g_free(emoji_prog);
     const char *data = g_getenv("TOKALOT_KEYBOARD_DATA");
     dictionary = words_load(data ? data : "/usr/share/tokalot-mobile");
     if (!dictionary) g_printerr("Tokalot Keyboard: English dictionary unavailable.\n");
