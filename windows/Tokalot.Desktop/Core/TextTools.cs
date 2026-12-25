@@ -15,6 +15,9 @@ public static class TextTools
     /** Removes Whisper's sound tags like [BLANK_AUDIO] or (music). */
     public static string StripNoise(string s) => Spaces.Replace(Noise.Replace(s, " "), " ").Trim();
 
+    /** True when the text has no letters or digits (e.g. a lone "." returned by Whisper on silence). */
+    public static bool IsPunctuationOnly(string s) => !s.Any(char.IsLetterOrDigit);
+
     private static readonly Regex NotLetters = new(@"[^a-z ]");
     private static readonly HashSet<string> Phantoms = new()
     {
