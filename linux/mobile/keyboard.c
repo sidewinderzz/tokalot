@@ -224,6 +224,11 @@ static double luminance(GdkRGBA c)
     return 0.2126 * c.red + 0.7152 * c.green + 0.0722 * c.blue;
 }
 
+static GdkRGBA contrast_fg(GdkRGBA bg)
+{
+    return luminance(bg) > 0.55 ? rgba_hex("#101b14") : rgba_hex("#ffffff");
+}
+
 static void derive_theme_roles(gboolean has_special, gboolean has_pressed, gboolean has_latched)
 {
     gboolean dark = luminance(theme.bg) < 0.45;
@@ -1572,11 +1577,11 @@ static void tap(Key key)
         update_suggestions();
         break;
     default: {
-        gboolean is_letter = !key.action && !symbols && !control &&
+        gboolean is_letter = !key.action && !symbols && !control && !alt_mod &&
                              key.label[0] && key.label[1] == '\0' && g_ascii_isalpha(key.label[0]);
         if (key.action == SPACE) {
-            if (control || !correct_space()) {
-                send_key(key.code, control ? ctrl_mask : 0);
+            if (control || alt_mod || !correct_space()) {
+                send_key(key.code, (control ? ctrl_mask : 0) | (alt_mod ? alt_mask : 0));
                 clear_typed();
             }
         } else if (is_letter) {
@@ -2152,12 +2157,12 @@ static void draw_surface(cairo_t *cr, double w, double h)
         case ROLE_SPECIAL: {
             GdkRGBA bg = is_pressed ? theme.pressed : (k.latched ? theme.latched : theme.special);
             draw_raised(cr, rx, ry, rw, rh, 6.0 * s, bg, is_pressed, s);
-            GdkRGBA fg = k.latched ? theme.ink : theme.ink;
+            GdkRGBA fg = k.latched ? contrast_fg(bg) : theme.ink;
             if (k.icon) {
                 draw_icon(cr, k.icon, cx, cy + dy, 19.0 * s, fg, k.latched, 0.95, s);
                 if (k.action == SHIFT && shifted) {
                     rounded_rect(cr, cx - 5 * s, cy + dy + 11.5 * sy, 10 * s, 2.0 * s, 1.0 * s);
-                    set_color(cr, theme.accent, 1.0);
+                    set_color(cr, fg, 1.0);
                     cairo_fill(cr);
                 }
             } else if (k.label[0]) {
@@ -2184,12 +2189,15 @@ static void draw_surface(cairo_t *cr, double w, double h)
 
         case ROLE_STRIP_ICON:
             if (is_pressed || k.latched) {
+                GdkRGBA bg = k.latched ? theme.latched : theme.special;
                 rounded_rect(cr, rx + 2 * s, ry + 2 * s, rw - 4 * s, rh - 4 * s, 8 * s);
-                set_color(cr, k.latched ? theme.latched : theme.special, k.latched ? 0.85 : 0.75);
+                set_color(cr, bg, k.latched ? 1.0 : 0.75);
                 cairo_fill(cr);
+                draw_icon(cr, k.icon, cx, cy, 17.5 * s,
+                          k.latched ? contrast_fg(bg) : theme.ink, FALSE, k.disabled ? 0.32 : 0.95, s);
+            } else {
+                draw_icon(cr, k.icon, cx, cy, 17.5 * s, theme.ink, FALSE, k.disabled ? 0.32 : 0.88, s);
             }
-            draw_icon(cr, k.icon, cx, cy, 17.5 * s,
-                      k.latched ? theme.accent : theme.ink, FALSE, k.disabled ? 0.32 : 0.88, s);
             break;
 
         case ROLE_STRIP_KEY: {
@@ -2200,7 +2208,7 @@ static void draw_surface(cairo_t *cr, double w, double h)
             rounded_rect(cr, rx, ry, rw, rh, rh * 0.45);
             set_color(cr, bg, 1.0);
             cairo_fill(cr);
-            set_color(cr, k.latched ? theme.accent : theme.ink, 0.95);
+            set_color(cr, k.latched ? contrast_fg(bg) : theme.ink, 0.98);
             draw_centered_text(cr, text, k.label, rx, cy, rw, font_fn);
             cairo_restore(cr);
             break;
