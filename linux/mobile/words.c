@@ -6,8 +6,17 @@
 
 enum { SAMPLES = 20, MAX_WORD = 31 };
 typedef struct { char text[MAX_WORD + 1]; unsigned char rank; } Word;
+typedef struct { const char *text; int rank; } RankedWord;
 static GHashTable *vocabulary, *shortcuts;
 static GArray *ends[26][26];
+static GArray *ranked;
+
+static int compare_ranked(gconstpointer a, gconstpointer b)
+{
+    const RankedWord *wa = a, *wb = b;
+    if (wa->rank != wb->rank) return wb->rank - wa->rank;
+    return strcmp(wa->text, wb->text);
+}
 
 static void load(gzFile file)
 {
@@ -57,6 +66,7 @@ gboolean words_load(const char *directory)
         gzclose(file);
     }
 
+    ranked = g_array_new(FALSE, FALSE, sizeof(RankedWord));
     GHashTableIter iter;
     gpointer key, value;
     g_hash_table_iter_init(&iter, vocabulary);
@@ -64,6 +74,10 @@ gboolean words_load(const char *directory)
         const char *text = key;
         size_t n = strlen(text);
         int rank = GPOINTER_TO_INT(value) - 1;
+        if (n >= 1 && n <= MAX_WORD && rank >= 30 && strspn(text, "abcdefghijklmnopqrstuvwxyz'") == n) {
+            RankedWord item = { .text = text, .rank = rank };
+            g_array_append_val(ranked, item);
+        }
         if (n < 2 || n > MAX_WORD || rank < 30 || strspn(text, "abcdefghijklmnopqrstuvwxyz") != n) continue;
         GArray **bucket = &ends[text[0] - 'a'][text[n - 1] - 'a'];
         if (!*bucket) *bucket = g_array_new(FALSE, FALSE, sizeof(Word));
@@ -71,6 +85,7 @@ gboolean words_load(const char *directory)
         strcpy(word.text, text);
         g_array_append_val(*bucket, word);
     }
+    g_array_sort(ranked, compare_ranked);
     return TRUE;
 }
 
@@ -127,6 +142,36 @@ const char *words_correct(const char *word)
         }
     }
     return first >= 85 && first - second >= 17 ? best : NULL;
+}
+
+unsigned words_suggest(const char *prefix, const char *out[3], gboolean *first_is_correction)
+{
+    if (first_is_correction) *first_is_correction = FALSE;
+    if (!prefix || !ranked) return 0;
+    size_t n = strlen(prefix);
+    if (n < 1 || n >= MAX_WORD || strspn(prefix, "abcdefghijklmnopqrstuvwxyz") != n) return 0;
+
+    unsigned count = 0;
+    const char *corr = n >= 2 ? words_correct(prefix) : NULL;
+    if (corr) {
+        out[count++] = corr;
+        if (first_is_correction) *first_is_correction = TRUE;
+    } else {
+        gpointer key, value;
+        if (g_hash_table_lookup_extended(vocabulary, prefix, &key, &value) && GPOINTER_TO_INT(value) >= 0)
+            out[count++] = key;
+    }
+
+    for (unsigned i = 0; i < ranked->len && count < 3; i++) {
+        const char *text = g_array_index(ranked, RankedWord, i).text;
+        if (strncmp(text, prefix, n) != 0) continue;
+        gboolean dup = FALSE;
+        for (unsigned j = 0; j < count; j++) {
+            if (!strcmp(out[j], text)) { dup = TRUE; break; }
+        }
+        if (!dup) out[count++] = text;
+    }
+    return count;
 }
 
 static float distance2(Point a, Point b)

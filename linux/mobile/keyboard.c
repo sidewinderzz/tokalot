@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: MIT
 #define _GNU_SOURCE
+#include <cairo/cairo.h>
+#include <ctype.h>
 #include <gdk/gdkwayland.h>
 #include <gtk/gtk.h>
 #include <gtk-layer-shell.h>
 #include <linux/input-event-codes.h>
 #include <math.h>
+#include <pango/pangocairo.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -14,12 +18,92 @@
 #include "virtual-keyboard-unstable-v1-client.h"
 #include "words.h"
 
-enum { MIC = 1, PASTE, HIDE, LANGUAGE, SHIFT, SYMBOLS, BACK, ENTER, SPACE, TAB, CTRL };
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
+
+enum {
+    LOGICAL_W = 360,
+    LOGICAL_H = 327,
+    MAX_KEYS = 96,
+    LONG_PRESS_MS = 380,
+    REPEAT_DELAY_MS = 450,
+    REPEAT_INTERVAL_MS = 70,
+};
+
+enum {
+    MIC = 1,
+    PASTE,
+    GRID,
+    HIDE,
+    LANGUAGE,
+    SHIFT,
+    SYMBOLS,
+    BACK,
+    ENTER,
+    SPACE,
+    TAB,
+    CTRL,
+    ESC,
+    LEFT,
+    RIGHT,
+    SUGGEST0,
+    SUGGEST1,
+    SUGGEST2,
+};
+
+enum {
+    ROLE_NORMAL = 0,
+    ROLE_SPECIAL,
+    ROLE_PILL_SPECIAL,
+    ROLE_ACCENT_PILL,
+    ROLE_STRIP_ICON,
+    ROLE_STRIP_KEY,
+    ROLE_SUGGEST,
+    ROLE_MIC_DISC,
+    ROLE_FOOTER_ICON,
+};
+
+enum {
+    ICON_NONE = 0,
+    ICON_GRID,
+    ICON_CLIPBOARD,
+    ICON_MIC,
+    ICON_SHIFT,
+    ICON_BACK,
+    ICON_ENTER,
+    ICON_HIDE,
+    ICON_GLOBE,
+};
+
 typedef struct {
     double x, width;
-    unsigned row, code, action;
-    char label[16];
+    double y, height;
+    unsigned code, action, role, icon, level;
+    gboolean raw_px; // TRUE when x/width are logical dp in 0..360 rather than 0..10 key units
+    gboolean latched;
+    gboolean disabled;
+    gboolean bold;
+    char label[32];
+    char hint[8];
 } Key;
+
+typedef struct {
+    GdkRGBA bg;
+    GdkRGBA key;
+    GdkRGBA special;
+    GdkRGBA pressed;
+    GdkRGBA latched;
+    GdkRGBA accent;
+    GdkRGBA on_accent;
+    GdkRGBA ink;
+    GdkRGBA muted;
+    GdkRGBA divider;
+    GdkRGBA popup;
+    GdkRGBA shadow;
+    GdkRGBA highlight;
+    char font[64];
+} Theme;
 
 static GtkWidget *window, *canvas;
 static struct wl_seat *seat;
@@ -30,28 +114,246 @@ static struct zwp_input_method_v2 *im;
 static struct xkb_context *xkb;
 static struct xkb_keymap *map;
 static xkb_mod_mask_t shift_mask, ctrl_mask;
-static Key keys[60];
+
+static Key keys[MAX_KEYS];
 static unsigned key_count;
 static Point centers[26], path[256];
 static unsigned path_count;
 static unsigned serial, pending_cursor, pending_anchor, cursor, anchor;
 static char *pending_text, *surrounding;
-static gboolean pending_active, active, pending_plain, plain, pending_private, private_field;
-static gboolean fixed, english, dictionary;
-static gboolean hidden, manual, shifted, symbols, control, mic_busy, swipe, mouse_down;
+static gboolean pending_active, active, pending_plain, plain;
+static gboolean pending_private, private_field, pending_terminal, terminal_field;
+static gboolean fixed, english = TRUE, dictionary, has_sources;
+static gboolean hidden, manual, shifted, symbols, control, utility_bar, mic_busy, swipe, mouse_down;
+static gboolean long_fired;
+static gboolean render_mode;
 static int pressed = -1;
-static guint repeat;
+static guint repeat, long_timer;
 static GdkEventSequence *finger;
 static GSettings *sources, *osk_settings;
 static GDBusConnection *osk_bus;
+static char *message;
+static Theme theme;
+
+static const char *suggest_words[3];
+static unsigned suggest_count;
+static gboolean suggest_is_corr;
+static unsigned suggest_replace_len;
+static gboolean suggest_cap;
+
 static const char osk_name[] = "sm.puri.OSK0";
 static const char osk_path[] = "/sm/puri/OSK0";
 static const char paste_interface[] = "org.tokalot.Keyboard";
 
 static void send_key(unsigned code, xkb_mod_mask_t mods);
+static void layout_keys(double w, double h);
+static void draw_surface(cairo_t *cr, double w, double h);
+
+static GdkRGBA rgba_hex(const char *s)
+{
+    GdkRGBA c = {0, 0, 0, 1};
+    gdk_rgba_parse(&c, s);
+    return c;
+}
+
+static GdkRGBA mix(GdkRGBA a, GdkRGBA b, double t)
+{
+    return (GdkRGBA){
+        .red = a.red + (b.red - a.red) * t,
+        .green = a.green + (b.green - a.green) * t,
+        .blue = a.blue + (b.blue - a.blue) * t,
+        .alpha = a.alpha + (b.alpha - a.alpha) * t,
+    };
+}
+
+static double luminance(GdkRGBA c)
+{
+    return 0.2126 * c.red + 0.7152 * c.green + 0.0722 * c.blue;
+}
+
+static void derive_theme_roles(gboolean has_special, gboolean has_pressed, gboolean has_latched)
+{
+    gboolean dark = luminance(theme.bg) < 0.45;
+    if (!has_special) {
+        theme.special = dark ? mix(theme.key, theme.bg, 0.55) : mix(theme.key, theme.bg, 0.45);
+    }
+    if (!has_pressed) {
+        theme.pressed = dark ? mix(theme.key, theme.ink, 0.22) : mix(theme.key, rgba_hex("#000000"), 0.14);
+    }
+    if (!has_latched) {
+        theme.latched = mix(theme.key, theme.accent, dark ? 0.35 : 0.28);
+    }
+    theme.on_accent = luminance(theme.accent) > 0.72 ? rgba_hex("#101b14") : rgba_hex("#ffffff");
+    theme.muted = mix(theme.ink, theme.key, 0.42);
+    theme.divider = mix(theme.bg, theme.ink, dark ? 0.20 : 0.16);
+    theme.popup = dark ? mix(theme.key, theme.ink, 0.12) : rgba_hex("#ffffff");
+    theme.shadow = (GdkRGBA){ 0, 0, 0, dark ? 0.36 : 0.14 };
+    theme.highlight = (GdkRGBA){ 1, 1, 1, dark ? 0.055 : 0.45 };
+}
+
+static char *strip_css_comments(const char *src)
+{
+    size_t n = strlen(src);
+    char *out = g_malloc(n + 1);
+    size_t j = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (src[i] == '/' && i + 1 < n && src[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < n && !(src[i] == '*' && src[i + 1] == '/')) i++;
+            i++;
+            continue;
+        }
+        out[j++] = src[i];
+    }
+    out[j] = '\0';
+    return out;
+}
+
+static gboolean selector_matches(const char *selector_list, const char *target)
+{
+    char **parts = g_strsplit(selector_list, ",", -1);
+    gboolean found = FALSE;
+    for (int i = 0; parts[i]; i++) {
+        char *s = g_strstrip(parts[i]);
+        if (!g_ascii_strcasecmp(s, target)) {
+            found = TRUE;
+            break;
+        }
+    }
+    g_strfreev(parts);
+    return found;
+}
+
+static gboolean parse_font_family(const char *val, char *out, size_t out_size)
+{
+    char *copy = g_strdup(val);
+    char *comma = strchr(copy, ',');
+    if (comma) *comma = '\0';
+    char *s = g_strstrip(copy);
+    size_t len = strlen(s);
+    if (len >= 2 && ((s[0] == '"' && s[len - 1] == '"') || (s[0] == '\'' && s[len - 1] == '\''))) {
+        s[len - 1] = '\0';
+        s++;
+    }
+    gboolean ok = *s != '\0' && g_ascii_strcasecmp(s, "inherit") && g_ascii_strcasecmp(s, "initial");
+    if (ok) g_strlcpy(out, s, out_size);
+    g_free(copy);
+    return ok;
+}
+
+static gboolean parse_css_color(const char *val, GdkRGBA *out)
+{
+    char *copy = g_strdup(val);
+    char *s = g_strstrip(copy);
+    // Strip trailing !important if present.
+    char *bang = strchr(s, '!');
+    if (bang) {
+        *bang = '\0';
+        s = g_strstrip(s);
+    }
+    gboolean ok = *s && !strstr(s, "gradient") && !strstr(s, "url(") && gdk_rgba_parse(out, s);
+    g_free(copy);
+    return ok;
+}
+
+static void apply_css_rule(const char *sel, const char *body,
+                           gboolean *has_special, gboolean *has_pressed, gboolean *has_latched)
+{
+    gboolean is_view = selector_matches(sel, "sq_view") || selector_matches(sel, "view") || selector_matches(sel, "window");
+    gboolean is_btn = selector_matches(sel, "sq_button") || selector_matches(sel, "button");
+    gboolean is_special = selector_matches(sel, "sq_button.special") || selector_matches(sel, "sq_button.wide") ||
+                          selector_matches(sel, "sq_button.alt") || selector_matches(sel, "#shift");
+    gboolean is_pressed = selector_matches(sel, "sq_button:active") || selector_matches(sel, "sq_button:pressed") ||
+                          selector_matches(sel, "button:active");
+    gboolean is_latched = selector_matches(sel, "sq_button:checked") || selector_matches(sel, "sq_button.locked") ||
+                          selector_matches(sel, "sq_button.latched");
+    gboolean is_return = selector_matches(sel, "#Return") || selector_matches(sel, "#return") ||
+                         selector_matches(sel, "sq_button.submit") || selector_matches(sel, "sq_button.accent");
+    if (!is_view && !is_btn && !is_special && !is_pressed && !is_latched && !is_return) return;
+
+    char **decls = g_strsplit(body, ";", -1);
+    for (int i = 0; decls[i]; i++) {
+        char *colon = strchr(decls[i], ':');
+        if (!colon) continue;
+        *colon = '\0';
+        char *prop = g_strstrip(decls[i]);
+        char *val = g_strstrip(colon + 1);
+        if (!*prop || !*val) continue;
+
+        gboolean is_bg = !g_ascii_strcasecmp(prop, "background") || !g_ascii_strcasecmp(prop, "background-color");
+        gboolean is_fg = !g_ascii_strcasecmp(prop, "color");
+        gboolean is_font = !g_ascii_strcasecmp(prop, "font-family");
+
+        GdkRGBA parsed;
+        if (is_bg && parse_css_color(val, &parsed)) {
+            if (is_return) theme.accent = parsed;
+            else if (is_pressed) { theme.pressed = parsed; *has_pressed = TRUE; }
+            else if (is_latched) { theme.latched = parsed; *has_latched = TRUE; }
+            else if (is_special) { theme.special = parsed; *has_special = TRUE; }
+            else if (is_btn) theme.key = parsed;
+            else if (is_view) theme.bg = parsed;
+        } else if (is_fg && is_btn && parse_css_color(val, &parsed)) {
+            theme.ink = parsed;
+        } else if (is_font && (is_btn || is_view)) {
+            parse_font_family(val, theme.font, sizeof theme.font);
+        }
+    }
+    g_strfreev(decls);
+}
+
+static void load_colors(const char *override_css)
+{
+    theme = (Theme){
+        .bg = rgba_hex("#1f1f21"),
+        .key = rgba_hex("#3c3b40"),
+        .special = rgba_hex("#2c2b30"),
+        .accent = rgba_hex("#34c67b"),
+        .ink = rgba_hex("#f2f3f5"),
+    };
+    g_strlcpy(theme.font, "Sans", sizeof theme.font);
+
+    gboolean has_special = FALSE, has_pressed = FALSE, has_latched = FALSE;
+    char *file = NULL;
+    if (override_css) {
+        file = g_strdup(override_css);
+    } else {
+        const char *state = g_getenv("XDG_STATE_HOME");
+        file = state && *state
+            ? g_build_filename(state, "omamobile", "keyboard.css", NULL)
+            : g_build_filename(g_get_home_dir(), ".local", "state", "omamobile", "keyboard.css", NULL);
+    }
+
+    char *raw = NULL;
+    if (g_file_get_contents(file, &raw, NULL, NULL)) {
+        char *css = strip_css_comments(raw);
+        char *p = css;
+        while (*p) {
+            char *open = strchr(p, '{');
+            if (!open) break;
+            char *close = strchr(open + 1, '}');
+            if (!close) break;
+            *open = '\0';
+            *close = '\0';
+            char *sel = g_strstrip(p);
+            if (*sel && sel[0] != '@')
+                apply_css_rule(sel, open + 1, &has_special, &has_pressed, &has_latched);
+            p = close + 1;
+        }
+        g_free(css);
+        // When a custom CSS sets key color without an explicit special role, derive it cleanly.
+        if (!override_css && !has_special) has_special = FALSE;
+    } else {
+        // Fallback reference palette already sets exact special shade.
+        has_special = TRUE;
+    }
+    g_free(raw);
+    g_free(file);
+    derive_theme_roles(has_special, has_pressed, has_latched);
+}
 
 static void set_visible(gboolean visible)
 {
+    if (render_mode || !window) return;
     if (osk_settings && !g_settings_get_boolean(osk_settings, "screen-keyboard-enabled")) visible = FALSE;
     if (visible == gtk_widget_get_visible(window)) return;
     if (visible) gtk_widget_show_all(window);
@@ -94,7 +396,7 @@ static void osk_method(GDBusConnection *bus, const char *sender, const char *pat
 static GVariant *osk_property(GDBusConnection *bus, const char *sender, const char *path,
     const char *interface, const char *property, GError **error, gpointer data)
 {
-    return g_variant_new_boolean(gtk_widget_get_visible(window));
+    return g_variant_new_boolean(window && gtk_widget_get_visible(window));
 }
 
 static void osk_acquired(GDBusConnection *bus, const char *name, gpointer data)
@@ -119,19 +421,50 @@ static void osk_acquired(GDBusConnection *bus, const char *name, gpointer data)
     }
     g_dbus_node_info_unref(info);
 }
-static char *message;
-static GdkRGBA background, key_color, ink, accent;
 
-static double unit(void) { return gtk_widget_get_allocated_width(canvas) / 10.0; }
-static double height(void) { return gtk_widget_get_allocated_height(canvas) / 5.0; }
+static double unit(void)
+{
+    return canvas ? gtk_widget_get_allocated_width(canvas) / 10.0 : LOGICAL_W / 10.0;
+}
+
+static void clear_suggestions(void)
+{
+    suggest_count = 0;
+    suggest_is_corr = FALSE;
+    suggest_replace_len = 0;
+    suggest_cap = FALSE;
+}
+
+static void update_suggestions(void)
+{
+    clear_suggestions();
+    if (!dictionary || !english || !active || !plain || private_field || !surrounding) return;
+    if (cursor != anchor || cursor > strlen(surrounding)) return;
+    unsigned start = cursor;
+    while (start > 0 && g_ascii_isalpha(surrounding[start - 1])) start--;
+    unsigned n = cursor - start;
+    if (n < 1 || n > 30) return;
+    if (start && !g_ascii_isspace(surrounding[start - 1])) return;
+    if (surrounding[cursor] && !g_ascii_isspace(surrounding[cursor])) return;
+
+    char *word = g_ascii_strdown(surrounding + start, n);
+    suggest_count = words_suggest(word, suggest_words, &suggest_is_corr);
+    g_free(word);
+    if (suggest_count > 0) {
+        suggest_replace_len = n;
+        suggest_cap = g_ascii_isupper(surrounding[start]);
+    }
+}
 
 static void cancel_press(void)
 {
     if (repeat) g_source_remove(repeat);
+    if (long_timer) g_source_remove(long_timer);
     repeat = 0;
+    long_timer = 0;
     pressed = -1;
     path_count = 0;
-    swipe = mouse_down = FALSE;
+    swipe = mouse_down = long_fired = FALSE;
     finger = NULL;
 }
 
@@ -140,6 +473,7 @@ static void reset_input(void)
     cancel_press();
     shifted = symbols = control = FALSE;
     g_clear_pointer(&surrounding, g_free);
+    clear_suggestions();
 }
 
 static void im_activate(void *data, struct zwp_input_method_v2 *obj)
@@ -147,6 +481,7 @@ static void im_activate(void *data, struct zwp_input_method_v2 *obj)
     pending_active = TRUE;
     pending_plain = TRUE;
     pending_private = FALSE;
+    pending_terminal = FALSE;
     hidden = manual = FALSE;
     reset_input();
     g_clear_pointer(&pending_text, g_free);
@@ -174,27 +509,36 @@ static void im_cause(void *data, struct zwp_input_method_v2 *obj, uint32_t cause
 static void im_content(void *data, struct zwp_input_method_v2 *obj,
                        uint32_t hint, uint32_t purpose)
 {
-    // text-input-v3: normal, alpha or name input only, and never a private field.
+    // text-input-v3: password=8, pin=9, terminal=13.
     pending_private = (hint & (0x40 | 0x80)) || purpose == 8 || purpose == 9;
+    pending_terminal = !pending_private && purpose == 13;
     pending_plain = !pending_private && (purpose <= 1 || purpose == 7);
 }
 
 static void im_done(void *data, struct zwp_input_method_v2 *obj)
 {
     serial++;
+    gboolean was_terminal = terminal_field;
     active = pending_active;
     plain = pending_plain;
     private_field = pending_private;
+    terminal_field = pending_terminal;
+    if (terminal_field != was_terminal) utility_bar = terminal_field;
     if (!plain) {
         g_clear_pointer(&pending_text, g_free);
         g_clear_pointer(&surrounding, g_free);
+        clear_suggestions();
     } else if (pending_text) {
         g_free(surrounding);
         surrounding = g_steal_pointer(&pending_text);
         cursor = pending_cursor;
         anchor = pending_anchor;
+        update_suggestions();
+    } else {
+        clear_suggestions();
     }
     set_visible(!hidden && (fixed || manual || active));
+    if (canvas) gtk_widget_queue_draw(canvas);
 }
 
 static void im_unavailable(void *data, struct zwp_input_method_v2 *obj)
@@ -226,16 +570,18 @@ static gboolean load_map(const char *layout, const char *variant)
     struct xkb_rule_names names = { .layout = layout, .variant = variant };
     struct xkb_keymap *next = xkb_keymap_new_from_names(xkb, &names, XKB_KEYMAP_COMPILE_NO_FLAGS);
     if (!next) return FALSE;
-    char *text = xkb_keymap_get_as_string(next, XKB_KEYMAP_FORMAT_TEXT_V1);
-    size_t size = strlen(text) + 1;
-    int fd = memfd_create("tokalot-keymap", MFD_CLOEXEC);
-    gboolean ok = fd >= 0 && write(fd, text, size) == (ssize_t)size;
-    if (ok) zwp_virtual_keyboard_v1_keymap(vk, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, fd, size);
-    if (fd >= 0) close(fd);
-    free(text);
-    if (!ok) {
-        xkb_keymap_unref(next);
-        return FALSE;
+    if (vk) {
+        char *text = xkb_keymap_get_as_string(next, XKB_KEYMAP_FORMAT_TEXT_V1);
+        size_t size = strlen(text) + 1;
+        int fd = memfd_create("tokalot-keymap", MFD_CLOEXEC);
+        gboolean ok = fd >= 0 && write(fd, text, size) == (ssize_t)size;
+        if (ok) zwp_virtual_keyboard_v1_keymap(vk, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, fd, size);
+        if (fd >= 0) close(fd);
+        free(text);
+        if (!ok) {
+            xkb_keymap_unref(next);
+            return FALSE;
+        }
     }
     xkb_keymap_unref(map);
     map = next;
@@ -262,87 +608,252 @@ static void select_layout(GSettings *settings, char *key, void *data)
     }
     g_strfreev(parts);
     if (value) g_variant_unref(value);
-    gtk_widget_queue_draw(canvas);
+    if (canvas) gtk_widget_queue_draw(canvas);
 }
 
-static void add(unsigned row, double x, double width, unsigned action, unsigned code, const char *label)
+static const char *hint_for_letter(char lower)
 {
-    Key *key = &keys[key_count++];
-    *key = (Key){ .x = x, .width = width, .row = row, .code = code, .action = action };
-    g_strlcpy(key->label, label, sizeof key->label);
+    switch (lower) {
+    case 'a': return "@";
+    case 's': return "#";
+    case 'd': return "$";
+    case 'f': return "_";
+    case 'g': return "&";
+    case 'h': return "-";
+    case 'j': return "+";
+    case 'k': return "(";
+    case 'l': return ")";
+    case 'z': return "*";
+    case 'x': return "\"";
+    case 'c': return "'";
+    case 'v': return ":";
+    case 'b': return ";";
+    case 'n': return "!";
+    case 'm': return "?";
+    default: return NULL;
+    }
 }
 
-static void character(unsigned row, double x, const char *name)
+static void add_key(Key k)
+{
+    if (key_count >= MAX_KEYS) return;
+    keys[key_count++] = k;
+}
+
+static void add_char_key(double y, double h, double x, double width, const char *name,
+                         unsigned level, gboolean allow_hint, double canvas_w)
 {
     xkb_keycode_t code = xkb_keymap_key_by_name(map, name);
     const xkb_keysym_t *syms;
     if (code == XKB_KEYCODE_INVALID) return;
-    int n = xkb_keymap_key_get_syms_by_level(map, code, 0, shifted, &syms);
+    int n = xkb_keymap_key_get_syms_by_level(map, code, 0, level, &syms);
     if (!n) n = xkb_keymap_key_get_syms_by_level(map, code, 0, 0, &syms);
-    char label[16];
+    char label[32];
     if (n <= 0 || xkb_keysym_to_utf8(syms[0], label, sizeof label) <= 0) return;
-    add(row, x, 1, 0, code - 8, label);
+
+    Key k = {
+        .x = x,
+        .width = width,
+        .y = y,
+        .height = h,
+        .code = code - 8,
+        .role = ROLE_NORMAL,
+        .level = level,
+    };
+    g_strlcpy(k.label, label, sizeof k.label);
+
     char c = g_ascii_tolower(label[0]);
-    if (english && !symbols && c >= 'a' && c <= 'z')
-        centers[c - 'a'] = (Point){ x + .5f, (row + .5f) * height() / unit() };
+    if (allow_hint && english && !symbols && label[1] == '\0') {
+        const char *hint = hint_for_letter(c);
+        if (hint) g_strlcpy(k.hint, hint, sizeof k.hint);
+    }
+    if (english && !symbols && label[1] == '\0' && c >= 'a' && c <= 'z') {
+        double u = canvas_w / 10.0;
+        centers[c - 'a'] = (Point){ (float)(x + width * 0.5), (float)((y + h * 0.5) / u) };
+    }
+    add_key(k);
 }
 
-static void layout_keys(void)
+static void layout_keys(double w, double h)
 {
     key_count = 0;
-    add(0, 0, 2, MIC, 0, mic_busy ? "…" : "Mic");
-    add(0, 2, 2, PASTE, 0, "Paste");
-    add(0, 4, 2, LANGUAGE, 0, "Globe");
-    add(0, 6, 2, TAB, KEY_TAB, "Tab");
-    add(0, 8, 2, HIDE, 0, "Hide");
+    double sx = w / (double)LOGICAL_W;
+    double sy = h / (double)LOGICAL_H;
+
+    // Band 0: top strip (48 dp)
+    double strip_y = 0, strip_h = 48 * sy;
+    add_key((Key){ .x = 4 * sx, .width = 36 * sx, .y = strip_y + 5 * sy, .height = 38 * sy,
+                   .action = GRID, .role = ROLE_STRIP_ICON, .icon = ICON_GRID,
+                   .raw_px = TRUE, .latched = utility_bar });
+    add_key((Key){ .x = 44 * sx, .width = 36 * sx, .y = strip_y + 5 * sy, .height = 38 * sy,
+                   .action = PASTE, .role = ROLE_STRIP_ICON, .icon = ICON_CLIPBOARD,
+                   .raw_px = TRUE, .disabled = private_field });
+
+    double mid_l = 84 * sx, mid_r = 308 * sx, mid_w = mid_r - mid_l;
+    if (!message) {
+        if (utility_bar) {
+            const char *labels[] = { "Tab", "Ctrl", "Esc", "←", "→" };
+            unsigned actions[] = { TAB, CTRL, ESC, LEFT, RIGHT };
+            unsigned codes[] = { KEY_TAB, 0, KEY_ESC, KEY_LEFT, KEY_RIGHT };
+            double bw = mid_w / 5.0;
+            for (int i = 0; i < 5; i++) {
+                Key k = {
+                    .x = mid_l + i * bw + 1.5 * sx,
+                    .width = bw - 3 * sx,
+                    .y = strip_y + 8 * sy,
+                    .height = 32 * sy,
+                    .code = codes[i],
+                    .action = actions[i],
+                    .role = ROLE_STRIP_KEY,
+                    .raw_px = TRUE,
+                    .latched = (actions[i] == CTRL && control),
+                };
+                g_strlcpy(k.label, labels[i], sizeof k.label);
+                add_key(k);
+            }
+        } else if (suggest_count > 0) {
+            double slot_w = mid_w / 3.0;
+            for (unsigned i = 0; i < suggest_count && i < 3; i++) {
+                Key k = {
+                    .x = mid_l + i * slot_w,
+                    .width = slot_w,
+                    .y = strip_y + 4 * sy,
+                    .height = 40 * sy,
+                    .action = SUGGEST0 + i,
+                    .role = ROLE_SUGGEST,
+                    .raw_px = TRUE,
+                    .bold = (i == 0 && suggest_is_corr),
+                };
+                g_strlcpy(k.label, suggest_words[i], sizeof k.label);
+                if (suggest_cap) k.label[0] = g_ascii_toupper(k.label[0]);
+                add_key(k);
+            }
+        }
+    }
+
+    // Circular waveform Mic button on right
+    double mic_d = 38 * MIN(sx, sy);
+    add_key((Key){ .x = 334 * sx - mic_d * 0.5, .width = mic_d, .y = strip_y + (strip_h - mic_d) * 0.5,
+                   .height = mic_d, .action = MIC, .role = ROLE_MIC_DISC, .icon = ICON_MIC,
+                   .raw_px = TRUE, .latched = mic_busy, .disabled = private_field });
+
+    // Row vertical positions (matching 1080x1018 reference proportions, without system home pill)
+    double y_num = 50 * sy, h_num = 40 * sy;
+    double y_q = 97 * sy, h_q = 43 * sy;
+    double y_a = 147 * sy, h_a = 43 * sy;
+    double y_z = 197 * sy, h_z = 43 * sy;
+    double y_bot = 247 * sy, h_bot = 46 * sy;
+    double y_foot = 297 * sy, h_foot = 28 * sy;
+
+    // Band 1: number row (1..0; shifted symbols in symbols mode)
+    for (unsigned i = 0; i < 10; i++) {
+        char name[8];
+        g_snprintf(name, sizeof name, "AE%02u", i + 1);
+        add_char_key(y_num, h_num, i, 1.0, name, symbols ? 1 : 0, FALSE, w);
+    }
+
+    // Bands 2-4: QWERTY / ASDF / ZXCV (or symbols)
+    const double row_y[3] = { y_q, y_a, y_z };
+    const double row_h[3] = { h_q, h_a, h_z };
     const char *rows[] = { "AD", "AC", "AB" };
     const char *symbol_rows[] = { "AE", "AD", "AB" };
     for (unsigned r = 0; r < 3; r++) {
         unsigned length = r == 0 ? 10 : (r == 1 ? 9 : 7);
         if (!english && !symbols && r < 2) length += 2;
         double step = MIN(1.0, 10.0 / length);
-        double inset = (10 - length * step) / 2.0;
+        double inset = (10.0 - length * step) / 2.0;
         for (unsigned i = 0; i < length; i++) {
-            char name[8];
-            unsigned index = i + 1;
-            const char *prefix = rows[r];
+            double x = i * step + inset;
             if (symbols) {
-                prefix = symbol_rows[r];
-                if (r == 1) {
-                    const char *punct[] = { "AE11", "AE12", "AD11", "AD12", "AC10", "AC11", "AB08", "AB09", "AB10" };
-                    character(r + 1, i + inset, punct[i]);
-                    continue;
+                if (r == 0) {
+                    char name[8];
+                    g_snprintf(name, sizeof name, "%s%02u", symbol_rows[r], i + 1);
+                    add_char_key(row_y[r], row_h[r], x, step, name, 0, FALSE, w);
+                } else if (r == 1) {
+                    static const struct { const char *name; unsigned lvl; } sym_r1[9] = {
+                        { "AE11", 0 }, { "AE12", 0 }, { "AD11", 0 }, { "AD12", 0 },
+                        { "AD11", 1 }, { "AD12", 1 }, { "AC10", 0 }, { "AC10", 1 }, { "AC11", 0 },
+                    };
+                    add_char_key(row_y[r], row_h[r], x, step, sym_r1[i].name, sym_r1[i].lvl, FALSE, w);
+                } else {
+                    static const struct { const char *name; unsigned lvl; } sym_r2[7] = {
+                        { "TLDE", 1 }, { "TLDE", 0 }, { "BKSL", 0 }, { "BKSL", 1 },
+                        { "AB08", 1 }, { "AB09", 1 }, { "AB10", 0 },
+                    };
+                    add_char_key(row_y[r], row_h[r], x, step, sym_r2[i].name, sym_r2[i].lvl, FALSE, w);
                 }
-                if (r == 2) {
-                    const char *punct[] = { "TLDE", "BKSL", "AB08", "AB09", "AB10" };
-                    if (i < G_N_ELEMENTS(punct)) character(r + 1, i + inset, punct[i]);
-                    continue;
-                }
+            } else {
+                char name[8];
+                g_snprintf(name, sizeof name, "%s%02u", rows[r], i + 1);
+                add_char_key(row_y[r], row_h[r], x, step, name, shifted ? 1 : 0, r >= 1, w);
             }
-            g_snprintf(name, sizeof name, "%s%02u", prefix, index);
-            unsigned before = key_count;
-            character(r + 1, i * step + inset, name);
-            if (key_count > before) keys[before].width = step;
         }
     }
-    add(3, 0, 1.5, SHIFT, 0, shifted ? "⇧●" : "⇧");
-    add(3, 8.5, 1.5, BACK, KEY_BACKSPACE, "⌫");
-    add(4, 0, 1.5, SYMBOLS, 0, symbols ? "ABC" : "123");
-    add(4, 1.5, 1.5, CTRL, 0, control ? "Ctrl●" : "Ctrl");
-    character(4, 3, "AB08");
-    add(4, 4, 3, SPACE, KEY_SPACE, "Space");
-    character(4, 7, "AB09");
-    add(4, 8, 2, ENTER, KEY_ENTER, "↵");
+
+    // Shift and Backspace (darker special keys with crisp vector icons)
+    add_key((Key){ .x = 0, .width = 1.5, .y = y_z, .height = h_z,
+                   .action = SHIFT, .role = ROLE_SPECIAL, .icon = ICON_SHIFT, .latched = shifted });
+    add_key((Key){ .x = 8.5, .width = 1.5, .y = y_z, .height = h_z,
+                   .code = KEY_BACKSPACE, .action = BACK, .role = ROLE_SPECIAL, .icon = ICON_BACK });
+
+    // Band 5: bottom row (?123 pill, comma, wide blank space, period, accent Enter pill)
+    Key sym = { .x = 0, .width = 1.5, .y = y_bot, .height = h_bot,
+                .action = SYMBOLS, .role = ROLE_PILL_SPECIAL };
+    g_strlcpy(sym.label, symbols ? "ABC" : "?123", sizeof sym.label);
+    add_key(sym);
+
+    unsigned before_comma = key_count;
+    add_char_key(y_bot, h_bot, 1.5, 1.0, "AB08", 0, FALSE, w);
+    if (key_count > before_comma) keys[before_comma].role = ROLE_SPECIAL;
+
+    add_key((Key){ .x = 2.5, .width = 5.0, .y = y_bot, .height = h_bot,
+                   .code = KEY_SPACE, .action = SPACE, .role = ROLE_NORMAL });
+
+    unsigned before_dot = key_count;
+    add_char_key(y_bot, h_bot, 7.5, 1.0, "AB09", 0, FALSE, w);
+    if (key_count > before_dot) keys[before_dot].role = ROLE_SPECIAL;
+
+    add_key((Key){ .x = 8.5, .width = 1.5, .y = y_bot, .height = h_bot,
+                   .code = KEY_ENTER, .action = ENTER, .role = ROLE_ACCENT_PILL, .icon = ICON_ENTER });
+
+    // Band 6: footer (Hide left, open middle for Omamobile home pill, Globe right)
+    add_key((Key){ .x = 6 * sx, .width = 56 * sx, .y = y_foot, .height = h_foot,
+                   .action = HIDE, .role = ROLE_FOOTER_ICON, .icon = ICON_HIDE, .raw_px = TRUE });
+    if (has_sources || render_mode) {
+        add_key((Key){ .x = (360 - 62) * sx, .width = 56 * sx, .y = y_foot, .height = h_foot,
+                       .action = LANGUAGE, .role = ROLE_FOOTER_ICON, .icon = ICON_GLOBE, .raw_px = TRUE });
+    }
+}
+
+static void key_rect(Key k, double w, double *rx, double *ry, double *rw, double *rh)
+{
+    double sx = w / (double)LOGICAL_W;
+    if (k.raw_px) {
+        *rx = k.x;
+        *ry = k.y;
+        *rw = k.width;
+        *rh = k.height;
+        return;
+    }
+    double pad_x = 4.6 * sx;
+    double gap_x = 4.3 * sx;
+    double cell_w = (w - 2 * pad_x + gap_x) / 10.0;
+    *rx = pad_x + k.x * cell_w;
+    *rw = k.width * cell_w - gap_x;
+    *ry = k.y;
+    *rh = k.height;
 }
 
 static void invalidate_text(void)
 {
     // A later app update supplies fresh surrounding text. Never reuse stale offsets.
     g_clear_pointer(&surrounding, g_free);
+    clear_suggestions();
 }
 
 static void send_key(unsigned code, xkb_mod_mask_t mods)
 {
+    if (!vk) return;
     invalidate_text();
     uint32_t now = g_get_monotonic_time() / 1000;
     if (mods) zwp_virtual_keyboard_v1_modifiers(vk, mods, 0, 0, 0);
@@ -351,17 +862,41 @@ static void send_key(unsigned code, xkb_mod_mask_t mods)
     if (mods) zwp_virtual_keyboard_v1_modifiers(vk, 0, 0, 0, 0);
 }
 
-static void commit(const char *text, unsigned remove)
+static void commit_text(const char *text, unsigned remove)
 {
+    if (!im) return;
     if (remove) zwp_input_method_v2_delete_surrounding_text(im, remove, 0);
     zwp_input_method_v2_commit_string(im, text);
     zwp_input_method_v2_commit(im, serial);
     invalidate_text();
 }
 
+static void emit_utf8(const char *text)
+{
+    if (active && im) {
+        commit_text(text, 0);
+        return;
+    }
+    // Fallback for virtual-keyboard-only apps: find the matching XKB keycode + level.
+    gunichar cp = g_utf8_get_char(text);
+    xkb_keysym_t want = xkb_utf32_to_keysym(cp);
+    if (want == XKB_KEY_NoSymbol) return;
+    xkb_keycode_t min_k = xkb_keymap_min_keycode(map), max_k = xkb_keymap_max_keycode(map);
+    for (xkb_keycode_t kc = min_k; kc <= max_k; kc++) {
+        for (xkb_level_index_t lvl = 0; lvl < 2; lvl++) {
+            const xkb_keysym_t *syms;
+            int n = xkb_keymap_key_get_syms_by_level(map, kc, 0, lvl, &syms);
+            if (n > 0 && syms[0] == want) {
+                send_key(kc - 8, lvl ? shift_mask : 0);
+                return;
+            }
+        }
+    }
+}
+
 static gboolean correct_space(void)
 {
-    if (!dictionary || !english || !active || !plain || !surrounding ||
+    if (!dictionary || !english || !active || !plain || private_field || !surrounding ||
         cursor != anchor || cursor > strlen(surrounding)) return FALSE;
     unsigned start = cursor;
     while (start > 0 && g_ascii_isalpha(surrounding[start - 1])) start--;
@@ -374,7 +909,7 @@ static gboolean correct_space(void)
     if (!correction) return FALSE;
     char *text = g_strconcat(correction, " ", NULL);
     if (g_ascii_isupper(surrounding[start])) text[0] = g_ascii_toupper(text[0]);
-    commit(text, n);
+    commit_text(text, n);
     g_free(text);
     return TRUE;
 }
@@ -393,7 +928,7 @@ static void mic_done(GObject *object, GAsyncResult *result, gpointer data)
     g_clear_error(&error);
     g_free(details);
     mic_busy = FALSE;
-    gtk_widget_queue_draw(canvas);
+    if (canvas) gtk_widget_queue_draw(canvas);
 }
 
 static void mic(void)
@@ -418,7 +953,13 @@ static void tap(Key key)
 {
     switch (key.action) {
     case MIC: mic(); break;
-    case PASTE: if (!active || !private_field) send_key(KEY_V, ctrl_mask); break;
+    case PASTE:
+        if (!active || !private_field)
+            send_key(KEY_V, ctrl_mask | (terminal_field ? shift_mask : 0));
+        break;
+    case GRID:
+        utility_bar = !utility_bar;
+        break;
     case LANGUAGE: {
         const char *args[] = { "omarchy-shell", "shell", "call", "omamobile.keyboard", "languages", "", NULL };
         if (sources) g_spawn_async(NULL, (char **)args, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL);
@@ -428,9 +969,24 @@ static void tap(Key key)
     case SHIFT: shifted = !shifted; break;
     case SYMBOLS: symbols = !symbols; shifted = FALSE; break;
     case CTRL: control = !control; break;
+    case SUGGEST0:
+    case SUGGEST1:
+    case SUGGEST2: {
+        unsigned idx = key.action - SUGGEST0;
+        if (idx < suggest_count && active && plain && !private_field) {
+            char *text = g_strconcat(suggest_words[idx], " ", NULL);
+            if (suggest_cap) text[0] = g_ascii_toupper(text[0]);
+            commit_text(text, suggest_replace_len);
+            g_free(text);
+        }
+        break;
+    }
     default:
-        if (key.action != SPACE || control || !correct_space())
-            send_key(key.code, (shifted && !key.action ? shift_mask : 0) | (control ? ctrl_mask : 0));
+        if (key.action != SPACE || control || !correct_space()) {
+            xkb_mod_mask_t mods = (control ? ctrl_mask : 0);
+            if (!key.action && (key.level || shifted)) mods |= shift_mask;
+            send_key(key.code, mods);
+        }
         shifted = control = FALSE;
     }
 }
@@ -445,31 +1001,62 @@ static gboolean repeat_back(gpointer data)
 static gboolean start_repeat(gpointer data)
 {
     repeat_back(NULL);
-    repeat = g_timeout_add(70, repeat_back, NULL);
+    repeat = g_timeout_add(REPEAT_INTERVAL_MS, repeat_back, NULL);
     return G_SOURCE_REMOVE;
 }
 
-static int at(double x, double y)
+static gboolean fire_long_press(gpointer data)
 {
-    x /= unit();
-    y /= height();
-    for (unsigned i = 0; i < key_count; i++)
-        if (x >= keys[i].x && x < keys[i].x + keys[i].width && y >= keys[i].row && y < keys[i].row + 1)
+    long_timer = 0;
+    if (pressed < 0 || swipe || !keys[pressed].hint[0]) return G_SOURCE_REMOVE;
+    long_fired = TRUE;
+    emit_utf8(keys[pressed].hint);
+    shifted = control = FALSE;
+    if (canvas) gtk_widget_queue_draw(canvas);
+    return G_SOURCE_REMOVE;
+}
+
+static int at(double x, double y, double w, double h)
+{
+    for (unsigned i = 0; i < key_count; i++) {
+        double rx, ry, rw, rh;
+        key_rect(keys[i], w, &rx, &ry, &rw, &rh);
+        if (x >= rx && x < rx + rw && y >= ry && y < ry + rh)
             return i;
-    return -1;
+    }
+    // Generous gap-tolerance fallback: pick the closest key center within the same band.
+    int best = -1;
+    double best_d = 1e9;
+    for (unsigned i = 0; i < key_count; i++) {
+        double rx, ry, rw, rh;
+        key_rect(keys[i], w, &rx, &ry, &rw, &rh);
+        if (y < ry - 4 || y > ry + rh + 4) continue;
+        double cx = rx + rw * 0.5;
+        double dx = fabs(x - cx);
+        if (dx <= rw * 0.65 && dx < best_d) {
+            best_d = dx;
+            best = (int)i;
+        }
+    }
+    return best;
 }
 
 static void begin(double x, double y)
 {
-    layout_keys();
+    double w = gtk_widget_get_allocated_width(canvas);
+    double h = gtk_widget_get_allocated_height(canvas);
+    layout_keys(w, h);
     g_clear_pointer(&message, g_free);
-    pressed = at(x, y);
+    pressed = at(x, y, w, h);
     if (pressed < 0) return;
+    long_fired = FALSE;
     if (keys[pressed].action == BACK) {
         tap(keys[pressed]);
-        repeat = g_timeout_add(450, start_repeat, NULL);
+        repeat = g_timeout_add(REPEAT_DELAY_MS, start_repeat, NULL);
+    } else if (!keys[pressed].action && keys[pressed].hint[0] && !control) {
+        long_timer = g_timeout_add(LONG_PRESS_MS, fire_long_press, NULL);
     }
-    path[0] = (Point){x / unit(), y / unit()};
+    path[0] = (Point){ (float)(x / unit()), (float)(y / unit()) };
     path_count = 1;
     gtk_widget_queue_draw(canvas);
 }
@@ -477,25 +1064,32 @@ static void begin(double x, double y)
 static void move(double x, double y)
 {
     if (pressed < 0 || keys[pressed].action || !english || symbols || control ||
-        !dictionary || (active && !plain)) return;
-    Point point = {x / unit(), y / unit()};
+        !dictionary || (active && !plain) || long_fired) return;
+    Point point = { (float)(x / unit()), (float)(y / unit()) };
     Point previous = path[path_count - 1];
     if (hypotf(point.x - previous.x, point.y - previous.y) < .12f) return;
     if (path_count < G_N_ELEMENTS(path)) path[path_count++] = point;
     else path[path_count - 1] = point;
-    swipe |= hypotf(point.x - path[0].x, point.y - path[0].y) >= .65f;
+    gboolean started = hypotf(point.x - path[0].x, point.y - path[0].y) >= .65f;
+    if (started && long_timer) {
+        g_source_remove(long_timer);
+        long_timer = 0;
+    }
+    swipe |= started;
     if (swipe) gtk_widget_queue_draw(canvas);
 }
 
 static void end(double x, double y)
 {
+    double w = gtk_widget_get_allocated_width(canvas);
+    double h = gtk_widget_get_allocated_height(canvas);
     move(x, y);
     if (pressed >= 0 && swipe) {
         const char *word = words_swipe(path, path_count, centers);
         if (word) {
             char *text = g_strconcat(word, " ", NULL);
             if (shifted) text[0] = g_ascii_toupper(text[0]);
-            if (active) commit(text, 0);
+            if (active) commit_text(text, 0);
             else {
                 for (char *c = text; *c; c++) {
                     if (*c == ' ') {
@@ -512,7 +1106,7 @@ static void end(double x, double y)
             g_free(text);
             shifted = FALSE;
         }
-    } else if (pressed >= 0 && pressed == at(x, y) && keys[pressed].action != BACK) {
+    } else if (pressed >= 0 && !long_fired && pressed == at(x, y, w, h) && keys[pressed].action != BACK) {
         tap(keys[pressed]);
     }
     cancel_press();
@@ -551,93 +1145,505 @@ static gboolean motion(GtkWidget *widget, GdkEventMotion *event, gpointer data)
     return TRUE;
 }
 
-static void colors(void)
+static void rounded_rect(cairo_t *cr, double x, double y, double w, double h, double r)
 {
-    gdk_rgba_parse(&background, "#17181d");
-    gdk_rgba_parse(&key_color, "#343640");
-    gdk_rgba_parse(&ink, "#f6f6fa");
-    gdk_rgba_parse(&accent, "#81a9ff");
-    const char *state = g_getenv("XDG_STATE_HOME");
-    char *file = state && *state
-        ? g_build_filename(state, "omamobile", "keyboard.css", NULL)
-        : g_build_filename(g_get_home_dir(), ".local", "state", "omamobile", "keyboard.css", NULL);
-    char *css = NULL;
-    if (g_file_get_contents(file, &css, NULL, NULL)) {
-        const char *selectors[] = {"sq_view", "sq_button", "#Return", "sq_button"};
-        const char *properties[] = {"background:", "background:", "background:", "color:"};
-        GdkRGBA *values[] = {&background, &key_color, &accent, &ink};
-        for (unsigned i = 0; i < G_N_ELEMENTS(values); i++) {
-            char *rule = strstr(css, selectors[i]);
-            char *value = rule ? strstr(rule, properties[i]) : NULL;
-            char *close_rule = rule ? strchr(rule, '}') : NULL;
-            if (!value || !close_rule || value > close_rule) continue;
-            value += strlen(properties[i]);
-            char *semi = strchr(value, ';');
-            if (!semi || semi > close_rule) continue;
-            char *color = g_strndup(value, semi - value);
-            GdkRGBA parsed;
-            if (gdk_rgba_parse(&parsed, g_strstrip(color))) *values[i] = parsed;
-            g_free(color);
-        }
+    r = MIN(r, MIN(w, h) * 0.5);
+    if (r < 0.1) {
+        cairo_rectangle(cr, x, y, w, h);
+        return;
     }
-    g_free(css);
-    g_free(file);
+    cairo_new_sub_path(cr);
+    cairo_arc(cr, x + w - r, y + r, r, -M_PI * 0.5, 0);
+    cairo_arc(cr, x + w - r, y + h - r, r, 0, M_PI * 0.5);
+    cairo_arc(cr, x + r, y + h - r, r, M_PI * 0.5, M_PI);
+    cairo_arc(cr, x + r, y + r, r, M_PI, M_PI * 1.5);
+    cairo_close_path(cr);
 }
 
-static void label(cairo_t *cr, PangoLayout *text, const char *value, double x, double y, int max)
+static void set_color(cairo_t *cr, GdkRGBA c, double alpha_mul)
 {
-    pango_layout_set_width(text, MAX(0, max) * PANGO_SCALE);
+    cairo_set_source_rgba(cr, c.red, c.green, c.blue, c.alpha * alpha_mul);
+}
+
+static void draw_raised(cairo_t *cr, double x, double y, double w, double h, double r,
+                        GdkRGBA base, gboolean is_pressed, double s)
+{
+    double dy = is_pressed ? 0.8 * s : 0;
+    if (!is_pressed) {
+        rounded_rect(cr, x, y + 1.4 * s, w, h, r);
+        set_color(cr, theme.shadow, 1.0);
+        cairo_fill(cr);
+    }
+    rounded_rect(cr, x, y + dy, w, h, r);
+    cairo_pattern_t *grad = cairo_pattern_create_linear(0, y + dy, 0, y + dy + h);
+    GdkRGBA top = mix(base, rgba_hex("#ffffff"), is_pressed ? 0.0 : 0.045);
+    GdkRGBA bot = mix(base, rgba_hex("#000000"), is_pressed ? 0.0 : 0.045);
+    cairo_pattern_add_color_stop_rgba(grad, 0, top.red, top.green, top.blue, top.alpha);
+    cairo_pattern_add_color_stop_rgba(grad, 1, bot.red, bot.green, bot.blue, bot.alpha);
+    cairo_set_source(cr, grad);
+    cairo_fill_preserve(cr);
+    cairo_pattern_destroy(grad);
+
+    if (!is_pressed) {
+        cairo_save(cr);
+        cairo_clip(cr);
+        // Subtle top-edge sheen only (avoids a wireframe border around matte keys).
+        double inset = MIN(r, w * 0.25);
+        cairo_move_to(cr, x + inset, y + 0.6 * s);
+        cairo_line_to(cr, x + w - inset, y + 0.6 * s);
+        set_color(cr, theme.highlight, 1.0);
+        cairo_set_line_width(cr, 1.0 * s);
+        cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+        cairo_stroke(cr);
+        cairo_restore(cr);
+    } else {
+        cairo_new_path(cr);
+    }
+}
+
+static void draw_icon(cairo_t *cr, unsigned icon, double cx, double cy, double sz,
+                      GdkRGBA color, gboolean filled, double alpha_mul, double s)
+{
+    cairo_save(cr);
+    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+    cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+    double lw = MAX(1.2, 1.65 * s);
+    cairo_set_line_width(cr, lw);
+    set_color(cr, color, alpha_mul);
+
+    switch (icon) {
+    case ICON_GRID: {
+        double g = sz * 0.14;
+        double b = (sz - g) * 0.5;
+        double x0 = cx - sz * 0.5, y0 = cy - sz * 0.5;
+        for (int r = 0; r < 2; r++) {
+            for (int c = 0; c < 2; c++) {
+                rounded_rect(cr, x0 + c * (b + g), y0 + r * (b + g), b, b, 1.2 * s);
+                cairo_fill(cr);
+            }
+        }
+        break;
+    }
+    case ICON_CLIPBOARD: {
+        double bw = sz * 0.72, bh = sz * 0.84;
+        double x0 = cx - bw * 0.5, y0 = cy - bh * 0.44;
+        rounded_rect(cr, x0, y0, bw, bh, 2.0 * s);
+        cairo_stroke(cr);
+        double cw = bw * 0.48, ch = bh * 0.22;
+        rounded_rect(cr, cx - cw * 0.5, y0 - ch * 0.45, cw, ch, 1.1 * s);
+        set_color(cr, theme.bg, 1.0);
+        cairo_fill_preserve(cr);
+        set_color(cr, color, alpha_mul);
+        cairo_stroke(cr);
+        break;
+    }
+    case ICON_MIC: {
+        // Tokalot 5-bar waveform; 4th bar highlighted in accent when idle (matches reference).
+        static const double heights[5] = { 0.34, 0.72, 1.00, 0.66, 0.34 };
+        double bw = MAX(1.6, 2.15 * s);
+        double gap = (sz * 0.96 - 5 * bw) / 4.0;
+        double x0 = cx - (5 * bw + 4 * gap) * 0.5;
+        for (int i = 0; i < 5; i++) {
+            double bh = sz * 0.86 * heights[i];
+            if (filled) set_color(cr, theme.on_accent, alpha_mul);
+            else if (i == 3 && alpha_mul > 0.6) set_color(cr, theme.accent, alpha_mul);
+            else set_color(cr, color, alpha_mul);
+            rounded_rect(cr, x0 + i * (bw + gap), cy - bh * 0.5, bw, bh, bw * 0.5);
+            cairo_fill(cr);
+        }
+        break;
+    }
+    case ICON_SHIFT: {
+        double hw = sz * 0.48, stem = sz * 0.22, top = cy - sz * 0.44, mid = cy + sz * 0.06, bot = cy + sz * 0.42;
+        cairo_move_to(cr, cx, top);
+        cairo_line_to(cr, cx + hw, mid);
+        cairo_line_to(cr, cx + stem, mid);
+        cairo_line_to(cr, cx + stem, bot);
+        cairo_line_to(cr, cx - stem, bot);
+        cairo_line_to(cr, cx - stem, mid);
+        cairo_line_to(cr, cx - hw, mid);
+        cairo_close_path(cr);
+        if (filled) cairo_fill(cr);
+        else cairo_stroke(cr);
+        break;
+    }
+    case ICON_BACK: {
+        double rw = sz * 0.96, rh = sz * 0.66;
+        double x0 = cx - rw * 0.5, y0 = cy - rh * 0.5, tip = x0 + rw * 0.27;
+        cairo_move_to(cr, x0, cy);
+        cairo_line_to(cr, tip, y0);
+        cairo_line_to(cr, x0 + rw, y0);
+        cairo_line_to(cr, x0 + rw, y0 + rh);
+        cairo_line_to(cr, tip, y0 + rh);
+        cairo_close_path(cr);
+        cairo_stroke(cr);
+        double xc = tip + (x0 + rw - tip) * 0.48, xr = rh * 0.22;
+        cairo_move_to(cr, xc - xr, cy - xr);
+        cairo_line_to(cr, xc + xr, cy + xr);
+        cairo_move_to(cr, xc + xr, cy - xr);
+        cairo_line_to(cr, xc - xr, cy + xr);
+        cairo_stroke(cr);
+        break;
+    }
+    case ICON_ENTER: {
+        double hw = sz * 0.42;
+        cairo_move_to(cr, cx - hw, cy);
+        cairo_line_to(cr, cx + hw, cy);
+        cairo_move_to(cr, cx + hw * 0.20, cy - hw * 0.72);
+        cairo_line_to(cr, cx + hw, cy);
+        cairo_line_to(cr, cx + hw * 0.20, cy + hw * 0.72);
+        cairo_stroke(cr);
+        break;
+    }
+    case ICON_HIDE: {
+        double hw = sz * 0.36, hh = sz * 0.20;
+        cairo_move_to(cr, cx - hw, cy - hh * 0.7);
+        cairo_line_to(cr, cx, cy + hh * 0.9);
+        cairo_line_to(cr, cx + hw, cy - hh * 0.7);
+        cairo_stroke(cr);
+        break;
+    }
+    case ICON_GLOBE: {
+        double r = sz * 0.46;
+        cairo_arc(cr, cx, cy, r, 0, 2 * M_PI);
+        cairo_stroke(cr);
+        cairo_save(cr);
+        cairo_translate(cr, cx, cy);
+        cairo_scale(cr, 0.48, 1.0);
+        cairo_arc(cr, 0, 0, r, 0, 2 * M_PI);
+        cairo_restore(cr);
+        cairo_stroke(cr);
+        cairo_move_to(cr, cx - r, cy);
+        cairo_line_to(cr, cx + r, cy);
+        cairo_move_to(cr, cx - r * 0.85, cy - r * 0.46);
+        cairo_line_to(cr, cx + r * 0.85, cy - r * 0.46);
+        cairo_move_to(cr, cx - r * 0.85, cy + r * 0.46);
+        cairo_line_to(cr, cx + r * 0.85, cy + r * 0.46);
+        cairo_set_line_width(cr, MAX(1.0, lw * 0.78));
+        cairo_stroke(cr);
+        break;
+    }
+    default: break;
+    }
+    cairo_restore(cr);
+}
+
+static PangoFontDescription *make_font(double px_size, PangoWeight weight)
+{
+    PangoFontDescription *font = pango_font_description_new();
+    pango_font_description_set_family(font, theme.font);
+    pango_font_description_set_weight(font, weight);
+    pango_font_description_set_absolute_size(font, px_size * PANGO_SCALE);
+    return font;
+}
+
+static void draw_centered_text(cairo_t *cr, PangoLayout *text, const char *value,
+                               double x, double cy, double max_w, PangoFontDescription *font)
+{
+    pango_layout_set_font_description(text, font);
+    pango_layout_set_width(text, MAX(0, (int)max_w) * PANGO_SCALE);
     pango_layout_set_alignment(text, PANGO_ALIGN_CENTER);
     pango_layout_set_text(text, value, -1);
-    int h;
-    pango_layout_get_pixel_size(text, NULL, &h);
-    cairo_move_to(cr, x, y - h * .5);
+    int th = 0;
+    pango_layout_get_pixel_size(text, NULL, &th);
+    cairo_move_to(cr, x, cy - th * 0.5);
     pango_cairo_show_layout(cr, text);
+}
+
+static void draw_surface(cairo_t *cr, double w, double h)
+{
+    double s = w / (double)LOGICAL_W;
+    double sy = h / (double)LOGICAL_H;
+    layout_keys(w, h);
+
+    set_color(cr, theme.bg, 1.0);
+    cairo_paint(cr);
+
+    PangoLayout *text = pango_cairo_create_layout(cr);
+    pango_layout_set_ellipsize(text, PANGO_ELLIPSIZE_END);
+    PangoFontDescription *font_letter = make_font(21.0 * s, PANGO_WEIGHT_NORMAL);
+    PangoFontDescription *font_num = make_font(19.5 * s, PANGO_WEIGHT_NORMAL);
+    PangoFontDescription *font_fn = make_font(13.5 * s, PANGO_WEIGHT_MEDIUM);
+    PangoFontDescription *font_sug = make_font(14.0 * s, PANGO_WEIGHT_NORMAL);
+    PangoFontDescription *font_sug_bold = make_font(14.0 * s, PANGO_WEIGHT_SEMIBOLD);
+    PangoFontDescription *font_hint = make_font(9.0 * s, PANGO_WEIGHT_NORMAL);
+    PangoFontDescription *font_popup = make_font(27.0 * s, PANGO_WEIGHT_NORMAL);
+
+    // Draw thin vertical dividers between suggestion slots when suggestions are visible.
+    if (!message && !utility_bar && suggest_count > 1) {
+        double mid_l = 84 * s, mid_w = (308 - 84) * s, slot_w = mid_w / 3.0;
+        set_color(cr, theme.divider, 1.0);
+        cairo_set_line_width(cr, MAX(1.0, 0.9 * s));
+        for (unsigned i = 1; i < suggest_count && i < 3; i++) {
+            double dx = mid_l + i * slot_w;
+            cairo_move_to(cr, dx, 15 * sy);
+            cairo_line_to(cr, dx, 33 * sy);
+            cairo_stroke(cr);
+        }
+    }
+
+    for (unsigned i = 0; i < key_count; i++) {
+        Key k = keys[i];
+        double rx, ry, rw, rh;
+        key_rect(k, w, &rx, &ry, &rw, &rh);
+        gboolean is_pressed = (pressed == (int)i && !swipe && !long_fired);
+        double cx = rx + rw * 0.5, cy = ry + rh * 0.5;
+        double dy = is_pressed ? 0.8 * s : 0;
+
+        switch (k.role) {
+        case ROLE_NORMAL:
+            draw_raised(cr, rx, ry, rw, rh, 6.0 * s, is_pressed ? theme.pressed : theme.key, is_pressed, s);
+            if (k.action == SPACE && control) {
+                rounded_rect(cr, cx - 12 * s, cy + dy + rh * 0.28, 24 * s, 2.2 * s, 1.1 * s);
+                set_color(cr, theme.accent, 0.9);
+                cairo_fill(cr);
+            }
+            if (k.label[0]) {
+                set_color(cr, theme.ink, 1.0);
+                PangoFontDescription *f = (k.y < 92 * sy) ? font_num : font_letter;
+                draw_centered_text(cr, text, k.label, rx, cy + dy, rw, f);
+            }
+            if (k.hint[0]) {
+                pango_layout_set_font_description(text, font_hint);
+                pango_layout_set_width(text, -1);
+                pango_layout_set_alignment(text, PANGO_ALIGN_RIGHT);
+                pango_layout_set_text(text, k.hint, -1);
+                int hw = 0;
+                pango_layout_get_pixel_size(text, &hw, NULL);
+                set_color(cr, theme.muted, 0.88);
+                cairo_move_to(cr, rx + rw - hw - 3.2 * s, ry + dy + 2.0 * sy);
+                pango_cairo_show_layout(cr, text);
+            }
+            break;
+
+        case ROLE_SPECIAL: {
+            GdkRGBA bg = is_pressed ? theme.pressed : (k.latched ? theme.latched : theme.special);
+            draw_raised(cr, rx, ry, rw, rh, 6.0 * s, bg, is_pressed, s);
+            GdkRGBA fg = k.latched ? theme.ink : theme.ink;
+            if (k.icon) {
+                draw_icon(cr, k.icon, cx, cy + dy, 19.0 * s, fg, k.latched, 0.95, s);
+                if (k.action == SHIFT && shifted) {
+                    rounded_rect(cr, cx - 5 * s, cy + dy + 11.5 * sy, 10 * s, 2.0 * s, 1.0 * s);
+                    set_color(cr, theme.accent, 1.0);
+                    cairo_fill(cr);
+                }
+            } else if (k.label[0]) {
+                set_color(cr, fg, 1.0);
+                draw_centered_text(cr, text, k.label, rx, cy + dy, rw, font_letter);
+            }
+            break;
+        }
+
+        case ROLE_PILL_SPECIAL: {
+            GdkRGBA bg = is_pressed ? theme.pressed : (k.latched ? theme.latched : theme.special);
+            draw_raised(cr, rx, ry, rw, rh, rh * 0.5, bg, is_pressed, s);
+            set_color(cr, theme.ink, 0.96);
+            draw_centered_text(cr, text, k.label, rx, cy + dy, rw, font_fn);
+            break;
+        }
+
+        case ROLE_ACCENT_PILL: {
+            GdkRGBA bg = is_pressed ? mix(theme.accent, rgba_hex("#000000"), 0.14) : theme.accent;
+            draw_raised(cr, rx, ry, rw, rh, rh * 0.5, bg, is_pressed, s);
+            draw_icon(cr, k.icon, cx, cy + dy, 19.5 * s, theme.on_accent, FALSE, 1.0, s);
+            break;
+        }
+
+        case ROLE_STRIP_ICON:
+            if (is_pressed || k.latched) {
+                rounded_rect(cr, rx + 2 * s, ry + 2 * s, rw - 4 * s, rh - 4 * s, 8 * s);
+                set_color(cr, k.latched ? theme.latched : theme.special, k.latched ? 0.85 : 0.75);
+                cairo_fill(cr);
+            }
+            draw_icon(cr, k.icon, cx, cy, 17.5 * s,
+                      k.latched ? theme.accent : theme.ink, FALSE, k.disabled ? 0.32 : 0.88, s);
+            break;
+
+        case ROLE_STRIP_KEY: {
+            GdkRGBA bg = is_pressed ? theme.pressed : (k.latched ? theme.latched : theme.special);
+            rounded_rect(cr, rx, ry, rw, rh, rh * 0.45);
+            set_color(cr, bg, 1.0);
+            cairo_fill(cr);
+            set_color(cr, k.latched ? theme.accent : theme.ink, 0.95);
+            draw_centered_text(cr, text, k.label, rx, cy, rw, font_fn);
+            break;
+        }
+
+        case ROLE_SUGGEST:
+            if (is_pressed) {
+                rounded_rect(cr, rx + 2 * s, ry + 3 * s, rw - 4 * s, rh - 6 * s, 6 * s);
+                set_color(cr, theme.special, 0.85);
+                cairo_fill(cr);
+            }
+            set_color(cr, k.bold ? theme.ink : theme.ink, k.bold ? 1.0 : 0.86);
+            draw_centered_text(cr, text, k.label, rx + 4 * s, cy, rw - 8 * s,
+                               k.bold ? font_sug_bold : font_sug);
+            break;
+
+        case ROLE_MIC_DISC: {
+            GdkRGBA disc = k.latched ? theme.accent
+                         : (is_pressed ? theme.pressed : theme.special);
+            double r = MIN(rw, rh) * 0.5;
+            cairo_arc(cr, cx, cy, r, 0, 2 * M_PI);
+            set_color(cr, disc, k.disabled ? 0.45 : 1.0);
+            cairo_fill(cr);
+            draw_icon(cr, ICON_MIC, cx, cy, r * 1.15, theme.ink, k.latched,
+                      k.disabled ? 0.30 : 0.95, s);
+            break;
+        }
+
+        case ROLE_FOOTER_ICON:
+            if (is_pressed) {
+                rounded_rect(cr, cx - 18 * s, cy - 12 * s, 36 * s, 24 * s, 12 * s);
+                set_color(cr, theme.special, 0.8);
+                cairo_fill(cr);
+            }
+            draw_icon(cr, k.icon, cx, cy, 17.0 * s, theme.ink, FALSE, 0.88, s);
+            break;
+        }
+    }
+
+    if (message) {
+        set_color(cr, theme.ink, 0.90);
+        draw_centered_text(cr, text, message, 84 * s, 24 * sy, (308 - 84) * s, font_fn);
+    }
+
+    // Swipe trail
+    if (swipe && path_count > 1) {
+        double u = w / 10.0;
+        set_color(cr, theme.accent, 0.85);
+        cairo_set_line_width(cr, 3.6 * s);
+        cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+        cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+        cairo_move_to(cr, path[0].x * u, path[0].y * u);
+        for (unsigned i = 1; i < path_count; i++)
+            cairo_line_to(cr, path[i].x * u, path[i].y * u);
+        cairo_stroke(cr);
+    }
+
+    // Key press popup above character keys
+    pango_layout_set_alignment(text, PANGO_ALIGN_CENTER);
+    if (pressed >= 0 && !swipe && keys[pressed].role == ROLE_NORMAL && keys[pressed].action == 0) {
+        Key k = keys[pressed];
+        double rx, ry, rw, rh;
+        key_rect(k, w, &rx, &ry, &rw, &rh);
+        double pw = MAX(rw * 1.18, 38 * s);
+        double ph = rh * 1.18;
+        double px = rx + (rw - pw) * 0.5;
+        px = MAX(4 * s, MIN(w - pw - 4 * s, px));
+        double py = MAX(2 * s, ry - ph - 5 * s);
+        rounded_rect(cr, px, py + 2 * s, pw, ph, 9 * s);
+        set_color(cr, theme.shadow, 1.0);
+        cairo_fill(cr);
+        rounded_rect(cr, px, py, pw, ph, 9 * s);
+        set_color(cr, theme.popup, 1.0);
+        cairo_fill(cr);
+        const char *glyph = (long_fired && k.hint[0]) ? k.hint : k.label;
+        set_color(cr, theme.ink, 1.0);
+        draw_centered_text(cr, text, glyph, px, py + ph * 0.5, pw, font_popup);
+    }
+
+    pango_font_description_free(font_letter);
+    pango_font_description_free(font_num);
+    pango_font_description_free(font_fn);
+    pango_font_description_free(font_sug);
+    pango_font_description_free(font_sug_bold);
+    pango_font_description_free(font_hint);
+    pango_font_description_free(font_popup);
+    g_object_unref(text);
 }
 
 static gboolean draw(GtkWidget *widget, cairo_t *cr, gpointer data)
 {
-    layout_keys();
-    double w = unit(), h = height();
-    gdk_cairo_set_source_rgba(cr, &background);
-    cairo_paint(cr);
-    PangoLayout *text = pango_cairo_create_layout(cr);
-    PangoFontDescription *font = pango_font_description_from_string("Sans 15");
-    pango_layout_set_font_description(text, font);
-    pango_layout_set_ellipsize(text, PANGO_ELLIPSIZE_END);
-    for (unsigned i = 0; i < key_count; i++) {
-        Key k = keys[i];
-        if (message && k.row == 0) continue;
-        double x = k.x * w, y = k.row * h;
-        cairo_rectangle(cr, x + 2, y + 2, k.width * w - 4, h - 4);
-        gdk_cairo_set_source_rgba(cr, pressed == (int)i ? &accent : &key_color);
-        cairo_fill(cr);
-        gdk_cairo_set_source_rgba(cr, pressed == (int)i ? &background : &ink);
-        label(cr, text, k.label, x, y + h * .5, k.width * w);
-    }
-    if (message) {
-        gdk_cairo_set_source_rgba(cr, &ink);
-        label(cr, text, message, 0, h * .5, w * 10);
-    }
-    if (swipe && path_count > 1) {
-        gdk_cairo_set_source_rgba(cr, &accent);
-        cairo_set_line_width(cr, 3);
-        cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
-        cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
-        cairo_move_to(cr, path[0].x * w, path[0].y * w);
-        for (unsigned i = 1; i < path_count; i++) cairo_line_to(cr, path[i].x * w, path[i].y * w);
-        cairo_stroke(cr);
-    }
-    pango_font_description_free(font);
-    g_object_unref(text);
+    double w = gtk_widget_get_allocated_width(widget);
+    double h = gtk_widget_get_allocated_height(widget);
+    draw_surface(cr, w, h);
     return FALSE;
+}
+
+static int render_png(const char *out_path, const char *state, const char *css_path)
+{
+    render_mode = TRUE;
+    xkb = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+    if (!load_map("us", NULL)) {
+        g_printerr("Failed to load US XKB keymap\n");
+        return 1;
+    }
+    load_colors(css_path);
+    const char *data = g_getenv("TOKALOT_KEYBOARD_DATA");
+    dictionary = words_load(data ? data : "/usr/share/tokalot-mobile");
+
+    if (!g_strcmp0(state, "shift")) {
+        shifted = TRUE;
+    } else if (!g_strcmp0(state, "symbols")) {
+        symbols = TRUE;
+    } else if (!g_strcmp0(state, "terminal")) {
+        utility_bar = TRUE;
+        control = TRUE;
+    } else if (!g_strcmp0(state, "private")) {
+        private_field = TRUE;
+    } else if (!g_strcmp0(state, "busy")) {
+        mic_busy = TRUE;
+    } else if (!g_strcmp0(state, "suggest")) {
+        if (dictionary) {
+            suggest_count = words_suggest("th", suggest_words, &suggest_is_corr);
+            suggest_replace_len = 2;
+        }
+        if (suggest_count == 0) {
+            suggest_words[0] = "the";
+            suggest_words[1] = "and";
+            suggest_words[2] = "I'm";
+            suggest_count = 3;
+            suggest_is_corr = TRUE;
+        }
+    } else if (!g_strcmp0(state, "typo")) {
+        if (dictionary) {
+            suggest_count = words_suggest("teh", suggest_words, &suggest_is_corr);
+            suggest_replace_len = 3;
+        }
+    }
+
+    int scale = 3;
+    int px_w = LOGICAL_W * scale;
+    int px_h = LOGICAL_H * scale;
+    cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, px_w, px_h);
+    cairo_t *cr = cairo_create(surface);
+
+    if (!g_strcmp0(state, "popup")) {
+        layout_keys(px_w, px_h);
+        for (unsigned i = 0; i < key_count; i++) {
+            if (!keys[i].action && !strcmp(keys[i].label, "g")) {
+                pressed = (int)i;
+                break;
+            }
+        }
+    }
+
+    draw_surface(cr, px_w, px_h);
+    cairo_status_t status = cairo_surface_write_to_png(surface, out_path);
+    cairo_destroy(cr);
+    cairo_surface_destroy(surface);
+    if (status != CAIRO_STATUS_SUCCESS) {
+        g_printerr("Failed to write %s: %s\n", out_path, cairo_status_to_string(status));
+        return 1;
+    }
+    return 0;
 }
 
 int main(int argc, char **argv)
 {
+    if (argc >= 3 && !strcmp(argv[1], "--render")) {
+        const char *state = argc >= 4 ? argv[3] : "normal";
+        const char *css = NULL;
+        for (int i = 4; i + 1 < argc; i++) {
+            if (!strcmp(argv[i], "--css")) css = argv[i + 1];
+        }
+        return render_png(argv[2], state, css);
+    }
+
     if (argc == 2 && !strcmp(argv[1], "--always")) fixed = TRUE;
     else if (argc != 1) {
-        g_printerr("Usage: tokalot-keyboard [--always]\n");
+        g_printerr("Usage: tokalot-keyboard [--always | --render <out.png> [state] [--css file]]\n");
         return 2;
     }
     gdk_set_allowed_backends("wayland");
@@ -654,7 +1660,7 @@ int main(int argc, char **argv)
     }
     vk = zwp_virtual_keyboard_manager_v1_create_virtual_keyboard(vk_manager, seat);
     xkb = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
-    colors();
+    load_colors(NULL);
     const char *data = g_getenv("TOKALOT_KEYBOARD_DATA");
     dictionary = words_load(data ? data : "/usr/share/tokalot-mobile");
     if (!dictionary) g_printerr("Tokalot Keyboard: English dictionary unavailable.\n");
@@ -669,7 +1675,7 @@ int main(int argc, char **argv)
     gtk_layer_set_anchor(GTK_WINDOW(window), GTK_LAYER_SHELL_EDGE_BOTTOM, TRUE);
     gtk_layer_auto_exclusive_zone_enable(GTK_WINDOW(window));
     canvas = gtk_drawing_area_new();
-    gtk_widget_set_size_request(canvas, 100, 245);
+    gtk_widget_set_size_request(canvas, 100, LOGICAL_H);
     gtk_widget_add_events(canvas, GDK_TOUCH_MASK | GDK_BUTTON_PRESS_MASK |
         GDK_BUTTON_RELEASE_MASK | GDK_POINTER_MOTION_MASK);
     gtk_container_add(GTK_CONTAINER(window), canvas);
@@ -686,6 +1692,7 @@ int main(int argc, char **argv)
     if (schema) {
         sources = g_settings_new_full(schema, NULL, NULL);
         g_settings_schema_unref(schema);
+        has_sources = TRUE;
         g_signal_connect(sources, "changed::sources", G_CALLBACK(select_layout), NULL);
     }
     select_layout(sources, NULL, NULL);
