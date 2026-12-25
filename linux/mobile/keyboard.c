@@ -50,9 +50,16 @@ enum {
     SPACE,
     TAB,
     CTRL,
+    ALT,
     ESC,
     LEFT,
+    UP,
+    DOWN,
     RIGHT,
+    SYM_PIPE,
+    SYM_SLASH,
+    SYM_MINUS,
+    SYM_TILDE,
     SUGGEST0,
     SUGGEST1,
     SUGGEST2,
@@ -132,7 +139,7 @@ static struct zwp_virtual_keyboard_v1 *vk;
 static struct zwp_input_method_v2 *im;
 static struct xkb_context *xkb;
 static struct xkb_keymap *map;
-static xkb_mod_mask_t shift_mask, ctrl_mask;
+static xkb_mod_mask_t shift_mask, ctrl_mask, alt_mask;
 
 static Key keys[MAX_KEYS];
 static unsigned key_count;
@@ -144,7 +151,11 @@ static gboolean pending_active, active, pending_plain, plain;
 static gboolean pending_private, private_field, pending_terminal, terminal_field;
 static gboolean pending_no_auto, no_auto_field;
 static gboolean fixed, english = TRUE, dictionary, has_sources;
-static gboolean hidden, manual, shifted, symbols, control, utility_bar, mic_busy, swipe, mouse_down;
+static gboolean hidden, manual, shifted, symbols, control, alt_mod, utility_bar, mic_busy, swipe, mouse_down;
+static gboolean grid_manual;
+static double term_scroll, term_drag_x, term_drag_start;
+static gboolean term_dragging, term_scrolled;
+static gboolean term_probe_busy;
 static gboolean long_fired;
 static gboolean render_mode;
 static int pressed = -1;
@@ -570,10 +581,67 @@ static void cancel_press(void)
 static void reset_input(void)
 {
     cancel_press();
-    shifted = symbols = control = FALSE;
+    shifted = symbols = control = alt_mod = FALSE;
+    term_dragging = term_scrolled = FALSE;
     g_clear_pointer(&surrounding, g_free);
     clear_typed();
     clear_suggestions();
+}
+
+static gboolean is_terminal_class(const char *cls)
+{
+    if (!cls || !*cls) return FALSE;
+    static const char *names[] = {
+        "foot", "footclient", "alacritty", "kitty", "ghostty", "wezterm", "konsole", NULL
+    };
+    char *lower = g_ascii_strdown(cls, -1);
+    gboolean hit = FALSE;
+    for (int i = 0; names[i]; i++) {
+        if (!strcmp(lower, names[i]) || strstr(lower, names[i])) {
+            hit = TRUE;
+            break;
+        }
+    }
+    g_free(lower);
+    return hit;
+}
+
+static void term_probe_done(GObject *object, GAsyncResult *result, gpointer data)
+{
+    term_probe_busy = FALSE;
+    char *out = NULL;
+    GSubprocess *proc = G_SUBPROCESS(object);
+    if (g_subprocess_communicate_utf8_finish(proc, result, &out, NULL, NULL) &&
+        g_subprocess_get_successful(proc) && out) {
+        const char *k = strstr(out, "\"class\"");
+        const char *colon = k ? strchr(k + 7, ':') : NULL;
+        const char *q1 = colon ? strchr(colon + 1, '"') : NULL;
+        const char *q2 = q1 ? strchr(q1 + 1, '"') : NULL;
+        if (q1 && q2 && q2 > q1 + 1) {
+            char *cls = g_strndup(q1 + 1, (gsize)(q2 - q1 - 1));
+            if (is_terminal_class(cls) && active && !private_field) {
+                terminal_field = TRUE;
+                no_auto_field = TRUE;
+                if (!grid_manual) utility_bar = TRUE;
+                if (canvas) gtk_widget_queue_draw(canvas);
+            }
+            g_free(cls);
+        }
+    }
+    g_free(out);
+}
+
+static void probe_terminal_once(void)
+{
+    if (render_mode || term_probe_busy || terminal_field || private_field || !active) return;
+    if (!g_getenv("HYPRLAND_INSTANCE_SIGNATURE")) return;
+    GError *err = NULL;
+    GSubprocess *proc = g_subprocess_new(G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_SILENCE,
+                                         &err, "hyprctl", "activewindow", "-j", NULL);
+    if (!proc) { g_clear_error(&err); return; }
+    term_probe_busy = TRUE;
+    g_subprocess_communicate_utf8_async(proc, NULL, NULL, term_probe_done, NULL);
+    g_object_unref(proc);
 }
 
 static void im_activate(void *data, struct zwp_input_method_v2 *obj)
@@ -582,6 +650,7 @@ static void im_activate(void *data, struct zwp_input_method_v2 *obj)
     pending_plain = TRUE;
     pending_private = FALSE;
     pending_terminal = FALSE;
+    grid_manual = FALSE;
     hidden = manual = FALSE;
     reset_input();
     g_clear_pointer(&pending_text, g_free);
@@ -641,6 +710,8 @@ static void im_done(void *data, struct zwp_input_method_v2 *obj)
         g_clear_pointer(&surrounding, g_free);
         update_suggestions();
     }
+    if (active && !private_field && !terminal_field && !was_terminal)
+        probe_terminal_once();
     set_visible(!hidden && (fixed || manual || active));
     if (canvas) gtk_widget_queue_draw(canvas);
 }
@@ -691,6 +762,7 @@ static gboolean load_map(const char *layout, const char *variant)
     map = next;
     shift_mask = 1u << xkb_keymap_mod_get_index(map, XKB_MOD_NAME_SHIFT);
     ctrl_mask = 1u << xkb_keymap_mod_get_index(map, XKB_MOD_NAME_CTRL);
+    alt_mask = 1u << xkb_keymap_mod_get_index(map, XKB_MOD_NAME_ALT);
     return TRUE;
 }
 
@@ -1030,26 +1102,53 @@ static void layout_keys(double w, double h)
                        .raw_px = TRUE, .disabled = private_field });
 
         double mid_l = 84 * sx, mid_r = 308 * sx, mid_w = mid_r - mid_l;
+        gboolean show_term = utility_bar && (grid_manual || suggest_count == 0);
         if (!message) {
-            if (utility_bar) {
-                const char *labels[] = { "Tab", "Ctrl", "Esc", "←", "→" };
-                unsigned actions[] = { TAB, CTRL, ESC, LEFT, RIGHT };
-                unsigned codes[] = { KEY_TAB, 0, KEY_ESC, KEY_LEFT, KEY_RIGHT };
-                double bw = mid_w / 5.0;
-                for (int i = 0; i < 5; i++) {
+            if (show_term) {
+                static const struct {
+                    const char *label;
+                    unsigned action, code, level;
+                    double width_dp;
+                } term_keys[] = {
+                    { "Esc",  ESC,       KEY_ESC,       0, 42 },
+                    { "Tab",  TAB,       KEY_TAB,       0, 42 },
+                    { "Ctrl", CTRL,      0,             0, 44 },
+                    { "Alt",  ALT,       0,             0, 38 },
+                    { "←",    LEFT,      KEY_LEFT,      0, 34 },
+                    { "↑",    UP,        KEY_UP,        0, 34 },
+                    { "↓",    DOWN,      KEY_DOWN,      0, 34 },
+                    { "→",    RIGHT,     KEY_RIGHT,     0, 34 },
+                    { "|",    SYM_PIPE,  KEY_BACKSLASH, 1, 34 },
+                    { "/",    SYM_SLASH, KEY_SLASH,     0, 34 },
+                    { "-",    SYM_MINUS, KEY_MINUS,     0, 34 },
+                    { "~",    SYM_TILDE, KEY_GRAVE,     1, 34 },
+                };
+                double gap = 3.0 * sx;
+                double total_w = 0;
+                for (unsigned i = 0; i < G_N_ELEMENTS(term_keys); i++)
+                    total_w += term_keys[i].width_dp * sx + gap;
+                double max_scroll = MAX(0.0, total_w - mid_w);
+                if (term_scroll < 0) term_scroll = 0;
+                if (term_scroll > max_scroll) term_scroll = max_scroll;
+                double tx = mid_l - term_scroll;
+                for (unsigned i = 0; i < G_N_ELEMENTS(term_keys); i++) {
+                    double bw = term_keys[i].width_dp * sx;
                     Key k = {
-                        .x = mid_l + i * bw + 1.5 * sx,
-                        .width = bw - 3 * sx,
+                        .x = tx,
+                        .width = bw,
                         .y = strip_y + 8 * sy,
                         .height = 32 * sy,
-                        .code = codes[i],
-                        .action = actions[i],
+                        .code = term_keys[i].code,
+                        .action = term_keys[i].action,
                         .role = ROLE_STRIP_KEY,
+                        .level = term_keys[i].level,
                         .raw_px = TRUE,
-                        .latched = (actions[i] == CTRL && control),
+                        .latched = (term_keys[i].action == CTRL && control) ||
+                                   (term_keys[i].action == ALT && alt_mod),
                     };
-                    g_strlcpy(k.label, labels[i], sizeof k.label);
+                    g_strlcpy(k.label, term_keys[i].label, sizeof k.label);
                     add_key(k);
+                    tx += bw + gap;
                 }
             } else if (suggest_count > 0) {
                 double slot_w = mid_w / 3.0;
@@ -1381,6 +1480,7 @@ static void tap(Key key)
         break;
     case GRID:
         utility_bar = !utility_bar;
+        grid_manual = utility_bar;
         break;
     case LANGUAGE: {
         const char *args[] = { "omarchy-shell", "shell", "call", "omamobile.keyboard", "languages", "", NULL };
@@ -1391,6 +1491,7 @@ static void tap(Key key)
     case SHIFT: shifted = !shifted; break;
     case SYMBOLS: symbols = !symbols; shifted = FALSE; clear_typed(); break;
     case CTRL: control = !control; clear_typed(); break;
+    case ALT: alt_mod = !alt_mod; clear_typed(); break;
     case SUGGEST0:
     case SUGGEST1:
     case SUGGEST2: {
@@ -1427,12 +1528,12 @@ static void tap(Key key)
             typed_push_char(ch);
             update_suggestions();
         } else {
-            xkb_mod_mask_t mods = (control ? ctrl_mask : 0);
-            if (!key.action && (key.level || shifted)) mods |= shift_mask;
+            xkb_mod_mask_t mods = (control ? ctrl_mask : 0) | (alt_mod ? alt_mask : 0);
+            if ((!key.action && (key.level || shifted)) || key.level) mods |= shift_mask;
             send_key(key.code, mods);
             clear_typed();
         }
-        shifted = control = FALSE;
+        shifted = control = alt_mod = FALSE;
         break;
     }
     }
@@ -1469,9 +1570,13 @@ static gboolean fire_long_press(gpointer data)
 
 static int at(double x, double y, double w, double h)
 {
+    double sx = w / (double)LOGICAL_W;
+    double sy = h / (double)LOGICAL_H;
+    double mid_l = 84 * sx, mid_r = 308 * sx, strip_h = 48 * sy;
     for (unsigned i = 0; i < key_count; i++) {
         double rx, ry, rw, rh;
         key_rect(keys[i], w, &rx, &ry, &rw, &rh);
+        if (keys[i].role == ROLE_STRIP_KEY && (x < mid_l || x > mid_r || y > strip_h)) continue;
         if (x >= rx && x < rx + rw && y >= ry && y < ry + rh)
             return i;
     }
@@ -1479,6 +1584,7 @@ static int at(double x, double y, double w, double h)
     int best = -1;
     double best_d = 1e9;
     for (unsigned i = 0; i < key_count; i++) {
+        if (keys[i].role == ROLE_STRIP_KEY) continue;
         double rx, ry, rw, rh;
         key_rect(keys[i], w, &rx, &ry, &rw, &rh);
         if (y < ry - 4 || y > ry + rh + 4) continue;
@@ -1496,9 +1602,18 @@ static void begin(double x, double y)
 {
     double w = gtk_widget_get_allocated_width(canvas);
     double h = gtk_widget_get_allocated_height(canvas);
+    double sx = w / (double)LOGICAL_W;
+    double sy = h / (double)LOGICAL_H;
     layout_keys(w, h);
     g_clear_pointer(&message, g_free);
+    term_dragging = term_scrolled = FALSE;
     pressed = at(x, y, w, h);
+    if (utility_bar && (grid_manual || suggest_count == 0) &&
+        dict_state == DICT_IDLE && y <= 48 * sy && x >= 84 * sx && x <= 308 * sx) {
+        term_dragging = TRUE;
+        term_drag_x = x;
+        term_drag_start = term_scroll;
+    }
     if (pressed < 0) return;
     long_fired = FALSE;
     if (keys[pressed].action == BACK) {
@@ -1514,7 +1629,19 @@ static void begin(double x, double y)
 
 static void move(double x, double y)
 {
-    if (pressed < 0 || keys[pressed].action || !english || symbols || control ||
+    if (term_dragging) {
+        double w = gtk_widget_get_allocated_width(canvas);
+        double sx = w / (double)LOGICAL_W;
+        double dx = x - term_drag_x;
+        if (fabs(dx) >= 6 * sx) term_scrolled = TRUE;
+        if (term_scrolled) {
+            term_scroll = term_drag_start - dx;
+            pressed = -1;
+            gtk_widget_queue_draw(canvas);
+        }
+        return;
+    }
+    if (pressed < 0 || keys[pressed].action || !english || symbols || control || alt_mod ||
         !dictionary || private_field || long_fired) return;
     Point point = { (float)(x / unit()), (float)(y / unit()) };
     Point previous = path[path_count - 1];
@@ -1546,9 +1673,10 @@ static void end(double x, double y)
             g_free(text);
             shifted = FALSE;
         }
-    } else if (pressed >= 0 && !long_fired && pressed == at(x, y, w, h) && keys[pressed].action != BACK) {
+    } else if (pressed >= 0 && !term_scrolled && !long_fired && pressed == at(x, y, w, h) && keys[pressed].action != BACK) {
         tap(keys[pressed]);
     }
+    term_dragging = term_scrolled = FALSE;
     cancel_press();
     gtk_widget_queue_draw(canvas);
 }
@@ -1907,7 +2035,7 @@ static void draw_surface(cairo_t *cr, double w, double h)
     PangoFontDescription *font_popup = make_font(27.0 * s, PANGO_WEIGHT_NORMAL);
 
     // Draw thin vertical dividers between suggestion slots when suggestions are visible.
-    if (dict_state == DICT_IDLE && !message && !utility_bar && suggest_count > 1) {
+    if (dict_state == DICT_IDLE && !message && (!utility_bar || (!grid_manual && suggest_count > 0)) && suggest_count > 1) {
         double mid_l = 84 * s, mid_w = (308 - 84) * s, slot_w = mid_w / 3.0;
         set_color(cr, theme.divider, 1.0);
         cairo_set_line_width(cr, MAX(1.0, 0.9 * s));
@@ -1930,7 +2058,7 @@ static void draw_surface(cairo_t *cr, double w, double h)
         switch (k.role) {
         case ROLE_NORMAL:
             draw_raised(cr, rx, ry, rw, rh, 6.0 * s, is_pressed ? theme.pressed : theme.key, is_pressed, s);
-            if (k.action == SPACE && control) {
+            if (k.action == SPACE && (control || alt_mod)) {
                 rounded_rect(cr, cx - 12 * s, cy + dy + rh * 0.28, 24 * s, 2.2 * s, 1.1 * s);
                 set_color(cr, theme.accent, 0.9);
                 cairo_fill(cr);
@@ -1997,12 +2125,16 @@ static void draw_surface(cairo_t *cr, double w, double h)
             break;
 
         case ROLE_STRIP_KEY: {
+            cairo_save(cr);
+            cairo_rectangle(cr, 84 * s, 0, (308 - 84) * s, 48 * sy);
+            cairo_clip(cr);
             GdkRGBA bg = is_pressed ? theme.pressed : (k.latched ? theme.latched : theme.special);
             rounded_rect(cr, rx, ry, rw, rh, rh * 0.45);
             set_color(cr, bg, 1.0);
             cairo_fill(cr);
             set_color(cr, k.latched ? theme.accent : theme.ink, 0.95);
             draw_centered_text(cr, text, k.label, rx, cy, rw, font_fn);
+            cairo_restore(cr);
             break;
         }
 
