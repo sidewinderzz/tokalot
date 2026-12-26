@@ -11,6 +11,7 @@
 #include <linux/input-event-codes.h>
 #include <math.h>
 #include <pango/pangocairo.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -151,6 +152,8 @@ static unsigned serial, pending_cursor, pending_anchor, cursor, anchor;
 static char *pending_text, *surrounding;
 static gboolean pending_active, active, pending_plain, plain;
 static gboolean pending_private, private_field, pending_terminal, terminal_field;
+static gboolean probed_terminal;
+static unsigned focus_gen;
 static gboolean pending_no_auto, no_auto_field;
 static gboolean fixed, english = TRUE, dictionary, has_sources, has_emoji;
 static gboolean hidden, manual, shifted, symbols, control, alt_mod, utility_bar, mic_busy, swipe, mouse_down;
@@ -166,7 +169,6 @@ static GdkEventSequence *finger;
 static GSettings *sources, *osk_settings;
 static GFileMonitor *css_monitor;
 static GDBusConnection *osk_bus;
-static char *message;
 static Theme theme;
 
 static unsigned dict_state;
@@ -638,13 +640,18 @@ static gboolean is_terminal_class(const char *cls)
         "foot", "footclient", "alacritty", "kitty", "ghostty", "wezterm", "konsole", NULL
     };
     char *lower = g_ascii_strdown(cls, -1);
+    char **parts = g_strsplit_set(lower, ".-_ /:", -1);
     gboolean hit = FALSE;
-    for (int i = 0; names[i]; i++) {
-        if (!strcmp(lower, names[i]) || strstr(lower, names[i])) {
-            hit = TRUE;
-            break;
+    for (int i = 0; parts[i] && !hit; i++) {
+        if (!*parts[i]) continue;
+        for (int j = 0; names[j]; j++) {
+            if (!strcmp(parts[i], names[j])) {
+                hit = TRUE;
+                break;
+            }
         }
     }
+    g_strfreev(parts);
     g_free(lower);
     return hit;
 }
@@ -652,9 +659,11 @@ static gboolean is_terminal_class(const char *cls)
 static void term_probe_done(GObject *object, GAsyncResult *result, gpointer data)
 {
     term_probe_busy = FALSE;
+    unsigned gen = GPOINTER_TO_UINT(data);
     char *out = NULL;
     GSubprocess *proc = G_SUBPROCESS(object);
-    if (g_subprocess_communicate_utf8_finish(proc, result, &out, NULL, NULL) &&
+    if (gen == focus_gen &&
+        g_subprocess_communicate_utf8_finish(proc, result, &out, NULL, NULL) &&
         g_subprocess_get_successful(proc) && out) {
         const char *k = strstr(out, "\"class\"");
         const char *colon = k ? strchr(k + 7, ':') : NULL;
@@ -663,6 +672,7 @@ static void term_probe_done(GObject *object, GAsyncResult *result, gpointer data
         if (q1 && q2 && q2 > q1 + 1) {
             char *cls = g_strndup(q1 + 1, (gsize)(q2 - q1 - 1));
             if (is_terminal_class(cls) && active && !private_field) {
+                probed_terminal = TRUE;
                 terminal_field = TRUE;
                 no_auto_field = TRUE;
                 if (!grid_manual) utility_bar = TRUE;
@@ -683,16 +693,19 @@ static void probe_terminal_once(void)
                                          &err, "hyprctl", "activewindow", "-j", NULL);
     if (!proc) { g_clear_error(&err); return; }
     term_probe_busy = TRUE;
-    g_subprocess_communicate_utf8_async(proc, NULL, NULL, term_probe_done, NULL);
+    g_subprocess_communicate_utf8_async(proc, NULL, NULL, term_probe_done, GUINT_TO_POINTER(focus_gen));
     g_object_unref(proc);
 }
 
 static void im_activate(void *data, struct zwp_input_method_v2 *obj)
 {
+    focus_gen++;
     pending_active = TRUE;
     pending_plain = TRUE;
     pending_private = FALSE;
     pending_terminal = FALSE;
+    pending_no_auto = FALSE;
+    probed_terminal = FALSE;
     grid_manual = FALSE;
     hidden = manual = FALSE;
     reset_input();
@@ -701,7 +714,9 @@ static void im_activate(void *data, struct zwp_input_method_v2 *obj)
 
 static void im_deactivate(void *data, struct zwp_input_method_v2 *obj)
 {
+    focus_gen++;
     pending_active = FALSE;
+    probed_terminal = FALSE;
     manual = FALSE;
     reset_input();
     g_clear_pointer(&pending_text, g_free);
@@ -735,9 +750,9 @@ static void im_done(void *data, struct zwp_input_method_v2 *obj)
     active = pending_active;
     plain = pending_plain;
     private_field = pending_private;
-    terminal_field = pending_terminal;
-    no_auto_field = pending_no_auto;
-    if (terminal_field != was_terminal) utility_bar = terminal_field;
+    terminal_field = !private_field && (pending_terminal || probed_terminal);
+    no_auto_field = pending_no_auto || terminal_field;
+    if (terminal_field != was_terminal && !grid_manual) utility_bar = terminal_field;
     if (private_field) {
         g_clear_pointer(&pending_text, g_free);
         g_clear_pointer(&surrounding, g_free);
@@ -913,13 +928,29 @@ static gboolean send_sock_command(const char *cmd)
     strcpy(addr.sun_path, path);
     g_free(path);
     int rc = connect(fd, (struct sockaddr *)&addr, sizeof addr);
-    if (rc < 0 && errno != EINPROGRESS) { close(fd); return FALSE; }
+    if (rc < 0) {
+        if (errno != EINPROGRESS) { close(fd); return FALSE; }
+        struct pollfd pfd = { .fd = fd, .events = POLLOUT };
+        if (poll(&pfd, 1, 150) <= 0) { close(fd); return FALSE; }
+        int err = 0;
+        socklen_t len = sizeof err;
+        if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len) < 0 || err != 0) { close(fd); return FALSE; }
+    }
     char line[64];
-    int len = g_snprintf(line, sizeof line, "%s\n", cmd);
-    ssize_t wrote = write(fd, line, (size_t)len);
+    int total = g_snprintf(line, sizeof line, "%s\n", cmd);
+    int sent = 0;
+    while (sent < total) {
+        ssize_t n = write(fd, line + sent, (size_t)(total - sent));
+        if (n > 0) { sent += (int)n; continue; }
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            struct pollfd pfd = { .fd = fd, .events = POLLOUT };
+            if (poll(&pfd, 1, 150) > 0) continue;
+        }
+        break;
+    }
     shutdown(fd, SHUT_WR);
     close(fd);
-    return wrote == len;
+    return sent == total;
 }
 
 static gboolean anim_tick(gpointer data)
@@ -1029,7 +1060,8 @@ static void drop_watch(gboolean schedule_retry)
     watch_buf_len = 0;
     if (watch_source) { g_source_remove(watch_source); watch_source = 0; }
     if (watch_chan) { g_io_channel_unref(watch_chan); watch_chan = NULL; }
-    if (dict_state == DICT_LISTENING || dict_state == DICT_WORKING)
+    if (dict_state == DICT_LISTENING || dict_state == DICT_WORKING ||
+        (dict_state == DICT_STARTING && !mic_busy))
         set_dict_state(DICT_IDLE, NULL);
     if (schedule_retry && !watch_retry_timer && !render_mode) {
         watch_retry_timer = g_timeout_add(watch_backoff_ms, retry_watch_cb, NULL);
@@ -1146,8 +1178,7 @@ static void layout_keys(double w, double h)
 
         double mid_l = 84 * sx, mid_r = 308 * sx, mid_w = mid_r - mid_l;
         gboolean show_term = utility_bar && (grid_manual || suggest_count == 0);
-        if (!message) {
-            if (show_term) {
+        if (show_term) {
                 static const struct {
                     const char *label;
                     unsigned action, code, level;
@@ -1193,23 +1224,22 @@ static void layout_keys(double w, double h)
                     add_key(k);
                     tx += bw + gap;
                 }
-            } else if (suggest_count > 0) {
-                double slot_w = mid_w / 3.0;
-                for (unsigned i = 0; i < suggest_count && i < 3; i++) {
-                    Key k = {
-                        .x = mid_l + i * slot_w,
-                        .width = slot_w,
-                        .y = strip_y + 4 * sy,
-                        .height = 40 * sy,
-                        .action = SUGGEST0 + i,
-                        .role = ROLE_SUGGEST,
-                        .raw_px = TRUE,
-                        .bold = (i == 0 && suggest_is_corr),
-                    };
-                    g_strlcpy(k.label, suggest_words[i], sizeof k.label);
-                    if (suggest_cap) k.label[0] = g_ascii_toupper(k.label[0]);
-                    add_key(k);
-                }
+        } else if (suggest_count > 0) {
+            double slot_w = mid_w / 3.0;
+            for (unsigned i = 0; i < suggest_count && i < 3; i++) {
+                Key k = {
+                    .x = mid_l + i * slot_w,
+                    .width = slot_w,
+                    .y = strip_y + 4 * sy,
+                    .height = 40 * sy,
+                    .action = SUGGEST0 + i,
+                    .role = ROLE_SUGGEST,
+                    .raw_px = TRUE,
+                    .bold = (i == 0 && suggest_is_corr),
+                };
+                g_strlcpy(k.label, suggest_words[i], sizeof k.label);
+                if (suggest_cap) k.label[0] = g_ascii_toupper(k.label[0]);
+                add_key(k);
             }
         }
 
@@ -1667,7 +1697,6 @@ static void begin(double x, double y)
     double sx = w / (double)LOGICAL_W;
     double sy = h / (double)LOGICAL_H;
     layout_keys(w, h);
-    g_clear_pointer(&message, g_free);
     term_dragging = term_scrolled = FALSE;
     pressed = at(x, y, w, h);
     if (utility_bar && (grid_manual || suggest_count == 0) &&
@@ -2108,7 +2137,7 @@ static void draw_surface(cairo_t *cr, double w, double h)
     PangoFontDescription *font_popup = make_font(27.0 * s, PANGO_WEIGHT_NORMAL);
 
     // Draw thin vertical dividers between suggestion slots when suggestions are visible.
-    if (dict_state == DICT_IDLE && !message && (!utility_bar || (!grid_manual && suggest_count > 0)) && suggest_count > 1) {
+    if (dict_state == DICT_IDLE && (!utility_bar || (!grid_manual && suggest_count > 0)) && suggest_count > 1) {
         double mid_l = 84 * s, mid_w = (308 - 84) * s, slot_w = mid_w / 3.0;
         set_color(cr, theme.divider, 1.0);
         cairo_set_line_width(cr, MAX(1.0, 0.9 * s));
@@ -2254,10 +2283,6 @@ static void draw_surface(cairo_t *cr, double w, double h)
 
     if (dict_state != DICT_IDLE) {
         draw_dictation_strip(cr, text, w, h, s, sy);
-    } else if (message) {
-        set_color(cr, theme.ink, 0.90);
-        draw_fitted_text(cr, text, message, 84 * s, 24 * sy, (308 - 84) * s,
-                         13.5 * s, 10.5 * s, PANGO_WEIGHT_NORMAL);
     }
 
     // Swipe trail
@@ -2396,8 +2421,56 @@ static int render_png(const char *out_path, const char *state, const char *css_p
     return 0;
 }
 
+static int self_test(void)
+{
+    int failed = 0;
+    #define CHECK(cond, msg) do { if (!(cond)) { g_printerr("FAIL: %s\n", msg); failed++; } else g_print("PASS: %s\n", msg); } while (0)
+
+    // 1. Terminal class token matching (rejects substrings inside unrelated app names).
+    CHECK(is_terminal_class("foot"), "terminal: foot");
+    CHECK(is_terminal_class("org.codeberg.dnkl.foot"), "terminal: org.codeberg.dnkl.foot");
+    CHECK(is_terminal_class("Alacritty"), "terminal: Alacritty");
+    CHECK(is_terminal_class("com.mitchellh.ghostty"), "terminal: ghostty");
+    CHECK(is_terminal_class("org.kde.konsole"), "terminal: konsole");
+    CHECK(!is_terminal_class("football"), "non-terminal: football");
+    CHECK(!is_terminal_class("hellokitty"), "non-terminal: hellokitty");
+    CHECK(!is_terminal_class("chromium"), "non-terminal: chromium");
+
+    // 2. Contrast helper picks readable foregrounds on both light and dark latched pills.
+    CHECK(luminance(contrast_fg(rgba_hex("#3b82f6"))) > 0.9, "contrast: white on blue");
+    CHECK(luminance(contrast_fg(rgba_hex("#facc15"))) < 0.2, "contrast: dark on yellow");
+
+    // 3. im_done preserves probed_terminal until focus leaves (does not wipe on next update).
+    im_activate(NULL, NULL);
+    pending_private = FALSE;
+    pending_terminal = FALSE;
+    probed_terminal = TRUE;
+    im_done(NULL, NULL);
+    CHECK(terminal_field && no_auto_field && utility_bar, "probed_terminal survives im_done");
+    im_activate(NULL, NULL);
+    pending_terminal = FALSE;
+    im_done(NULL, NULL);
+    CHECK(!terminal_field && !no_auto_field, "probed_terminal resets on focus change");
+
+    // 4. Dictionary correction & suggestions when dictionary path is provided.
+    const char *data = g_getenv("TOKALOT_KEYBOARD_DATA");
+    if (data && words_load(data)) {
+        dictionary = TRUE;
+        CHECK(!g_strcmp0(words_correct("teh"), "the"), "correct: teh -> the");
+        CHECK(!g_strcmp0(words_correct("tset"), "test"), "correct: tset -> test");
+        const char *sug[3] = {0};
+        gboolean corr = FALSE;
+        unsigned n = words_suggest("th", sug, &corr);
+        CHECK(n == 3 && !corr && !g_strcmp0(sug[0], "the"), "suggest: th -> 3 words starting with the");
+        n = words_suggest("teh", sug, &corr);
+        CHECK(n >= 1 && corr && !g_strcmp0(sug[0], "the"), "suggest: teh -> correction the");
+    }
+    return failed ? 1 : 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--self-test")) return self_test();
     if (argc >= 3 && !strcmp(argv[1], "--render")) {
         const char *state = argc >= 4 ? argv[3] : "normal";
         const char *css = NULL;
@@ -2409,7 +2482,7 @@ int main(int argc, char **argv)
 
     if (argc == 2 && !strcmp(argv[1], "--always")) fixed = TRUE;
     else if (argc != 1) {
-        g_printerr("Usage: tokalot-keyboard [--always | --render <out.png> [state] [--css file]]\n");
+        g_printerr("Usage: tokalot-keyboard [--always | --self-test | --render <out.png> [state] [--css file]]\n");
         return 2;
     }
     gdk_set_allowed_backends("wayland");

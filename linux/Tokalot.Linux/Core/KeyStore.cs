@@ -58,6 +58,7 @@ public static class KeyStore
 
     /** Fetches every noted key in the background. Call once at start-up (and after a restore). */
     private static volatile bool unanswered; // the last fetch gave up waiting on at least one key
+    private static bool probedKeyring;
 
     public static Task Preload(Settings s)
     {
@@ -72,6 +73,24 @@ public static class KeyStore
                 // No answer in time is not "no key": leave it unknown, so it is asked for again later.
                 if (value == null) { missed = true; continue; }
                 lock (Gate) Cache.TryAdd(service, value);
+            }
+            // On fresh settings, encryptedKeys may be empty even when keys already exist in the login keyring.
+            if (!probedKeyring && SecretTool != null)
+            {
+                var probeMissed = false;
+                foreach (var (service, _, _) in Catalog.Services)
+                {
+                    if (places.ContainsKey(service)) continue;
+                    lock (Gate) { if (Cache.ContainsKey(service)) continue; }
+                    var value = Fetch(service, Keyring);
+                    if (value == null) { missed = true; probeMissed = true; continue; }
+                    if (value.Length > 0)
+                    {
+                        lock (Gate) Cache.TryAdd(service, value);
+                        s.NoteKeyPlace(service, Keyring, addIfMissing: true);
+                    }
+                }
+                if (!probeMissed) probedKeyring = true;
             }
             unanswered = missed;
             Changed?.Invoke();
