@@ -70,6 +70,9 @@ public sealed unsafe class HotkeyHook : IDisposable
     /** The tap couldn't be made because Input Monitoring isn't allowed for Tokalot yet. */
     public bool PermissionDenied { get; private set; }
 
+    /** Always false: a Mac has its keyboard, and what it lacks is the permission to read it. */
+    public bool NoKeyboard => false;
+
     /** The keyboard is being watched. */
     public bool Installed => tap != IntPtr.Zero;
 

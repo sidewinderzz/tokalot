@@ -1,0 +1,9 @@
+Tokalot
+The keyboard word list comes from the Android Open Source Project's
+LatinIME English dictionary. Copyright (C) The Android Open Source Project.
+Licensed under Apache License, Version 2.0. Tokalot converted it to a word list
+and added everyday texting, app and tech words.
+
+The Wayland protocol XML files in protocol/ are from the wlroots protocol
+directory at https://github.com/swaywm/wlroots/tree/master/protocol.
+Their upstream copyright and license text is included in each file.

@@ -6,7 +6,9 @@ using System.Net.Http;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+#if !TOKALOT_MOBILE
 using Whisper.net;
+#endif
 
 namespace Tokalot.Desktop.Core;
 
@@ -20,6 +22,11 @@ public sealed record LocalModel(string Id, string File, long Size, string Sha256
 /** Owns the offline speech model files: where they live and how they're fetched (once). */
 public static class ModelManager
 {
+#if TOKALOT_MOBILE
+    public static bool Supported => false;
+#else
+    public static bool Supported => true;
+#endif
     public static readonly LocalModel[] All =
     {
         new("base", "ggml-base.en-q5_1.bin", 59_721_011L, "4baf70dd0d7c4247ba2b81fafd9c01005ac77c2f9ef064e00dcf195d0e2fdd2f",
@@ -36,7 +43,7 @@ public static class ModelManager
     public static LocalModel Of(string? id) => All.FirstOrDefault(m => m.Id == id) ?? All[0];
 
     public static string PathOf(LocalModel m) => Path.Combine(Paths.Dir("models"), m.File);
-    public static bool IsDownloaded(LocalModel m) => System.IO.File.Exists(PathOf(m)) && new FileInfo(PathOf(m)).Length == m.Size;
+    public static bool IsDownloaded(LocalModel m) => Supported && System.IO.File.Exists(PathOf(m)) && new FileInfo(PathOf(m)).Length == m.Size;
 
     /**
      * The model a dictation uses: the one picked in Settings if it's downloaded, otherwise the best one that is
@@ -46,6 +53,7 @@ public static class ModelManager
     {
         get
         {
+            if (!Supported) return null;
             var chosen = Of(Settings.Current.LocalModel);
             return IsDownloaded(chosen) ? chosen : All.LastOrDefault(IsDownloaded); // the list runs smallest to biggest
         }
@@ -61,6 +69,7 @@ public static class ModelManager
     /** Returns null on success, or an error message. */
     public static async Task<string?> Download(LocalModel m, IProgress<int> progress)
     {
+        if (!Supported) return "The mobile build uses cloud speech recognition.";
         var target = PathOf(m);
         var tmp = target + ".part";
         // Give up when nothing arrives for 30 s, so a stalled download can be retried instead of hanging.
@@ -116,6 +125,14 @@ public static class ModelManager
 /** On-device Whisper. Loaded on first use and freed after a minute idle, so it costs nothing while unused. */
 public sealed class LocalWhisper : IDisposable
 {
+#if TOKALOT_MOBILE
+    public LocalModel? LastModel => null;
+    public Task<string> Transcribe(float[] samples, string hint, bool english, CancellationToken ct = default) =>
+        Task.FromException<string>(new NotSupportedException("The mobile build uses cloud speech recognition."));
+    public Task<List<(double Start, double End, string Text)>> TranscribeSegments(float[] samples, string hint, bool english, CancellationToken ct = default) =>
+        Task.FromException<List<(double, double, string)>>(new NotSupportedException("The mobile build uses cloud speech recognition."));
+    public void Dispose() { }
+#else
     private WhisperFactory? factory;
     private LocalModel? factoryModel; // which file factory was loaded from
     private readonly SemaphoreSlim gate = new(1, 1);
@@ -187,4 +204,5 @@ public sealed class LocalWhisper : IDisposable
         unloadTimer?.Dispose();
         factory?.Dispose();
     }
+#endif
 }

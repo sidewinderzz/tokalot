@@ -20,7 +20,7 @@ namespace Tokalot.Desktop;
 public sealed class Controller : IDisposable
 {
     // Starting: the microphone is being opened in the background (which can take seconds on Linux).
-    private enum State { Idle, Starting, Recording, Processing }
+    internal enum State { Idle, Starting, Recording, Processing }
 
     private const int TapMs = 350;          // shorter press = hands-free
     private const int ShortcutWindowMs = 600; // another key this soon = a desktop shortcut, not dictation
@@ -36,11 +36,18 @@ public sealed class Controller : IDisposable
     private readonly HotkeyHook hook;
     private readonly Recorder recorder = new();
     private readonly Dictation dictation = new();
-    private readonly Pill pill;               // short messages, shown next to the indicator
-    private readonly IndicatorWindow indicator;
+    private readonly Pill pill;               // short messages (desktop only; kept unshown on mobile for AnyWindow)
+    private readonly IndicatorWindow? indicator;
+    private static bool MobileBuild => !ModelManager.Supported;
     private readonly DispatcherTimer tick;
+    private readonly DispatcherTimer levelTick;
+    private readonly object watchLock = new();
+    private readonly System.Collections.Generic.List<Action<string>> watchers = new();
+    private string watchLine = "idle";
+    private int sayToken;
     private State state = State.Idle;
     private bool handsFree;
+    private bool byCommand;                // started by Command, so the keyboard can't say whether it is still held
     private bool ignoreNextRelease;
     private DateTime pressedAt;
     private DateTime? releasedAt;          // the shortcut was let go while the microphone was still starting
@@ -54,8 +61,11 @@ public sealed class Controller : IDisposable
     public Controller()
     {
         pill = new Pill(() => 0);
-        indicator = new IndicatorWindow(() => recorder.Level);
-        indicator.Clicked += OnClicked;
+        if (!MobileBuild)
+        {
+            indicator = new IndicatorWindow(() => recorder.Level);
+            indicator.Clicked += OnClicked;
+        }
         TextInjector.Init();
         hook = new HotkeyHook();
         hook.Pressed += () => ui.Post(OnPressed);
@@ -64,30 +74,100 @@ public sealed class Controller : IDisposable
         hook.Escape += () => ui.Post(() => { if (state == State.Processing) CancelWork(); else Cancel(true); });
         tick = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         tick.Tick += (_, _) => Tick();
+        levelTick = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(66) }; // ~15 Hz while listening
+        levelTick.Tick += (_, _) => { if (state == State.Recording) Broadcast($"listening {recorder.Level.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture)}"); };
     }
 
     public bool HotkeyWorks => hook.Installed;
 
+    /** No keyboard is attached (a phone): the shortcut can't be used, so nothing should ask for the permission to see it. */
+    public bool NoKeyboard => hook.NoKeyboard;
+
     /** Where the indicator is and whether it shows, for the log (diagnosing placement on new desktops). */
-    internal string IndicatorState => $"{(indicator.IsVisible ? "shown" : "hidden")} at {indicator.ScreenBounds} ({indicator.Dock}, {indicator.Mode})";
+    internal string IndicatorState => indicator == null ? "hidden (mobile keyboard strip)" : $"{(indicator.IsVisible ? "shown" : "hidden")} at {indicator.ScreenBounds} ({indicator.Dock}, {indicator.Mode})";
 
     internal Window AnyWindow => pill;
 
     /** Re-reads the indicator's style, edge and idle visibility (after a Settings change). */
-    public void RefreshIndicator() => indicator.ApplySettings();
+    public void RefreshIndicator() => indicator?.ApplySettings();
+
+    /** Subscribes a show.sock "watch" connection and returns the current line immediately. */
+    internal string SubscribeWatch(Action<string> send)
+    {
+        lock (watchLock)
+        {
+            watchers.Add(send);
+            return watchLine;
+        }
+    }
+
+    internal void UnsubscribeWatch(Action<string> send)
+    {
+        lock (watchLock) watchers.Remove(send);
+    }
+
+    private void Broadcast(string line)
+    {
+        Action<string>[] copy;
+        lock (watchLock)
+        {
+            watchLine = line;
+            if (watchers.Count == 0) return;
+            copy = watchers.ToArray();
+        }
+        foreach (var send in copy)
+        {
+            try { send(line); } catch { }
+        }
+    }
+
+    private static string SingleLine(string text) => text.Replace('\r', ' ').Replace('\n', ' ').Trim();
+
+    private void SetMode(IndicatorView.Mode mode)
+    {
+        if (MobileBuild)
+        {
+            if (mode == IndicatorView.Mode.Listening)
+            {
+                levelTick.Start();
+                Broadcast($"listening {recorder.Level.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture)}");
+            }
+            else
+            {
+                levelTick.Stop();
+                Broadcast(mode == IndicatorView.Mode.Working ? "working" : "idle");
+            }
+            return;
+        }
+        indicator!.SetMode(mode);
+    }
 
     private void Say(string text, int ms)
     {
         wordsShown = false; // the message takes the pill's place
-        pill.FlashNear(text, indicator.ScreenBounds, indicator.Dock, ms);
+        if (MobileBuild)
+        {
+            var token = ++sayToken;
+            Broadcast("say " + SingleLine(text));
+            _ = Task.Delay(Math.Clamp(ms, 1500, 4000)).ContinueWith(_ =>
+            {
+                lock (watchLock)
+                {
+                    if (token == sayToken && watchLine.StartsWith("say ")) watchLine = "idle";
+                }
+            });
+            return;
+        }
+        pill.FlashNear(text, indicator!.ScreenBounds, indicator.Dock, ms);
     }
 
     /** A reminder of how hands-free works. It has an X; once closed it never shows again (Settings can bring it back). */
     private void Hint(string text, int ms)
     {
+        if (MobileBuild) return;
         var s = Settings.Current;
         if (s.HideHandsFreeHint) return;
-        pill.HintNear(text, indicator.ScreenBounds, indicator.Dock, ms, () => { s.HideHandsFreeHint = true; s.Save(); });
+        pill.HintNear(text, indicator!.ScreenBounds, indicator.Dock, ms, () => { s.HideHandsFreeHint = true; s.Save(); });
     }
 
     private void OnPressed()
@@ -111,14 +191,60 @@ public sealed class Controller : IDisposable
         Begin(handsFreeMode: true);
     }
 
+    /** What a command does, given what is going on (see Command). */
+    internal enum Act { None, Hold, HandsFree, LetGo, Finish, Cancel }
+
+    /** The words Command takes. */
+    internal static readonly string[] Commands = { "press", "release", "toggle", "cancel" };
+
+    internal static Act ActFor(string command, State state, bool handsFree, bool byCommand) => (command, state) switch
+    {
+        ("press", State.Idle) => Act.Hold,
+        // Also when it isn't hands-free: the release went missing, and this press must not leave the microphone on.
+        ("press", State.Recording) when handsFree || byCommand => Act.Finish,
+        ("release", State.Starting or State.Recording) when byCommand && !handsFree => Act.LetGo,
+        ("toggle", State.Idle) => Act.HandsFree,
+        ("toggle", State.Starting) when byCommand => Act.Cancel,
+        ("toggle", State.Recording) => Act.Finish,
+        ("cancel", not State.Idle) => Act.Cancel,
+        _ => Act.None,
+    };
+
+    /**
+     * Dictation driven from outside (a key the desktop binds, a phone's mic key) instead of by the shortcut.
+     * "press" and "release" act like the shortcut going down and up, so a quick tap is hands-free;
+     * "toggle" starts hands-free or finishes; "cancel" is Esc.
+     */
+    internal void Command(string command)
+    {
+        // On mobile, a double tap while starting must not silently cancel; X sends "cancel".
+        if (MobileBuild && command == "toggle" && state == State.Starting) return;
+        switch (ActFor(command, state, handsFree, byCommand))
+        {
+            case Act.Hold: Begin(handsFreeMode: false, command: true); break;
+            case Act.HandsFree: Begin(handsFreeMode: true, command: true); break;
+            case Act.LetGo:
+                if (state == State.Starting) releasedAt = DateTime.UtcNow;
+                else Released(DateTime.UtcNow);
+                break;
+            case Act.Finish: Finish(); break;
+            case Act.Cancel: if (state == State.Processing) CancelWork(); else Cancel(true); break;
+        }
+    }
+
     /**
      * Opens the microphone off the window's thread (trying each recorder program can take seconds when
      * none answers) and starts listening. A release, Esc or desktop shortcut that comes meanwhile is
      * handled once the microphone is open.
      */
-    private async void Begin(bool handsFreeMode)
+    private async void Begin(bool handsFreeMode, bool command = false)
     {
         if (micOpening) return; // a start that was cancelled is still finishing
+        if (!ModelManager.Supported && !Settings.Current.CloudSttReady)
+        {
+            Say("Choose Groq and add its key in Settings › Speech & AI.", 4500);
+            return;
+        }
 
         // Finding the focused app can mean starting a helper program; it runs beside the recording and is
         // only needed once the recording is over.
@@ -129,7 +255,9 @@ public sealed class Controller : IDisposable
         pressedAt = DateTime.UtcNow;
         recorder.CueSamples = Settings.Current.Sounds ? Recorder.SampleRate * 6 / 10 : 0;
         state = State.Starting;
+        if (MobileBuild) Broadcast("starting");
         handsFree = handsFreeMode;
+        byCommand = command;
         releasedAt = null;
         hook.Listening = true; // so Esc is reported while the microphone starts
         // No microphone would start a moment ago: say so straight away instead of trying them all again.
@@ -162,9 +290,9 @@ public sealed class Controller : IDisposable
         draft = "";
         if (live != null && Settings.Current.LiveWords) live.Progress = t => ui.Post(() => ShowWords(t));
         Sounds.Play(Sounds.Kind.Start);
-        indicator.SetMode(IndicatorView.Mode.Listening);
+        SetMode(IndicatorView.Mode.Listening);
         tick.Start();
-        if (handsFree) Hint($"Listening · click again or press {Host.Shortcut} to finish", 3500);
+        if (handsFree) Hint(byCommand ? "Listening · same again to finish" : $"Listening · click again or press {Host.Shortcut} to finish", 3500);
         // Let go while the microphone was starting: a tap or a hold, measured from when it really happened.
         else if (releasedAt is { } r) Released(r);
     }
@@ -172,6 +300,7 @@ public sealed class Controller : IDisposable
     private void OnReleased()
     {
         if (ignoreNextRelease) { ignoreNextRelease = false; return; }
+        if (byCommand) return; // only a "release" command ends what a command started
         if (state == State.Starting && !handsFree) { releasedAt = DateTime.UtcNow; return; }
         if (state != State.Recording || handsFree) return;
         Released(DateTime.UtcNow);
@@ -182,7 +311,7 @@ public sealed class Controller : IDisposable
         if ((at - pressedAt).TotalMilliseconds < TapMs)
         {
             handsFree = true;
-            Hint($"Hands-free · {Host.Shortcut} to finish · Esc to cancel", 3500);
+            Hint(byCommand ? "Hands-free · tap again to finish" : $"Hands-free · {Host.Shortcut} to finish · Esc to cancel", 3500);
             return;
         }
         Finish();
@@ -193,11 +322,11 @@ public sealed class Controller : IDisposable
         // The shortcut plus Z just after a polished dictation: put the user's own wording back.
         if (vk == HotkeyHook.KeyZ && plainText != null && DateTime.UtcNow < revertUntil)
         {
-            if (state == State.Recording && !handsFree) Cancel(false); // the press also started a recording
+            if (state == State.Recording && !handsFree && !byCommand) Cancel(false); // the press also started a recording
             if (state == State.Idle) Revert();
             return;
         }
-        if (state is not (State.Recording or State.Starting) || handsFree) return;
+        if (state is not (State.Recording or State.Starting) || handsFree || byCommand) return;
         // Shortcut+D, Shortcut+Arrow, etc.: the user meant a desktop shortcut.
         if ((DateTime.UtcNow - pressedAt).TotalMilliseconds < ShortcutWindowMs) Cancel(false);
     }
@@ -207,9 +336,11 @@ public sealed class Controller : IDisposable
         if (state != State.Recording) { tick.Stop(); return; }
         var s = Settings.Current;
         live?.Feed(recorder); // long dictations: send what's been said so far at each pause
+        // With nothing on the keyboard to check, a held command is watched like a hands-free recording.
+        var unheld = handsFree || byCommand;
         // Locked, or another user switched in, while a hands-free recording runs: stop, and keep what was said.
         // (Asked off the window's thread, every couple of seconds. Always "usable" where there is no loginctl.)
-        if (handsFree && !sessionCheck && (DateTime.UtcNow - sessionAsked).TotalSeconds > 2)
+        if (unheld && !sessionCheck && (DateTime.UtcNow - sessionAsked).TotalSeconds > 2)
         {
             sessionCheck = true;
             sessionAsked = DateTime.UtcNow;
@@ -219,12 +350,12 @@ public sealed class Controller : IDisposable
                 ui.Post(() =>
                 {
                     sessionCheck = false;
-                    if (!usable && state == State.Recording && handsFree) Cancel(true);
+                    if (!usable && state == State.Recording && (handsFree || byCommand)) Cancel(true);
                 });
             });
         }
         // In hold mode, ask the keyboards what is really held, in case a key-up never arrived.
-        if (!handsFree) hook.Poll();
+        if (!unheld) hook.Poll();
         if (recorder.Died)
         {
             // The recorder program quit (microphone unplugged, sound server restarted): keep what was heard.
@@ -236,10 +367,10 @@ public sealed class Controller : IDisposable
             Say("Reached the 10 minute limit. Transcribing…", 3000);
             Finish();
         }
-        else if (handsFree && s.AutoStop && (DateTime.UtcNow - recorder.LastVoiceAt).TotalSeconds > AutoStopSeconds)
+        else if (unheld && s.AutoStop && (DateTime.UtcNow - recorder.LastVoiceAt).TotalSeconds > AutoStopSeconds)
             Finish(trimSilence: true);
         // Hold mode, but the keys are up and the release never arrived (the keyboard was unplugged mid-press).
-        else if (!handsFree && !HotkeyHook.ComboHeld && (DateTime.UtcNow - pressedAt).TotalMilliseconds > ShortcutWindowMs)
+        else if (!unheld && !HotkeyHook.ComboHeld && (DateTime.UtcNow - pressedAt).TotalMilliseconds > ShortcutWindowMs)
             Finish();
     }
 
@@ -251,16 +382,17 @@ public sealed class Controller : IDisposable
 
     private void ShowWords(string text)
     {
+        if (MobileBuild) return; // watch sends state only, never the transcript
         if (state is not (State.Recording or State.Processing) || text.Length == 0) return;
         draft = text;
         wordsShown = true;
-        pill.WordsNear(text, indicator.ScreenBounds, indicator.Dock);
+        pill.WordsNear(text, indicator!.ScreenBounds, indicator.Dock);
     }
 
     /** The dictation is over: the words make way, unless a message has already replaced them. */
     private void EndWords()
     {
-        if (wordsShown) pill.FadeOut();
+        if (wordsShown && !MobileBuild) pill.FadeOut();
         wordsShown = false;
         draft = "";
     }
@@ -295,7 +427,7 @@ public sealed class Controller : IDisposable
         EndWords();
         Reset();
         app = FoundApp();
-        indicator.SetMode(IndicatorView.Mode.Idle);
+        SetMode(IndicatorView.Mode.Idle);
         if (audible)
         {
             Sounds.Play(Sounds.Kind.Cancel);
@@ -382,7 +514,7 @@ public sealed class Controller : IDisposable
     {
         if (state != State.Idle) return;
         state = State.Processing;
-        indicator.SetMode(IndicatorView.Mode.Working);
+        SetMode(IndicatorView.Mode.Working);
         try
         {
             var samples = await Task.Run(() => AudioStore.Load(e.Id));
@@ -390,7 +522,7 @@ public sealed class Controller : IDisposable
             var ct = StartWork(samples.Length);
             var target = e.AppKey.Length > 0 ? new ActiveApp(e.AppKey, e.AppLabel) : null;
             var outcome = await Task.Run(() => dictation.Process(samples, target, ct: ct, entryId: e.Id));
-            indicator.SetMode(IndicatorView.Mode.Idle);
+            SetMode(IndicatorView.Mode.Idle);
             if (outcome.Text.Length > 0)
             {
                 await TextInjector.Copy(outcome.Text);
@@ -401,12 +533,12 @@ public sealed class Controller : IDisposable
         }
         catch (OperationCanceledException) when (userCancelled)
         {
-            indicator.SetMode(IndicatorView.Mode.Idle);
+            SetMode(IndicatorView.Mode.Idle);
             Say("Cancelled", 1200);
         }
         catch (Exception ex)
         {
-            indicator.SetMode(IndicatorView.Mode.Idle);
+            SetMode(IndicatorView.Mode.Idle);
             Sounds.Play(Sounds.Kind.Error);
             Say(ex is OperationCanceledException ? "Timed out" : ex.Message, 4500);
         }
@@ -456,8 +588,8 @@ public sealed class Controller : IDisposable
         if (samples.Length < Recorder.SampleRate * 3 / 10)
         {
             state = State.Idle;
-            indicator.SetMode(IndicatorView.Mode.Idle);
-            Say($"Too short. Hold {Host.Shortcut} while you talk.", 2200);
+            SetMode(IndicatorView.Mode.Idle);
+            Say(byCommand ? "Too short. Try again and talk a little longer." : $"Too short. Hold {Host.Shortcut} while you talk.", 2200);
             return;
         }
         float peak = 0;
@@ -465,7 +597,7 @@ public sealed class Controller : IDisposable
         if (peak < 0.0005f)
         {
             state = State.Idle;
-            indicator.SetMode(IndicatorView.Mode.Idle);
+            SetMode(IndicatorView.Mode.Idle);
             Sounds.Play(Sounds.Kind.Error);
             Say("The mic heard nothing. Check the input device in your sound settings.", 4500);
             return;
@@ -477,14 +609,14 @@ public sealed class Controller : IDisposable
         if (!heard && samples.Length < Recorder.SampleRate * 5 / 2)
         {
             state = State.Idle;
-            indicator.SetMode(IndicatorView.Mode.Idle);
+            SetMode(IndicatorView.Mode.Idle);
             Say("Didn't catch anything", 1800);
             return;
         }
 
         state = State.Processing;
         Sounds.Play(Sounds.Kind.Stop);
-        indicator.SetMode(IndicatorView.Mode.Working);
+        SetMode(IndicatorView.Mode.Working);
         var target = app;
         var early = live;
         live = null;
@@ -504,7 +636,7 @@ public sealed class Controller : IDisposable
                 else if (pasted == TextInjector.Result.Failed) Sounds.Play(Sounds.Kind.Error);
                 if (pasted != TextInjector.Result.Pasted) App.Log("Paste: " + pasted + " (keys: " + TextInjector.Method + ", clipboard: " + TextInjector.ClipboardMethod + ")");
             }
-            indicator.SetMode(IndicatorView.Mode.Idle);
+            SetMode(IndicatorView.Mode.Idle);
             // The revert only makes sense when the polished text really went into the app.
             var canRevert = outcome.Plain != null && outcome.Text.Length > 0 && pasted == TextInjector.Result.Pasted;
             plainText = canRevert ? outcome.Plain : null;
@@ -521,7 +653,7 @@ public sealed class Controller : IDisposable
         }
         catch (OperationCanceledException) when (userCancelled)
         {
-            indicator.SetMode(IndicatorView.Mode.Idle);
+            SetMode(IndicatorView.Mode.Idle);
             Sounds.Play(Sounds.Kind.Cancel);
             Say("Cancelled · the recording is in history" + await CopyDraft(), 2400);
             dictation.KeepAudio(samples, null, "Cancelled", target, cancelled: true);
@@ -531,7 +663,7 @@ public sealed class Controller : IDisposable
             var message = e is OperationCanceledException ? "Timed out" : e.Message;
             App.Log("Dictation failed: " + e);
             Reports.DictationFailed("dictation", null, e, samples.Length / (double)Recorder.SampleRate);
-            indicator.SetMode(IndicatorView.Mode.Idle);
+            SetMode(IndicatorView.Mode.Idle);
             Sounds.Play(Sounds.Kind.Error);
             Say(message + " · the recording is in history" + await CopyDraft(), 4500);
             dictation.KeepAudio(samples, null, message, target);
@@ -551,7 +683,8 @@ public sealed class Controller : IDisposable
         recorder.Dispose();
         dictation.Dispose();
         Player.Stop(false);
+        levelTick.Stop();
         pill.Close();
-        indicator.Close();
+        indicator?.Close();
     }
 }
