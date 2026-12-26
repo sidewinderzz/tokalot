@@ -4111,7 +4111,7 @@
    "release": "desktop"
   },
   "914294724": {
-   "count": 138,
+   "count": 145,
    "name": "releases.win.json",
    "release": "desktop"
   },
@@ -4131,7 +4131,7 @@
    "release": "desktop"
   },
   "914301234": {
-   "count": 26,
+   "count": 27,
    "name": "Tokalot-v1.98.apk",
    "release": "v1.98"
   },
@@ -4149,8 +4149,23 @@
    "count": 4,
    "name": "Tokalot-beta.apk",
    "release": "android-beta"
+  },
+  "944361782": {
+   "count": 1,
+   "name": "Tokalot-linux-mobile-arm64-0.35.0.tar.gz",
+   "release": "linux-v0.35.0"
+  },
+  "944361783": {
+   "count": 1,
+   "name": "Tokalot-linux-arm64-0.35.0.tar.gz",
+   "release": "linux-v0.35.0"
+  },
+  "944361784": {
+   "count": 1,
+   "name": "Tokalot-linux-x64-0.35.0.tar.gz",
+   "release": "linux-v0.35.0"
   }
  },
- "total": 3059,
- "updated": "2026-12-26T03:01:41Z"
+ "total": 3070,
+ "updated": "2026-12-26T10:00:22Z"
 }
