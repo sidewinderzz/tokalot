@@ -1,4 +1,4 @@
-# Tokalot on a Linux phone
+# Tokalot on a Linux phone (experimental)
 
 The mobile bundle contains the Linux Tokalot app and a separate native Wayland
 keyboard. The keyboard uses GTK 3 and gtk-layer-shell. The .NET app starts on
