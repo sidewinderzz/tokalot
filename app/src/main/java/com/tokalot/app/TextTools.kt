@@ -151,6 +151,28 @@ object TextTools {
      */
     fun addedText(input: String, output: String) = spoken(output) > spoken(input) * 1.25 + 5
 
+    /** Said aloud but rightly not typed as words: fillers, spoken punctuation and layout, and numbers (typed as digits). */
+    private val NOT_KEPT = ("um umm uh uhh er erm hmm like you know i mean comma period full stop question mark exclamation point " +
+        "colon semicolon quote unquote open close parenthesis dash hyphen slash at sign dot new line next paragraph skip bullet number " +
+        "option step first firstly second secondly third thirdly zero one two three four five six seven eight nine ten eleven twelve " +
+        "thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred " +
+        "thousand million billion percent dollar dollars cents point half quarter spelled spelt capital hashtag").split(" ").toSet()
+    private val TAKEN_BACK = Regex("""(?i)\b(?:actually|i mean|scratch that|no wait|wait no|sorry|or rather|correction|rephrase|never ?mind|delete that|start over)\b""")
+
+    /**
+     * True when a cleanup result left out or swapped too many of the words that were said: it rewrote or cut the
+     * dictation instead of cleaning it. Fillers, repeats, numbers and spoken punctuation don't count, and where
+     * something was taken back ("no wait") far more may go.
+     */
+    fun lostText(input: String, output: String): Boolean {
+        fun words(s: String) = s.lowercase().replace('’', '\'').split(Regex("[^\\p{L}\\p{N}']+")).filter { it.length > 1 || it == "i" || it == "a" }
+        val said = words(input).filterIndexed { i, w -> w !in NOT_KEPT }.fold(ArrayList<String>()) { l, w -> if (l.lastOrNull() != w) l.add(w); l }
+        if (said.size < 6) return false // too little to judge by
+        val typed = words(output).groupingBy { it }.eachCount().toMutableMap()
+        val lost = said.count { w -> val n = typed[w] ?: 0; if (n > 0) typed[w] = n - 1; n == 0 }
+        return lost > said.size * (if (TAKEN_BACK.containsMatchIn(input)) 0.5 else 0.2) + 2
+    }
+
     private val ESCAPED_BREAK = Regex("""(?:\\r)?\\n""")
     private val SAYS_BACKSLASH = Regex("""(?i)\\|\bback ?slash""")
 
