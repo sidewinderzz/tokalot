@@ -16,6 +16,17 @@ class ClipHistory {
         const val MAX = 30
         /** How long something just copied is offered on the suggestion bar. */
         const val FRESH_MS = 90 * 1000L
+        /** How long after the copy it's offered once more after a full stop or comma, where a paste often goes. */
+        const val STOP_MS = 5 * 60 * 1000L
+
+        /**
+         * Whether something copied [age] ms ago goes on the bar. [dismissed]: typing went on past it. [used]: it was
+         * pasted or removed, so it's done with. [afterStop]: a full stop or comma was just typed, which brings back
+         * one that was typed past.
+         */
+        fun offered(age: Long, dismissed: Boolean, used: Boolean, afterStop: Boolean): Boolean =
+            !used && (age in 0..FRESH_MS && !dismissed || afterStop && age in 0..STOP_MS)
+
         /** Longer than this isn't kept (a whole document copied). */
         const val LONGEST = 20_000
 
