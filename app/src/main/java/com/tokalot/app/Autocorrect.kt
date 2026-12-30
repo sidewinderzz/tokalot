@@ -133,6 +133,8 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         const val PICK_MAX = 8
         /** How sure (softmax share) the picker must be to swap a real word the engine left alone. */
         var PICK_REAL = 0.9f
+        /** ...and to change an unknown word the engine would have left ("nesral", "tokalot"). */
+        var PICK_NEW = 0.9f
         private const val UNKNOWN_LP = -20f
         /** About one chance in fifty: among the ten likeliest next words. */
         const val LED_MIN = -4f
@@ -440,7 +442,8 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
             picker?.let { p ->
                 val (i, sure) = p.pick(items)
                 // A real word left alone by the engine ("far") is only swapped when the picker is very sure.
-                val chosen = if (i <= 0) null else if (typedForm != null && picked == null && sure < PICK_REAL) null else forms[i]
+                // The same for a word the list doesn't know that the engine would leave: names and slang are those.
+                val chosen = if (i <= 0) null else if (picked == null && sure < (if (typedForm != null) PICK_REAL else PICK_NEW)) null else forms[i]
                 if (chosen != picked) { picked = chosen; reason = if (chosen == null) null else Why.SENTENCE }
             }
         }
