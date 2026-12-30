@@ -2,6 +2,13 @@ package com.tokalot.app
 
 /** Plain-code text handling: noise stripping, the no-AI fallback cleanup, and snippets. */
 object TextTools {
+    /** How many of [heard]'s words are not in [typed] (case and punctuation aside): how much the cleanup took out or swapped. */
+    fun wordsLost(heard: String, typed: String): Int {
+        fun words(s: String) = s.lowercase().split(Regex("[^\\p{L}\\p{N}']+")).filter { it.isNotEmpty() }
+        val left = words(typed).groupingBy { it }.eachCount().toMutableMap()
+        return words(heard).count { w -> val n = left[w] ?: 0; if (n > 0) left[w] = n - 1; n == 0 }
+    }
+
     private val NOISE = Regex("""\[[^\]]*]|\((?:music|laughs?|applause|silence|inaudible|blank_audio|noise)[^)]*\)|\*[^*]*\*""", RegexOption.IGNORE_CASE)
     private val FILLERS = Regex("""(?i)\b(?:um+|uh+|erm|hmm+)\b[,.]?\s*""") // not "er"/"mm": real words (the ER, 5 mm)
     private val SPACES = Regex("""\s+""")
