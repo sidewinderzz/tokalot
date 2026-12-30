@@ -25,6 +25,10 @@ class PickerTest {
         assertEquals("help", fixed("can you", "hrlp"))
     }
 
+    @Test fun namesAndSlangTheEngineLeavesStay() {
+        for (w in listOf("nesral", "tokalot", "shelbus", "alr")) assertNull(w, fixed("this is", w))
+    }
+
     @Test fun protectedWordsStay() {
         assertNull(fixed("are", "u"))
         assertNull(fixed("i asked", "ai"))
