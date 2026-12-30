@@ -177,6 +177,7 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
             "k", "kk", "ya", "yea", "ye", "yup", "nah", "idk", "ik", "ikr", "lol", "lmao", "omg", "btw", "tbh", "imo", "ty",
             "np", "nvm", "jk", "cuz", "cus", "tho", "thru", "smh", "fyi", "brb", "gtg", "ttyl", "wyd", "hbu", "wbu", "hmu",
             "omw", "ily", "tmr", "tmw", "ofc", "rly", "obv", "bro", "bruh", "yall", "y'all", "gonna", "wanna", "gotta",
+            "alr", "tf", "wtf", "um", "uh", "hm", "hmm", "ie", "rn", "fr", "ong", "istg", "af", "soo", "sooo", "noo",
             "kinda", "sorta", "dunno", "lemme", "gimme", "prolly", "tonite", "nite", "cya", "b4", "2day", "2nite", "w/", "w/o")
         const val ROW_ASPECT = 1.35f
         private const val EDIT = 3.5f
@@ -304,6 +305,13 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         fun leaveAlone(typed: String): Boolean =
             typed.any { it.isDigit() || it == '@' || it == '/' || it == '_' || it == '#' } ||
                 typed.contains("www") || typed.contains(".com") || shouted(typed)
+
+        /**
+         * Typed that way on purpose: a short form ("tf", "alr") or a letter held down ("wayyyy"). The one test the
+         * space bar, the tap decoder and the sentence check all ask, so none of them changes what another left.
+         */
+        fun deliberate(typed: String) = typed.lowercase() in SHORTHAND ||
+            (3 until typed.length).any { typed[it].isLetter() && (1..3).all { back -> typed[it - back] == typed[it] } }
 
         /** All in capitals ("STOP", "NASA"). */
         fun shouted(typed: String) = typed.length > 1 && typed.all { !it.isLetter() || it.isUpperCase() } && typed.any { it.isLetter() }
@@ -707,6 +715,7 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         if (lowerTyped in SHORTHAND) guarded = true
         // In an app with a formal style, texting short forms are written out.
         if (formal) WRITTEN_OUT[lowerTyped]?.let { reason = Why.STYLE; return it }
+        if (deliberate(typed)) { guarded = true; return null }
         // A word spelled the way it sounds ("cud", "luv") where the word it spells fits was typed so on purpose; a
         // formal style writes it out. Where that word makes no sense ("on my wat") it was a slip after all.
         soundFits(typed, next)?.let { full -> guarded = true; if (formal) { reason = Why.STYLE; return if (typed[0].isUpperCase()) full.replaceFirstChar { it.uppercaseChar() } else full }; return null }
