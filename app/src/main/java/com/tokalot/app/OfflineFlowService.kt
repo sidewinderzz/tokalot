@@ -167,6 +167,14 @@ class OfflineFlowService : AccessibilityService() {
         val type = event.eventType
         // The cursor moves on every letter typed: once the button is up there's nothing to look at.
         if (type == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED && attached) return
+        // With Tokalot's own keyboard in use the button never shows, so there is nothing to look for. Looking still asked
+        // the other app about its text box on every tap, focus and letter typed, and waited for the answer on the main
+        // thread, which the keyboard shares: a busy app (one just opening) held the keyboard up with it.
+        if (state == State.IDLE && TokalotKeyboard.instance != null) {
+            lookForUpdate()
+            if (attached) { handler.removeCallbacks(recheck); handler.post(recheck) }
+            return
+        }
         countEvent(type)
         // Remember the text box the event came from. Some apps (web pages, newer-style screens) never say
         // which box has the keyboard when asked afterwards, which kept the button hidden until the keyboard
@@ -846,7 +854,7 @@ class OfflineFlowService : AccessibilityService() {
         // Recording/transcribing: stay visible even if the field or keyboard closed.
         if (state == State.IDLE) {
             // Tokalot's own keyboard has the mic on its bar: the button would only be in the way.
-            if (TokalotKeyboard.shown) { detach(); return }
+            if (TokalotKeyboard.shown || TokalotKeyboard.instance != null) { detach(); return }
             val keyboard = keyboardTop() != null
             if (keyboard) lastKeyboardAt = SystemClock.elapsedRealtime()
             if (!keyboard) dismissed = false // keyboard closed: forget
