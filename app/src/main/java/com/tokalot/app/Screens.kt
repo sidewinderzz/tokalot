@@ -1109,6 +1109,15 @@ class SettingsScreen(private val a: MainActivity) {
             addView(text("What the mic button saw and decided: when Android started or stopped it, and why the button showed or stayed hidden. App names and yes/no answers only, never anything you typed. It stays on this phone unless you share it.", 13f, C.SUB), lp().margins(this@with, t = 4))
             addView(row(pill("View") { showMicLog() }, spacer(wDp = 8), pill("Share") { MicLog.share(this@with) }, spacer(wDp = 8), pill("Send to developer") { sendMicLog() }), lp().margins(this@with, t = 8))
         })
+        // How dictation and the keyboard have been doing, for working out later why one got worse.
+        setup.addView(divider())
+        setup.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(14), dp(16), dp(14))
+            addView(text("Health log", 17f))
+            addView(text("Timings, counts and error codes from dictation and the keyboard. Never anything you typed or said, and no app names. It stays on this phone unless you share it.", 13f, C.SUB), lp().margins(this@with, t = 4))
+            addView(row(pill("View") { showHealthLog() }, spacer(wDp = 8), pill("Share") { HealthLog.share(this@with) }, spacer(wDp = 8), pill("Send to developer") { sendHealthLog() }), lp().margins(this@with, t = 8))
+        })
         col.addView(setup)
 
         // --- Keyboard: Tokalot as the phone's keyboard (see TokalotKeyboard)
@@ -1884,6 +1893,22 @@ class SettingsScreen(private val a: MainActivity) {
         sheet("Send the log to the developer?", text("The mic button log goes to the developer as an anonymous problem report: app names, times and yes/no answers, never anything you typed. You'll see it under Settings › Privacy › Sent reports.", 15f),
             positive = "Send", negative = "Cancel") {
             Reports.sendLog(this, "Mic button log", MicLog.read(this)) { ok -> toast(if (ok) "Log sent. Thank you!" else "Couldn't send it just now. Try again when you're online.") }
+        }
+    }
+
+    private fun showHealthLog() = with(a) {
+        val body = text(HealthLog.read(this), 12f).apply {
+            typeface = android.graphics.Typeface.MONOSPACE
+            setTextIsSelectable(true)
+        }
+        sheet("Health log", body, positive = "Share", negative = "Close", neutral = "Clear",
+            onNeutral = { HealthLog.clear(this); toast("Log cleared") }) { HealthLog.share(this) }
+    }
+
+    private fun sendHealthLog() = with(a) {
+        sheet("Send the log to the developer?", text("The health log goes to the developer as an anonymous problem report: timings, counts, service names and error codes, never anything you typed or said. You'll see it under Settings › Privacy › Sent reports.", 15f),
+            positive = "Send", negative = "Cancel") {
+            Reports.sendLog(this, "Health log", HealthLog.read(this)) { ok -> toast(if (ok) "Log sent. Thank you!" else "Couldn't send it just now. Try again when you're online.") }
         }
     }
 

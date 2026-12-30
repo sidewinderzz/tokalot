@@ -201,6 +201,8 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
                 }
             } finally { typing-- }
         }
+        /** An opening that takes this long is one a person notices: it goes in the health log. */
+        private const val SLOW_OPEN_MS = 150L
         private const val AROUND = 200
         private const val FIX_MAX = 6000
 
@@ -508,6 +510,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         if (loading) return
         loading = true
         val app = applicationContext
+        val loadFrom = SystemClock.uptimeMillis()
         Thread {
             val w = runCatching {
                 // The build unzips .gz assets and drops the ".gz" (the APK holds keyboard/en_US.txt), so asking
@@ -543,6 +546,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
             synchronized(LOCK) { apps(app); log(app) }
             main.post {
                 loading = false
+                HealthLog.add(app, "word list and model loaded in ${SystemClock.uptimeMillis() - loadFrom} ms")
                 words = w; emoji = e; emojiWords = ew
                 if (model == null) model = m
                 if (history == null) history = h
@@ -709,6 +713,8 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         val k = kv ?: return
+        val openedAt = SystemClock.uptimeMillis()
+        val cold = words == null
         prefs = Prefs(this)
         shown = true
         OfflineFlowService.instance?.keyboardChanged()
@@ -791,6 +797,13 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
             Mic.RECORDING -> { k.recording = true; k.message = "Recording"; k.cancelable = true }
             Mic.WORKING -> { k.working = true; k.message = ""; k.cancelable = true }
             Mic.IDLE -> {}
+        }
+        // Timed to the next turn of the main thread, so work queued behind the opening counts too.
+        main.post {
+            val ms = SystemClock.uptimeMillis() - openedAt
+            HealthLog.count(this, if (ms < SLOW_OPEN_MS) "keyboard openings" else "keyboard openings, slow")
+            if (ms >= SLOW_OPEN_MS || cold) HealthLog.add(this, "keyboard opened in $ms ms" + (if (cold) " (fresh start, words still loading)" else "") +
+                if (lockWaitsLong > 0) " · keys that waited: $lockWaitsLong, longest $lockWaitMost ms" else "")
         }
     }
 
@@ -1211,6 +1224,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
                 ic.commitText(c.typed + c.sep, 1)
                 ic.endBatchEdit()
                 keepAsTyped = c.typed
+                HealthLog.count(this, "space fixes undone")
                 forgetUse(c.corrected, c.prev, c.prev2)
                 fixes.remove(c.corrected)
                 if (personal) synchronized(LOCK) { learnLog?.undid(c.typed) }
@@ -1329,6 +1343,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         if (correct && autocorrect && !chosen && fix != null &&
             judged(Judge.Source.SPACE, wordSentence, typed, fix, emptyList(), false, xs.toFloatArray(), ys.toFloatArray())) final = fix
         ic.commitText(final + sep, 1)
+        if (final != typed) HealthLog.count(this, "words fixed at the space")
         lastCorrection = if (final != typed) {
             val entry = synchronized(LOCK) {
                 if (fitApps) appStyle?.fixed(pkg)
@@ -1663,6 +1678,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         val j = judge?.takeIf { judgeHere } ?: return true
         val ok = runCatching { if (locked) typing { j.ok(src, left, from, to, right, ended, xs, ys) } else synchronized(LOCK) { j.ok(src, left, from, to, right, ended, xs, ys) } }
             .onFailure { android.util.Log.w("TokalotKeyboard", "judge failed", it) }.getOrDefault(true)
+        if (!ok) HealthLog.count(this, "changes the neural check stopped")
         return ok
     }
 
@@ -1747,6 +1763,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         if (at < 0 || now.length - at - tail.length > 24 || !now.startsWith(from, at)) return false
         if (!swap(ic, now.length - at, from, to, flash = true)) return false
         if (one) { fixes.remove(to); fixes[to] = from; if (fixes.size > FIXES_MAX) fixes.remove(fixes.keys.first()) }
+        HealthLog.count(this, "earlier words changed later ($why)")
         val entry = synchronized(LOCK) {
             if (personal && one) { history?.unused(from, null); history?.used(to, null) }
             if (fitApps) appStyle?.fixed(pkg)
@@ -1758,6 +1775,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
             val text = c.getTextBeforeCursor(SENTENCE_CHARS, 0)?.toString() ?: return@offer
             val i = lastWord(text, to)
             if (i < 0 || !swap(c, text.length - i, to, from, flash = false)) return@offer
+            HealthLog.count(this, "later changes undone ($why)")
             synchronized(LOCK) {
                 // Put back: left alone for the rest of this text box. Only noted, as with any undo; twice and it stays.
                 for (w in from.split(' ')) sessionKeep.add(pkg, w)

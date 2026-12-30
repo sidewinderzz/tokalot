@@ -195,6 +195,7 @@ class Dictation(context: Context) {
                 // Setup problems (no model, no key) are told to the user, not reported.
                 val setup = t is IllegalStateException && (t.message.orEmpty().startsWith("No speech model") || "isn't downloaded" in t.message.orEmpty())
                 if (!setup && job.halted == null) Reports.dictationFailed("dictation", null, t, audioMs)
+                HealthLog.add(app, "dictation failed after %.0f s of audio: %s".format(java.util.Locale.US, audioMs / 1000.0, job.halted ?: Reports.scrub(t.message)))
             }
             // A cancel or timeout wins, unless the transcript was already saved when it came.
             val halted = job.halted
@@ -423,6 +424,14 @@ class Dictation(context: Context) {
             android.util.Log.i("Tokalot", "Dictation: $line")
             val stamp = java.text.SimpleDateFormat("HH:mm:ss", us).format(java.util.Date())
             prefs.speedLog = listOf("$stamp  $line") + prefs.speedLog
+            // For the health log: how much sound there was and how many words came of it (dropped speech shows as few
+            // words for many seconds), and how many of them the cleanup took out or swapped. Numbers only.
+            HealthLog.add(app, "dictation: $line" +
+                " · %.1f s with sound, %d words heard, %d typed, %d of those heard not kept".format(
+                    us, LiveStt.voiced(samples) / 20.0, TextTools.wordCount(base), TextTools.wordCount(finalText), TextTools.wordsLost(base, finalText)) +
+                (if (live != null && !inPieces && !skipCloud) " · pieces failed, sent whole" else "") +
+                warnings.joinToString("") { " · " + Reports.scrub(it) })
+            HealthLog.count(app, if (usedLocal) "dictations on the phone's model" else "dictations in the cloud")
         }
         call.check() // cancelled at the last moment: don't save a transcript nobody will get
         // A history file that can't be written (storage full) must not stop the text from being typed.
