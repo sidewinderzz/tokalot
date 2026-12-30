@@ -4111,7 +4111,7 @@
    "release": "desktop"
   },
   "914294724": {
-   "count": 238,
+   "count": 242,
    "name": "releases.win.json",
    "release": "desktop"
   },
@@ -4146,7 +4146,7 @@
    "release": "android-beta"
   },
   "919913463": {
-   "count": 5,
+   "count": 6,
    "name": "Tokalot-beta.apk",
    "release": "android-beta"
   },
@@ -4166,6 +4166,6 @@
    "release": "linux-v0.35.0"
   }
  },
- "total": 3174,
- "updated": "2026-12-29T23:40:30Z"
+ "total": 3179,
+ "updated": "2026-12-30T06:30:40Z"
 }
