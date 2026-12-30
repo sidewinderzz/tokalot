@@ -138,7 +138,7 @@ class SentenceCheck(private val words: KeyboardWords, private val model: Sentenc
         if (w.length > 24 || w.any { it.isDigit() } || w.drop(1).any { it.isUpperCase() } || (i > 0 && w[0].isUpperCase() && w != "I")) return null
         if (held { keep(lower) }) return null
         // A texting short form was typed on purpose: nothing earns swapping it.
-        if (lower in Autocorrect.SHORTHAND) return null
+        if (Autocorrect.deliberate(w)) return null
         val net = model.net
         if (!net.knows(lower)) return null
         val left = held { model.after(plain.subList(0, i)) }

@@ -32,6 +32,12 @@ class DeliberateInputTest {
             assertNull("$s $w", fixed(s, w))
     }
 
+    @Test fun slangAndHeldLettersStayAsTyped() {
+        for ((s, w) in listOf("i am" to "tf", "" to "alr", "it is" to "soo", "that is" to "wayyyy")) assertNull("$s $w", fixed(s, w))
+        // Slips from the same day's typing are still fixed.
+        for ((s, w, to) in listOf(Triple("i", "havw", "have"), Triple("i am", "usinf", "using"))) assertEquals(to, fixed(s, w))
+    }
+
     @Test fun aSlipTheSentencePlainlyWantsIsStillFixed() {
         // WS and BT are abbreviations too, but here they are slips ("was" or "as", "by"), not abbreviations.
         assertNotNull(fixed("sorry i missed your call", "ws"))
