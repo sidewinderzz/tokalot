@@ -610,8 +610,11 @@ class OfflineFlowService : AccessibilityService() {
 
         /** Slid far enough sideways: this dictation skips the cloud speech service. */
         private fun armOnDevice() {
-            if (!ModelManager.isReady(this@OfflineFlowService)) {
-                if (!sideNoted) { sideNoted = true; toast("Download an on-device model in Tokalot's settings first") }
+            if (!ModelManager.forDictation(this@OfflineFlowService)) {
+                if (!sideNoted) {
+                    sideNoted = true
+                    toast(if (Prefs(this@OfflineFlowService).onDeviceAllowed) "Download an on-device model in Tokalot's settings first" else "The on-device model is turned off in Tokalot's settings")
+                }
                 return
             }
             onDevice = true
@@ -1297,7 +1300,7 @@ class OfflineFlowService : AccessibilityService() {
     private fun startRecording() {
         val prefs = Prefs(this)
         val micOk = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        val sttOk = prefs.cloudSttReady || ModelManager.isReady(this)
+        val sttOk = prefs.cloudSttReady || ModelManager.forDictation(this)
         if (!micOk || !sttOk) {
             Haptics.play(this, Haptics.Kind.ERROR)
             toast("Finish setup in the Tokalot app first")

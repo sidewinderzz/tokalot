@@ -35,7 +35,7 @@
   </picture>
 </p>
 
-If a provider is down or out of free quota, Tokalot tries another one you have a key for, then falls back to on-device speech recognition and basic cleanup. You always get your words.
+If a provider is down or out of free quota, Tokalot tries another one you have a key for, then falls back to on-device speech recognition and basic cleanup. You always get your words. (On Android you can turn the on-device model off, fallback included: the dictation then fails and is kept to try again.)
 
 ## Features
 

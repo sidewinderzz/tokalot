@@ -3496,7 +3496,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         val k = kv ?: return
         val p = Prefs(this)
         val micOk = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        if (!micOk || !(p.cloudSttReady || ModelManager.isReady(this))) {
+        if (!micOk || !(p.cloudSttReady || ModelManager.forDictation(this))) {
             notice("Finish setting up Tokalot to use the mic · open", 5000) { openApp(settings = false) }
             return
         }
