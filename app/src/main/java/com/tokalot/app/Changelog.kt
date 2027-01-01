@@ -56,12 +56,17 @@ object Changelog {
             Updater.isNewer(it.version, installed) && (upTo == null || !Updater.isNewer(it.version, upTo))
         }
 
+    /** Starts the download note the release workflow puts under the changes (.github/workflows/build.yml). */
+    const val DOWNLOAD_MARK = "<!-- download -->"
+
     /**
      * A GitHub release body as plain text, for a release made before the changelog existed:
      * headings and bullets kept as lines, markdown marks and the "Full Changelog" link dropped.
+     * Everything from [DOWNLOAD_MARK] on (the "which file to download" note for GitHub visitors) is left out.
      */
     fun releaseText(body: String): String = body.lines()
         .map { it.trim() }
+        .takeWhile { it != DOWNLOAD_MARK }
         .filter { !it.startsWith("**Full Changelog**") && !it.startsWith("<!--") }
         .map { l ->
             when {

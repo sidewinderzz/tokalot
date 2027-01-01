@@ -119,15 +119,21 @@ jobs:
             echo "$TAG is already released; nothing to publish."
             exit 0
           fi
-          NOTES="Download **TokalotSetup.exe** and run it (on a Windows on ARM PC, such as a Snapdragon laptop, download **TokalotSetup-arm64.exe** instead). Windows may show \"Windows protected your PC\" because the installer isn't code-signed yet: click **More info → Run anyway**. Tokalot then lives in your tray; hold **Ctrl+Win** in any app to dictate. Installed copies update themselves."
-          gh release create "$TAG" releases/* --target "$GITHUB_SHA" --latest=false \
+          INSTALL="Windows may show \"Windows protected your PC\" because the installer isn't code-signed yet: click **More info → Run anyway**. Tokalot then lives in your tray; hold **Ctrl+Win** in any app to dictate. Installed copies update themselves. Other devices: [download page](https://sidewinderzz.github.io/tokalot/)."
+          NOTES=$(printf '%s\n' "| Your PC | Download |" "|---|---|" "| Most PCs (Intel or AMD) | **TokalotSetup.exe** |" \
+            "| Windows on ARM (Snapdragon laptops) | **TokalotSetup-arm64.exe** |" "" "$INSTALL")
+          # Only the two installers go on the version's own release page, so it reads as two plain
+          # choices. The update files (feeds, .nupkg packages, portable zips) live on the rolling
+          # "desktop" release below, which is the only place installed apps look.
+          gh release create "$TAG" releases/TokalotSetup.exe releases/TokalotSetup-arm64.exe --target "$GITHUB_SHA" --latest=false \
             --title "Tokalot for Windows $VERSION" --notes "$NOTES"
+          ROLLING_NOTES=$(printf '%s\n' "**Looking for the installer?** Download **TokalotSetup.exe** (most PCs) or **TokalotSetup-arm64.exe** (Windows on ARM, such as Snapdragon laptops) below, or use the [download page](https://sidewinderzz.github.io/tokalot/). The other files here are what installed copies of Tokalot read to update themselves; you don't need them." "" "$INSTALL")
 
           # A rolling "desktop" release always holds the newest build. The app checks it for
           # updates, and the README links to its installer, so neither needs a version number.
           if ! gh release view desktop > /dev/null 2>&1; then
             gh release create desktop --target "$GITHUB_SHA" --latest=false \
-              --title "Tokalot for Windows (newest)" --notes "$NOTES"
+              --title "Tokalot for Windows (newest)" --notes "$ROLLING_NOTES"
           fi
           # Installed apps read this release while it is being refreshed, so no file it points at
           # may ever be missing (deleting everything first once made an update check get a 404).
@@ -172,4 +178,4 @@ jobs:
               gh release delete-asset desktop "$a" --yes
             fi
           done
-          gh release edit desktop --title "Tokalot for Windows $VERSION (newest)" --notes "$NOTES"
+          gh release edit desktop --title "Tokalot for Windows $VERSION (newest, with update files)" --notes "$ROLLING_NOTES"
