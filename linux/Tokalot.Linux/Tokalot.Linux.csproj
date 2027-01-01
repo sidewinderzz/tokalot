@@ -10,13 +10,17 @@
     <RootNamespace>Tokalot.Desktop</RootNamespace>
     <Product>Tokalot</Product>
     <Company>sidewinderzz</Company>
-    <Version>0.34.0</Version>
+    <Version>0.35.0</Version>
     <!-- linux-x64 unless another one is asked for (-r linux-arm64; -r win-x64 runs the screenshot mode on Windows). -->
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">linux-x64</RuntimeIdentifier>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <!-- No libicu needed on the user's machine. All formatting in the app uses the invariant culture anyway. -->
     <InvariantGlobalization>true</InvariantGlobalization>
     <EnableDefaultCompileItems>true</EnableDefaultCompileItems>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(TokalotMobile)' == 'true'">
+    <DefineConstants>$(DefineConstants);TOKALOT_MOBILE</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>
@@ -29,8 +33,8 @@
     <!-- Only used by the screenshots mode: renders the pages to PNGs without a display. -->
     <PackageReference Include="Avalonia.Headless" Version="11.3.22" />
     <!-- Offline speech recognition (whisper.cpp), the same engine as the Windows and Android apps. -->
-    <PackageReference Include="Whisper.net" Version="1.9.1" />
-    <PackageReference Include="Whisper.net.Runtime" Version="1.9.1" />
+    <PackageReference Condition="'$(TokalotMobile)' != 'true'" Include="Whisper.net" Version="1.9.1" />
+    <PackageReference Condition="'$(TokalotMobile)' != 'true'" Include="Whisper.net.Runtime" Version="1.9.1" />
     <!-- Opus decoding (WhatsApp voice messages) for the on-device model, on every OS. -->
     <PackageReference Include="Concentus" Version="2.2.2" />
     <PackageReference Include="Concentus.Oggfile" Version="1.0.7" />

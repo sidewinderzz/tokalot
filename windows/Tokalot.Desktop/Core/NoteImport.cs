@@ -547,10 +547,10 @@ public static class NoteImport
     public static List<string> Order(Settings s, string? via)
     {
         var first = First(s, via);
-        if (first == "LOCAL") return new() { "LOCAL" };
+        if (first == "LOCAL") return ModelManager.Supported ? new() { "LOCAL" } : new();
         var cloud = new[] { first, "GROQ", "OPENAI" }.Distinct()
             .Where(id => !(first != "GROQ" && id == "GROQ") && s.Key(Catalog.SttById(id).Service).Length > 0).ToList();
-        if (cloud.Count == 0) cloud.Add("LOCAL");
+        if (cloud.Count == 0 && ModelManager.Supported) cloud.Add("LOCAL");
         return cloud;
     }
 
@@ -586,7 +586,7 @@ public static class NoteImport
         var order = choices.Select(id => (Catalog.SttById(id), id == "GROQ" ? groqModel : "whisper-1")).ToList();
         if (order.Count == 0)
             throw new IOException(s.ImportStt is "OPENAI" ? "Add a key for OpenAI in Settings, or pick another service for voice notes and chats"
-                : "Add a Groq key in Settings to transcribe recordings");
+                : "Choose Groq for voice notes and chats and add its key in Settings to transcribe recordings");
         var bytes = await File.ReadAllBytesAsync(file);
         Exception? last = null;
         HttpFail? limit = null;

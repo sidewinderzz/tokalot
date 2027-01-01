@@ -153,6 +153,14 @@ A port of the Windows app, for X11 and Wayland desktops on 64-bit Intel/AMD and 
 > [!WARNING]
 > The Linux build has only been run under WSL so far, not on a real Linux desktop. Recording, pasting, the tray icon and the on-screen indicator may need fixes on your setup. If you try it, please open an issue with your distro, desktop and the output of `Tokalot --diagnose`.
 
+### Linux mobile
+
+The ARM64 mobile bundle includes the Linux dictation app and an optional
+Wayland touch keyboard. Swipe and English autocorrect run on the device.
+Autocorrect reads the active field's surrounding text on Wayland so it can fix
+a word at Space. The Mic key uses the Linux app's existing dictation settings
+and privacy controls. See [Linux mobile setup](linux/mobile/README.md).
+
 ### Mac (experimental)
 
 A port of the Linux app for Macs with Apple silicon (M1 or newer) on macOS 15 or newer: hold **Ctrl+Cmd** and talk. Download the newest `Tokalot-mac-arm64` zip from [Releases](https://github.com/sidewinderzz/tokalot/releases) (tagged `mac-v…`, marked pre-release), move Tokalot.app to Applications and follow [mac/README.md](mac/README.md). The app isn't signed by Apple yet, so the first start needs **System Settings › Privacy & Security › Open Anyway**, and it asks for three permissions (Input Monitoring, Accessibility, Microphone), which the app shows you with a button to each.
@@ -183,6 +191,7 @@ Tokalot is free. You pay your AI providers directly, at their rates:
 
 ## Privacy
 
+- **Linux mobile keyboard:** Wayland surrounding text is held in memory to correct the word before the cursor. It is never saved or sent. The mobile build uses cloud speech recognition with your API key. Swipe and autocorrect stay on the device.
 - **Android:** the accessibility permission is used only to notice when the keyboard is open on a text box, to know which app you're in, and to put your words into that text box. Tokalot doesn't read your messages, and it skips password fields. If you turn on the keyboard's optional "Codes from texts", Android lets it see new notifications only to spot a sign-in code; the code stays in memory for a few minutes on the phone and is never saved or sent. "Paste new screenshots" uses photo access only to show your newest screenshot on the keyboard's bar.
 - **Windows:** the Ctrl+Win listener only watches for that shortcut; it never records your typing. API keys are encrypted with your Windows account. Dictated text is kept out of Windows clipboard history, and whatever you had copied before is put back after the paste.
 - **Android keyboard:** Tokalot Keyboard keeps what it learns from your typing (which words you use, and what follows what) on the phone only, never in sync or backups, and learns nothing in password fields or incognito tabs. Its clipboard list stays on the phone too, keeps unpinned items for an hour, and skips anything copied from a password box or marked private. Typed text only leaves the phone when you tap ✨ to fix it, and then only to your cleanup service. A word it learns goes into your dictionary, which syncs like any other dictionary word. GIFs and stickers are off until you turn them on; then what you search there, and which ones you send, go to [KLIPY](https://klipy.com) with a random ID made for that phone.

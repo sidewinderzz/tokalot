@@ -197,11 +197,26 @@ public sealed class Recorder : IDisposable
     {
         try
         {
-            var psi = new ProcessStartInfo(path) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+            var setpriv = OperatingSystem.IsLinux() ? Sh.Which("setpriv") : null;
+            var psi = new ProcessStartInfo(setpriv ?? path) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+            if (setpriv != null)
+            {
+                psi.ArgumentList.Add("--pdeathsig");
+                psi.ArgumentList.Add("TERM");
+                psi.ArgumentList.Add(path);
+            }
             foreach (var a in args) psi.ArgumentList.Add(a);
-            var p = Process.Start(psi);
-            if (p != null) _ = p.StandardError.ReadToEndAsync();
-            return p;
+            Process? Start()
+            {
+                var p = Process.Start(psi);
+                if (p != null) _ = p.StandardError.ReadToEndAsync();
+                return p;
+            }
+            // PR_SET_PDEATHSIG fires when the spawning OS thread exits. Spawn from the UI thread
+            // so a threadpool worker retiring cannot kill the recorder mid-dictation.
+            if (setpriv != null && Avalonia.Application.Current != null && !Avalonia.Threading.Dispatcher.UIThread.CheckAccess())
+                return Avalonia.Threading.Dispatcher.UIThread.Invoke(Start);
+            return Start();
         }
         catch { return null; }
     }

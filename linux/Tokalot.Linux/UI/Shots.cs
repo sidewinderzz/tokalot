@@ -26,6 +26,23 @@ internal static class Shots
     {
         Directory.CreateDirectory(dir);
         Seed();
+        // TOKALOT_COMPACT=1: only the phone-sized layout, on a 1080 x 2400 screen.
+        if (Environment.GetEnvironmentVariable("TOKALOT_COMPACT") == "1")
+        {
+            foreach (var theme in new[] { "light", "dark" })
+            {
+                Apply(theme);
+                foreach (var (name, page) in new[] { ("home", MainWindow.Page.Home), ("dictionary", MainWindow.Page.Dictionary), ("style", MainWindow.Page.Style), ("snippets", MainWindow.Page.Snippets), ("settings", MainWindow.Page.Settings), ("stats", MainWindow.Page.Stats) })
+                {
+                    var w = new MainWindow { Width = 1080, Height = 2400, WindowStartupLocation = WindowStartupLocation.Manual };
+                    w.Show(); Pump(w); w.Go(page); Pump(w); w.Render(); Pump(w);
+                    Save(w, Path.Combine(dir, $"phone-{theme}-{name}.png"));
+                    w.Close();
+                    Dispatcher.UIThread.RunJobs();
+                }
+            }
+            return;
+        }
         foreach (var theme in new[] { "light", "dark" })
         {
             Apply(theme);
@@ -125,6 +142,15 @@ internal static class Shots
         Check("10e dictionary echoed on silence dropped", TextTools.IsEcho("Thank you. Thank you. Hó, Tokalot, qz4417.", echoWords, false));
         Check("10f dictionary word said kept", !TextTools.IsEcho("Tokalot is working.", echoWords, false));
         Check("10c other words kept", CloudStt.Text("{\"text\":\"Call me\",\"segments\":[{\"no_speech_prob\":0.9}]}") == "Call me");
+        static Controller.Act A(string command, Controller.State s, bool handsFree = false, bool byCommand = true) => Controller.ActFor(command, s, handsFree, byCommand);
+        Check("14a commands: press and release hold to talk", A("press", Controller.State.Idle) == Controller.Act.Hold && A("release", Controller.State.Recording) == Controller.Act.LetGo && A("release", Controller.State.Starting) == Controller.Act.LetGo);
+        Check("14b commands: a press finishes hands-free, or a hold whose release was lost",
+            A("press", Controller.State.Recording, handsFree: true) == Controller.Act.Finish && A("press", Controller.State.Recording) == Controller.Act.Finish);
+        Check("14c commands: press and release leave a held shortcut alone",
+            A("press", Controller.State.Recording, byCommand: false) == Controller.Act.None && A("release", Controller.State.Recording, byCommand: false) == Controller.Act.None);
+        Check("14d commands: toggle starts and finishes, and never stops a transcription",
+            A("toggle", Controller.State.Idle) == Controller.Act.HandsFree && A("toggle", Controller.State.Starting) == Controller.Act.Cancel && A("toggle", Controller.State.Recording) == Controller.Act.Finish && A("toggle", Controller.State.Processing) == Controller.Act.None);
+        Check("14e commands: cancel works at every step but idle", A("cancel", Controller.State.Idle) == Controller.Act.None && A("cancel", Controller.State.Processing) == Controller.Act.Cancel);
         File.WriteAllLines(Path.Combine(dir, "sync-checks.txt"), lines);
     }
 

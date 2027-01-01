@@ -156,6 +156,8 @@ public sealed class Dictation : IDisposable
         }
         if (raw == null)
         {
+            if (!ModelManager.Supported)
+                throw new InvalidOperationException(warnings.FirstOrDefault() ?? "Choose Groq and add its API key in Settings › Speech & AI.");
             if (!ModelManager.IsReady)
                 throw new InvalidOperationException(warnings.Count == 0
                     ? "No speech model: add a Groq key or download the offline model in Settings"
@@ -168,7 +170,7 @@ public sealed class Dictation : IDisposable
         var baseText = TextTools.StripNoise(raw);
         StageChars = baseText.Length;
         Stage = 1;
-        if (baseText.Length == 0 || (sparse && TextTools.IsPhantom(baseText)) || TextTools.IsEcho(baseText, s.Words, sparse)) return new Outcome("", warnings.FirstOrDefault(), null);
+        if (baseText.Length == 0 || TextTools.IsPunctuationOnly(baseText) || (sparse && TextTools.IsPhantom(baseText)) || TextTools.IsEcho(baseText, s.Words, sparse)) return new Outcome("", warnings.FirstOrDefault(), null);
         // Terminal commands (a setting, off by default): the dictation becomes a shell command that is pasted, never run. With the cue on,
         // only one that starts with "shell" does ("shell, show me the biggest files"), so prompts for an AI tool stay as said.
         var shell = s.ShellCommands && AppDetect.IsTerminal(app);

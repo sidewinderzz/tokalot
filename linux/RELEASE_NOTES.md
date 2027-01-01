@@ -1,5 +1,11 @@
 **Beta.** This is the first Linux build of Tokalot. It is a port of the Windows app with the same pages, settings and dictation pipeline.
 
+## New in 0.35.0
+
+- New, experimental: Tokalot for Linux phones (thanks to tester flyboy-byte). Download Tokalot-linux-mobile-arm64-0.35.0.tar.gz from this release. It has a phone build of the app that uses cloud speech only (add a Groq key), and its own touch keyboard for Wayland phones with swipe typing, autocorrect, a row of terminal keys and the mic built in. It has been tested on one phone setup (Omamobile on Hyprland); see MOBILE.md inside the download. Experimental means it may not get every new feature right away.
+- A dictation that comes back as only punctuation (a lone "." on silence) is now treated as no speech.
+- If Tokalot is force-closed while recording, the microphone is now released instead of staying in use.
+
 ## New in 0.34.0
 
 - Imports page (Settings › Imports, or the Imports button on a chat's card): every WhatsApp chat and recording you brought in, how many voice messages are done, and what's left.

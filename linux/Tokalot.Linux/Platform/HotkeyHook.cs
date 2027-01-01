@@ -53,6 +53,9 @@ public sealed class HotkeyHook : IDisposable
     /** True while Ctrl and Super are held, as last seen on the keyboards being read. */
     public static bool ComboHeld => comboHeld;
 
+    /** No keyboard is attached at all (a phone or tablet), so there is nothing to give permission to: a card asking for it can't be acted on. */
+    public bool NoKeyboard => !Installed && !PermissionDenied;
+
     /** Keyboards exist but none could be opened: the user isn't in the "input" group yet. */
     public bool PermissionDenied { get; private set; }
 

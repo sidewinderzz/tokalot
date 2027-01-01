@@ -19,7 +19,7 @@ public static class Startup
     {
         get
         {
-            if (!OperatingSystem.IsLinux() || Paths.IsTestInstance) return null;
+            if (!OperatingSystem.IsLinux() || Paths.IsTestInstance || !ModelManager.Supported) return null;
             var exe = Environment.ProcessPath;
             return exe == null || Path.GetFileNameWithoutExtension(exe) == "dotnet" ? null : exe;
         }

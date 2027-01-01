@@ -65,6 +65,27 @@ jobs:
       - name: Package
         run: tar -czf "Tokalot-${{ matrix.rid }}-$VERSION.tar.gz" -C publish Tokalot
 
+      - name: Build mobile bundle
+        if: matrix.rid == 'linux-arm64'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libgtk-layer-shell-dev libwayland-dev libxkbcommon-dev zlib1g-dev
+          make -C linux/mobile
+          dotnet publish linux/Tokalot.Linux -c Release -r linux-arm64 --self-contained -p:TokalotMobile=true -o publish/mobile-app
+          linux/mobile/package publish/mobile-app linux/mobile/build/tokalot-keyboard publish/mobile/Tokalot
+          TOKALOT_DATA="$RUNNER_TEMP/tokalot-mobile-data" publish/mobile/Tokalot/tokalot-mobile --diagnose
+          publish/mobile/Tokalot/tokalot-mobile --screenshots "$RUNNER_TEMP/tokalot-mobile-shots"
+          test -s "$RUNNER_TEMP/tokalot-mobile-shots/phone-light-settings.png"
+          tar -czf "Tokalot-linux-mobile-arm64-$VERSION.tar.gz" -C publish/mobile Tokalot
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.rid == 'linux-arm64'
+        with:
+          name: Tokalot-linux-mobile-arm64
+          path: Tokalot-linux-mobile-arm64-*.tar.gz
+          retention-days: 14
+          if-no-files-found: error
+
       - uses: actions/upload-artifact@v4
         with:
           name: Tokalot-${{ matrix.rid }}
@@ -103,4 +124,4 @@ jobs:
             echo "$TAG is already released; nothing to publish."
             exit 0
           fi
-          gh release create "$TAG" "Tokalot-linux-x64-$VERSION.tar.gz" "Tokalot-linux-arm64-$VERSION.tar.gz" --target "$GITHUB_SHA" --prerelease --latest=false             --title "Tokalot for Linux $VERSION (beta)" --notes-file linux/RELEASE_NOTES.md
+          gh release create "$TAG" "Tokalot-linux-x64-$VERSION.tar.gz" "Tokalot-linux-arm64-$VERSION.tar.gz" "Tokalot-linux-mobile-arm64-$VERSION.tar.gz" --target "$GITHUB_SHA" --prerelease --latest=false             --title "Tokalot for Linux $VERSION (beta)" --notes-file linux/RELEASE_NOTES.md
