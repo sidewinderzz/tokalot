@@ -195,7 +195,7 @@ class Dictation(context: Context) {
             } catch (t: Throwable) {
                 failure = t.message ?: "Transcription failed"
                 // Setup problems (no model, no key) are told to the user, not reported.
-                val setup = t is IllegalStateException && (t.message.orEmpty().startsWith("No speech model") || "isn't downloaded" in t.message.orEmpty())
+                val setup = t is IllegalStateException && (t.message.orEmpty().startsWith("No speech model") || "isn't downloaded" in t.message.orEmpty() || "is turned off" in t.message.orEmpty())
                 if (!setup && job.halted == null) Reports.dictationFailed("dictation", null, t, audioMs)
             }
             // A cancel or timeout wins, unless the transcript was already saved when it came.
@@ -255,8 +255,9 @@ class Dictation(context: Context) {
         // 1. Speech to text: the pieces sent while talking, if there are any; otherwise the chosen cloud
         // provider, then any other cloud provider with a key, then on-device.
         // Asked for on-device (or, in weak-signal mode, the link looks too poor to wait on): straight to the phone.
-        val weak = prefs.weakSignal && ModelManager.isReady(app)
-        val skipCloud = ModelManager.isReady(app) && sttOrder(prefs).isNotEmpty() && (job.onDevice || (weak && poorLink()))
+        val localReady = ModelManager.forDictation(app)
+        val weak = prefs.weakSignal && localReady
+        val skipCloud = localReady && sttOrder(prefs).isNotEmpty() && (job.onDevice || (weak && poorLink()))
         var raw: String? = null
         val live = job.live
         if (skipCloud) live?.cancel()
@@ -313,13 +314,14 @@ class Dictation(context: Context) {
                 else if (warnings.isEmpty()) warnings += TextTools.sttTrouble(c.label, e.message)
                 // No answer at all (rather than an error from the service): the connection is the problem, and the
                 // next provider would only wait out the same timeout. Use the phone's own model if it's there.
-                if (e !is HttpException && ModelManager.isReady(app)) { offline = true; break }
+                if (e !is HttpException && localReady) { offline = true; break }
             }
         }
         if (raw == null) {
-            if (!ModelManager.isReady(app)) {
+            if (!localReady) {
                 throw IllegalStateException(
-                    if (warnings.isEmpty()) "No speech model: add a Groq key or download the on-device model"
+                    if (!prefs.onDeviceAllowed) (warnings.firstOrNull() ?: "No speech model: add a Groq key") + ". The on-device model is turned off"
+                    else if (warnings.isEmpty()) "No speech model: add a Groq key or download the on-device model"
                     else warnings.first() + ", but the on-device model isn't downloaded"
                 )
             }

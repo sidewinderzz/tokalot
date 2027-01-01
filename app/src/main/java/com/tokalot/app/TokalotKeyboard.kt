@@ -687,6 +687,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
+        clipAfterStop = false
         session++
         boxOpen = true
         fixes.clear()
@@ -1088,6 +1089,8 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         autoSpaced = swapped
         dotMoved = if (swapped && s == ".") (if (typedSpace) " ." else ".") else null
         phantomSpace = owed
+        // The bar's Undo for a word just fixed matters more than a paste.
+        clipAfterStop = (s == "." || s == ",") && offer == null
         updateShift()
         showStrip()
         lookBack()
@@ -1175,6 +1178,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
 
     private fun delete() {
         dotMoved = null
+        clipAfterStop = false
         val ic = currentInputConnection ?: return
         main.removeCallbacks(proofTick)
         backGen++ // a look back still running is for text that is changing
@@ -2041,6 +2045,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
 
     /** Puts [text] at the left of the bar for [OFFER_MS], whatever is typed meanwhile; a tap runs [action]. */
     private fun offer(text: String, action: () -> Unit) {
+        clipAfterStop = false
         offer = Offer(text, action)
         main.removeCallbacks(offerEnd)
         main.postDelayed(offerEnd, OFFER_MS)
@@ -2342,6 +2347,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         if (k.deleteHeld) { bar(emptyList(), -1); return }
         // Things to paste go on the bar until used or typing starts: a code that just came in a text, a new
         // screenshot or copied picture, and something just copied.
+        if (word.isNotEmpty()) clipAfterStop = false
         val paste = if (word.isEmpty() && !password) pasteChips() else emptyList()
         if (paste.isNotEmpty()) {
             k.chips = true
@@ -2828,12 +2834,22 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         if (code != null) out += "Code $code" to { dismissedCode = code; currentInputConnection?.commitText(code, 1); Unit }
         val pic = image?.takeIf { it.uri != dismissedImage && now - it.time in 0..IMAGE_FRESH_MS }
         if (pic != null) out += KeyboardView.IMAGE_CHIP to { dismissedImage = pic.uri; pastePicture(pic) }
-        val copied = lastCopy?.takeIf { p -> prefs.kbClipSuggest && p.text != dismissedClip && now - p.time in 0..ClipHistory.FRESH_MS }
-        if (copied != null) for (t in ClipHistory.smart(copied.text)) out += t to { dismissedClip = copied.text; currentInputConnection?.commitText(t, 1); Unit }
+        val copied = lastCopy?.takeIf { p ->
+            prefs.kbClipSuggest && ClipHistory.offered(now - p.time, p.text == dismissedClip, p.text == usedClip, clipAfterStop)
+        }
+        if (copied != null) for (t in ClipHistory.smart(copied.text)) out += t to {
+            val ic = currentInputConnection
+            // Straight after "word," the paste gets the space it needs.
+            val stop = clipAfterStop && ic?.getTextBeforeCursor(1, 0)?.lastOrNull().let { it == '.' || it == ',' }
+            usedClip = copied.text
+            ic?.commitText(if (stop) " $t" else t, 1)
+            Unit
+        }
         return out.take(3)
     }
 
     private fun dismissChips() {
+        clipAfterStop = false
         dismissedClip = lastCopy?.text
         dismissedCode = CodeListener.code
         dismissedImage = image?.uri
@@ -2984,8 +3000,12 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
     private lateinit var clips: ClipHistory
     /** The last thing copied (kept even with the clipboard list off, for the bar). */
     private var lastCopy: ClipHistory.Item? = null
-    /** The copied thing the bar no longer offers: it was pasted, or typing started. */
+    /** The copied thing typing went on past: the bar offers it again only after a full stop or comma. */
     private var dismissedClip: String? = null
+    /** The copied thing that was pasted or removed: not offered again. */
+    private var usedClip: String? = null
+    /** A full stop or comma was the last thing typed (see [ClipHistory.offered]). */
+    private var clipAfterStop = false
     private var clipOpen = false
 
     private val clipListener = ClipboardManager.OnPrimaryClipChangedListener { main.post { captureClip() } }
@@ -3020,6 +3040,8 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
             return
         }
         lastCopy = ClipHistory.Item(text, time, false)
+        // The same thing copied again is a new copy: offered again.
+        if (d?.timestamp ?: 0L > 0L) { if (dismissedClip == text) dismissedClip = null; if (usedClip == text) usedClip = null }
         if (p.kbClipboard && clips.add(text, time)) saveClips()
         if (shown && !busy() && notice == null) showStrip()
     }
@@ -3056,7 +3078,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         val ic = currentInputConnection ?: return
         if (phantomSpace) ic.commitText(" ", 1)
         phantomSpace = false; autoSpaced = false; lastCorrection = null
-        dismissedClip = text
+        usedClip = text
         ic.commitText(text, 1)
         closeClipboard()
     }
@@ -3069,14 +3091,14 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
 
     override fun onClipDelete(text: String) {
         clips.remove(text)
-        if (lastCopy?.text == text) dismissedClip = text
+        if (lastCopy?.text == text) usedClip = text
         saveClips()
         clipPanel?.show(clips.items.toList(), prefs.kbClipboard)
     }
 
     override fun onClipClear() {
         clips.clear()
-        lastCopy?.let { dismissedClip = it.text }
+        lastCopy?.let { usedClip = it.text }
         saveClips()
         clipPanel?.show(clips.items.toList(), prefs.kbClipboard)
     }
@@ -3504,7 +3526,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         val k = kv ?: return
         val p = Prefs(this)
         val micOk = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        if (!micOk || !(p.cloudSttReady || ModelManager.isReady(this))) {
+        if (!micOk || !(p.cloudSttReady || ModelManager.forDictation(this))) {
             notice("Finish setting up Tokalot to use the mic · open", 5000) { openApp(settings = false) }
             return
         }

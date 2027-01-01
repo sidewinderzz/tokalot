@@ -1574,6 +1574,14 @@ class SettingsScreen(private val a: MainActivity) {
             prefs.liveStt = it
         })
         sp.addView(divider())
+        sp.addView(switchRow("Use the on-device model", "Off: never, not even as a fallback", prefs.onDeviceAllowed,
+            "When your speech services fail or hit a limit, the dictation is transcribed on the phone, which is less accurate.\n\nOff: the dictation fails instead, and its recording is kept in History to try again. Weak-signal mode and sliding the button sideways won't use the phone either. Voice notes and chats you import have their own setting below.") {
+            if (!it && prefs.stt == SttChoice.LOCAL)
+                android.widget.Toast.makeText(this, "On-device is your speech service. Pick a cloud one first.", android.widget.Toast.LENGTH_LONG).show()
+            else prefs.onDeviceAllowed = it
+            render()
+        })
+        sp.addView(divider())
         sp.addView(switchRow("Prefer on-device in weak signal", "Skip the cloud when the signal is bad", prefs.weakSignal,
             "Skips the cloud when there's no connection, or the speech service was slow to answer while you talked, and gives the cloud only a few seconds before switching to the phone. Needs an on-device model.\n\nAny time: while recording, slide the floating button sideways to do that dictation on the phone.") {
             prefs.weakSignal = it
@@ -1638,12 +1646,13 @@ class SettingsScreen(private val a: MainActivity) {
             }.apply { ((this as LinearLayout).getChildAt(1) as LinearLayout).addView(status) })
         }
         col.addView(om)
-        val others = LocalModel.values().filter { it != prefs.localModel && it != downloading && ModelManager.isDownloaded(this, it) }
-        if (others.isNotEmpty()) {
-            val mb = others.sumOf { it.size } / 1_000_000
-            col.addView(row(pill("Remove the others ($mb MB)") {
-                confirm("Delete ${others.joinToString(" and ") { it.label }} from this phone? You can download them again any time.", "Delete") {
-                    others.forEach { ModelManager.delete(this, it) }
+        // Every downloaded model can be deleted here, the chosen one too.
+        LocalModel.values().filter { it != downloading && ModelManager.isDownloaded(this, it) }.forEach { m ->
+            col.addView(row(pill("Delete ${m.label}") {
+                val last = LocalModel.values().none { it != m && ModelManager.isDownloaded(this, it) }
+                val then = if (!last) "" else if (prefs.stt == SttChoice.LOCAL) " Dictation won't work until you download one or pick a cloud service." else " Dictation will then need a cloud service."
+                confirm("Delete ${m.label} from this phone?$then You can download it again any time.", "Delete") {
+                    ModelManager.delete(this, m)
                     render()
                 }
             }), lp().margins(this, t = 8, l = 4))

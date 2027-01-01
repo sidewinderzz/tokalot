@@ -941,6 +941,15 @@ class Prefs(ctx: Context) {
         set(v) = sp.edit().putString("local_model", v.id).apply()
 
     /**
+     * Whether dictation may use the on-device model at all. Off: never, not even as a fallback, so a dictation the cloud
+     * can't do fails and its recording is kept to try again. Picking On-device as the speech service counts as on.
+     * Not synced: whether the model is worth using depends on the phone.
+     */
+    var onDeviceAllowed: Boolean
+        get() = stt == SttChoice.LOCAL || sp.safeBoolean("on_device_allowed", true)
+        set(v) = sp.edit().putBoolean("on_device_allowed", v).apply()
+
+    /**
      * Weak signal: go straight to the on-device model when there's no connection or the service was slow to
      * answer while the user talked, and give the cloud only a few seconds before switching to it.
      */

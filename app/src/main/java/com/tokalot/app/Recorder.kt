@@ -74,7 +74,9 @@ class Recorder {
         // A headset is reached through the "call" input, pointed at it.
         val viaHeadset = headset?.let { h -> open(MediaRecorder.AudioSource.VOICE_COMMUNICATION)?.also { it.preferredDevice = h } }
         if (headset != null && viaHeadset == null) closed()
-        val rec = viaHeadset ?: open(MediaRecorder.AudioSource.MIC) ?: run { closed(); return false }
+        // Android's input meant for speech recognition: no gain control or effects meant for calls or video, which
+        // recognizers hear worse. The plain mic where a phone won't open it.
+        val rec = viaHeadset ?: open(MediaRecorder.AudioSource.VOICE_RECOGNITION) ?: open(MediaRecorder.AudioSource.MIC) ?: run { closed(); return false }
         chunks.clear()
         total = 0
         lastVoiceAt = System.currentTimeMillis()

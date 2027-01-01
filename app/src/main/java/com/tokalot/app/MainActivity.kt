@@ -920,7 +920,7 @@ class MainActivity : Activity() {
      */
     fun setupSteps(): List<Boolean> = listOfNotNull(
         micGranted(),
-        prefs.cloudSttReady || ModelManager.isReady(this),
+        prefs.cloudSttReady || ModelManager.forDictation(this),
         when (useMode()) {
             UseMode.FLOATING -> serviceEnabled()
             UseMode.KEYBOARD -> TokalotKeyboard.isEnabled(this)

@@ -55,7 +55,7 @@ object AppMic {
         val p = Prefs(ctx)
         return when {
             ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED -> "Allow the microphone first (Settings › Setup)"
-            !(p.cloudSttReady || ModelManager.isReady(ctx)) -> "Add a speech key or download the on-device model first (Settings › Setup)"
+            !(p.cloudSttReady || ModelManager.forDictation(ctx)) -> "Add a speech key or download the on-device model first (Settings › Setup)"
             else -> null
         }
     }
