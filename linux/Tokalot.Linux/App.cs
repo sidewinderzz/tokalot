@@ -174,9 +174,16 @@ public sealed partial class App : Application
         using var socket = c;
         using var signal = new AutoResetEvent(false);
         var queue = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        string? pendingLevel = null;
         void Enqueue(string line)
         {
-            queue.Enqueue(line);
+            if (line.StartsWith("listening "))
+                Interlocked.Exchange(ref pendingLevel, line);
+            else
+            {
+                Interlocked.Exchange(ref pendingLevel, null);
+                queue.Enqueue(line);
+            }
             try { signal.Set(); } catch { }
         }
         var ctrl = Controller;
@@ -189,9 +196,9 @@ public sealed partial class App : Application
             while (true)
             {
                 while (queue.TryDequeue(out var line))
-                {
                     socket.Send(Encoding.UTF8.GetBytes(line + "\n"));
-                }
+                if (Interlocked.Exchange(ref pendingLevel, null) is { } levelLine)
+                    socket.Send(Encoding.UTF8.GetBytes(levelLine + "\n"));
                 // Wake periodically so a dead peer without pending lines is cleaned up.
                 if (!signal.WaitOne(5000) && socket.Poll(0, SelectMode.SelectRead) && socket.Available == 0)
                     return;
