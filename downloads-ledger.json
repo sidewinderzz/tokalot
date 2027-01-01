@@ -4111,7 +4111,7 @@
    "release": "desktop"
   },
   "914294724": {
-   "count": 273,
+   "count": 277,
    "name": "releases.win.json",
    "release": "desktop"
   },
@@ -4166,6 +4166,6 @@
    "release": "linux-v0.35.0"
   }
  },
- "total": 3210,
- "updated": "2026-12-31T18:47:04Z"
+ "total": 3214,
+ "updated": "2027-01-01T00:36:58Z"
 }
