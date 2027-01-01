@@ -77,7 +77,14 @@ public sealed partial class MainWindow : Window
     /** The strip at the top you drag the window by; the minimize and close buttons sit in its right end. */
     private const double CaptionHeight = 32;
     /** Sizes were carried over from the phone app and read large on a monitor, so the whole window is drawn a bit smaller. */
-    private const double UiScale = 0.9;
+    private static double UiScale = 0.9;
+    /**
+     * A phone-sized window: one column, the pages' tabs along the bottom, no window buttons, drawn at the phone's own scale so text
+     * matches the rest of the screen. On when TOKALOT_COMPACT=1, or (unless it is 0) on a tall screen with no keyboard attached.
+     */
+    private static bool Compact;
+    private const double CompactWidth = 360; // logical px, like an Android phone
+    private readonly Grid tabBar = new() { Background = C.Card };
 
     public MainWindow()
     {
@@ -85,8 +92,16 @@ public sealed partial class MainWindow : Window
         // Never open larger than the screen: the title strip with Close must stay reachable.
         var area = new Size(double.PositiveInfinity, double.PositiveInfinity);
         try { if (Screens.Primary is { } sc) area = new Size(sc.WorkingArea.Width / sc.Scaling, sc.WorkingArea.Height / sc.Scaling); } catch { }
-        Width = Math.Min(1040, area.Width); Height = Math.Min(760, area.Height);
-        MinWidth = Math.Min(760, Width); MinHeight = Math.Min(520, Height);
+        var forced = Environment.GetEnvironmentVariable("TOKALOT_COMPACT");
+        Compact = !OperatingSystem.IsMacOS() && (forced == "1" || (forced != "0" && !ModelManager.Supported) || (forced != "0" && area.Height >= area.Width * 1.3 && (App.Current.Controller?.NoKeyboard ?? false)));
+        if (Compact && double.IsInfinity(area.Width)) area = new Size(1080, 2400); // headless screenshots: a 1080 x 2400 phone
+        UiScale = Compact ? Math.Clamp(area.Width / CompactWidth, 1, 4) : 0.9;
+        if (Compact) { Width = area.Width; Height = area.Height; MinWidth = 0; MinHeight = 0; }
+        else
+        {
+            Width = Math.Min(1040, area.Width); Height = Math.Min(760, area.Height);
+            MinWidth = Math.Min(760, Width); MinHeight = Math.Min(520, Height);
+        }
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Background = C.Bg;
         FontFamily = C.Sans;
@@ -163,10 +178,20 @@ public sealed partial class MainWindow : Window
 
         // Sidebar | content
         var root = new Grid { Background = C.Bg };
-        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(232) });
-        root.ColumnDefinitions.Add(new ColumnDefinition());
-        root.Children.Add(Sidebar());
-        var contentGrid = new Grid { Margin = new Thickness(0, CaptionHeight, 0, 0) };
+        if (Compact)
+        {
+            root.RowDefinitions.Add(new RowDefinition());
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            Grid.SetRow(tabBar, 1);
+            root.Children.Add(tabBar);
+        }
+        else
+        {
+            root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(232) });
+            root.ColumnDefinitions.Add(new ColumnDefinition());
+            root.Children.Add(Sidebar());
+        }
+        var contentGrid = new Grid { Margin = new Thickness(0, Compact ? 0 : CaptionHeight, 0, 0) };
         contentGrid.RowDefinitions.Add(new RowDefinition());
         contentGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         contentGrid.Children.Add(scroller);
@@ -175,12 +200,15 @@ public sealed partial class MainWindow : Window
         contentGrid.Children.Add(followChip);
         contentGrid.Children.Add(undoBar);
         contentGrid.Children.Add(toast);
-        Grid.SetColumn(contentGrid, 1);
+        if (!Compact) Grid.SetColumn(contentGrid, 1);
         root.Children.Add(contentGrid);
-        var strip = DragStrip();
-        Grid.SetColumnSpan(strip, 2);
-        root.Children.Add(strip);
-        if (!OperatingSystem.IsMacOS())
+        if (!Compact)
+        {
+            var strip = DragStrip();
+            Grid.SetColumnSpan(strip, 2);
+            root.Children.Add(strip);
+        }
+        if (!OperatingSystem.IsMacOS() && !Compact)
         {
             var caption = CaptionButtons();
             Grid.SetColumn(caption, 1);
@@ -191,7 +219,7 @@ public sealed partial class MainWindow : Window
         var frame = new Grid();
         frame.Children.Add(new LayoutTransformControl { LayoutTransform = new ScaleTransform(UiScale, UiScale), Child = root });
         frame.Children.Add(new Border { BorderBrush = C.Line, BorderThickness = new Thickness(1), IsHitTestVisible = false });
-        if (!OperatingSystem.IsMacOS())
+        if (!OperatingSystem.IsMacOS() && !Compact)
             foreach (var g in ResizeGrips()) { grips.Add(g); frame.Children.Add(g); }
         Content = frame;
 
@@ -226,7 +254,7 @@ public sealed partial class MainWindow : Window
         });
         Sync.Finished += onSync;
         Closed += (_, _) => Sync.Finished -= onSync;
-        onNoteImport = () => Dispatcher.UIThread.Post(() => { if (CurrentPage is Page.Notes or Page.Home) Render(); });
+        onNoteImport = () => Dispatcher.UIThread.Post(() => { if (CurrentPage is Page.Notes or Page.Home || (CurrentPage == Page.Settings && settingsPage == ImportsPage)) Render(); });
         NoteImport.Changed += onNoteImport;
         Closed += (_, _) => NoteImport.Changed -= onNoteImport;
         // Seen before the focused control gets the key (WPF's PreviewKeyDown).
@@ -395,7 +423,7 @@ public sealed partial class MainWindow : Window
             Ui.Text("Tap once for hands-free. Esc cancels.", 12.5, C.Sub)), 16);
         hint.Margin = new Thickness(14, 0, 14, 18);
         hint.VerticalAlignment = VerticalAlignment.Bottom;
-        if (S.HideShortcutTip) hint.IsVisible = false;
+        if (S.HideShortcutTip || (App.Current.Controller?.NoKeyboard ?? false)) hint.IsVisible = false; // no keyboard, no shortcut to teach
         dismiss.OnEnter(() => dismiss.Background = C.Hover);
         dismiss.OnLeave(() => dismiss.Background = Brushes.Transparent);
         void HideTip() { S.HideShortcutTip = true; S.Save(); hint.IsVisible = false; }
@@ -427,11 +455,28 @@ public sealed partial class MainWindow : Window
     {
         nav.Children.Clear();
         navBottom.Children.Clear();
+        tabBar.Children.Clear();
+        tabBar.ColumnDefinitions.Clear();
         static bool IsWords(Page p) => p is Page.Dictionary or Page.Style or Page.Snippets;
         void Item(Page p, string icon, string label, bool bottom = false)
         {
             var active = p == CurrentPage || (p == Page.Home && CurrentPage == Page.Stats) // word stats open from Home
                 || (IsWords(p) && IsWords(CurrentPage));
+            if (Compact)
+            {
+                // A tab along the bottom: the icon over its label, a thumb tall.
+                var tab = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
+                tab.Children.Add(new Border { Child = Icons.Get(icon, 24, C.Text), HorizontalAlignment = HorizontalAlignment.Center });
+                var name = Ui.Text(label, 12, C.Text, bold: active);
+                name.HorizontalAlignment = HorizontalAlignment.Center;
+                tab.Children.Add(name);
+                var t = new Border { Child = tab, CornerRadius = new CornerRadius(16), Padding = new Thickness(0, 9, 0, 8), Margin = new Thickness(4, 6, 4, 8), Background = active ? C.NavActive : Brushes.Transparent, MinHeight = 56 };
+                t.OnClick(() => Go(p));
+                tabBar.ColumnDefinitions.Add(new ColumnDefinition());
+                Grid.SetColumn(t, tabBar.Children.Count);
+                tabBar.Children.Add(Ui.Keys(t, () => Go(p), label));
+                return;
+            }
             var row = Ui.Row(
                 Spaced(Icons.Get(icon, 22, C.Text), 0, 0, 12, 0),
                 Ui.Text(label, 15, C.Text, bold: active));
@@ -450,7 +495,7 @@ public sealed partial class MainWindow : Window
         Item(Page.Home, "home", "Home");
         if (S.NotesBeta) Item(Page.Notes, "notes", "Notes");
         Item(wordsPage, "book", "Words");
-        Item(Page.Settings, "settings", "Settings", bottom: true);
+        Item(Page.Settings, "settings", "Settings", bottom: !Compact);
     }
 
     /** The chips at the top of Words: Dictionary, Snippets and Style, the three things that shape how Tokalot writes. */
@@ -488,7 +533,7 @@ public sealed partial class MainWindow : Window
         if (CurrentPage == Page.Notes && !S.NotesBeta) CurrentPage = Page.Home; // voice notes were switched off (or restored away)
         playerHost.IsVisible = false; // the note page puts it back
         var welcome = WelcomeDue();
-        var col = new StackPanel { MaxWidth = !welcome && CurrentPage == Page.Settings ? 1100 : 760, Margin = new Thickness(36, 10, 36, 48) };
+        var col = new StackPanel { MaxWidth = !welcome && CurrentPage == Page.Settings ? 1100 : 760, Margin = Compact ? new Thickness(14, 10, 14, 24) : new Thickness(36, 10, 36, 48) };
         if (welcome) BuildWelcome(col);
         else switch (CurrentPage)
         {
@@ -519,8 +564,8 @@ public sealed partial class MainWindow : Window
     /** Screenshot mode sets the width here. */
     internal double? ForcedWidth { get; set; }
     private double WindowWidth => Bounds.Width > 0 ? Bounds.Width : Width;
-    private double ContentWidth => Math.Max(0, (ForcedWidth ?? WindowWidth / UiScale) - 232 - 72 - 20);
-    private bool IsWide => ContentWidth >= WideAt;
+    private double ContentWidth => Math.Max(0, (ForcedWidth ?? WindowWidth / UiScale) - (Compact ? 28 : 232 + 72 + 20));
+    private bool IsWide => !Compact && ContentWidth >= WideAt;
 
     private static StackPanel StripMarkers(StackPanel col)
     {
@@ -717,7 +762,7 @@ public sealed partial class MainWindow : Window
         {
             var c = Ui.Stack(
                 Ui.Heading("Finish setup", 30),
-                Spaced(Ui.Text($"Add a Groq API key (free) or download the offline model, and {Host.Shortcut} will start working in any app.", 15, C.Sub), 0, 6, 0, 14),
+                Spaced(Ui.Text(ModelManager.Supported ? $"Add a Groq API key (free) or download the offline model, and {Host.Shortcut} will start working in any app." : "Add a Groq API key (free) to use the keyboard's Mic key.", 15, C.Sub), 0, 6, 0, 14),
                 Ui.Button("Open settings", () => OpenSettingsAt(SetupPage), filled: true));
             col.Children.Add(Spaced(Ui.Card(c, 22), 0, 0, 0, 16));
         }
@@ -876,8 +921,11 @@ public sealed partial class MainWindow : Window
         if (e.Cleaned && e.Raw.Length > 0 && e.Raw != e.Text)
             actions.Add(Ui.Button("Original", () => { if (!showOriginal.Add(e.Id)) showOriginal.Remove(e.Id); FillHistory(); }, filled: showOriginal.Contains(e.Id)));
         if (open) actions.Add(Ui.Button("Less", () => { expanded.Remove(e.Id); FillHistory(); }));
-        var row = Ui.Row(actions.ToArray());
-        foreach (var a in row.Children) a.Margin = new Thickness(0, 0, 8, 0);
+        // Phone width: the buttons wrap onto a second line instead of running under the menu button.
+        Panel row;
+        if (Compact) { var wrap = new WrapPanel(); foreach (var a in actions) wrap.Children.Add(a); row = wrap; }
+        else row = Ui.Row(actions.ToArray());
+        foreach (var a in row.Children) a.Margin = Compact ? new Thickness(0, 0, 8, 8) : new Thickness(0, 0, 8, 0);
 
         var menu = Ui.Menu();
         // The button marks its click handled, so the menu has to open from the button's own action.
@@ -1169,6 +1217,92 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    /** The line under Imports on the list of Settings pages. */
+    private (string, bool) ImportsSummary()
+    {
+        var all = NoteImport.Imports();
+        var going = all.Count(i => i.VoiceState == "run" || i.Status == "pending");
+        var left = all.Count(i => (i.ChatFile != null && NoteImport.Remaining(i) > 0 && i.VoiceState != "run") || i.Status == "failed");
+        if (all.Count == 0) return ("WhatsApp chats and big recordings", false);
+        if (going > 0) return ($"{going} transcribing" + (left > 0 ? $" · {left} not finished" : ""), false);
+        return left > 0 ? ($"{left} not finished", true) : ("All transcribed", false);
+    }
+
+    /**
+     * The Imports page: one card per WhatsApp chat (and recording still being transcribed), with how far it got, what
+     * transcribes it (changeable mid-way: the next voice message uses the new pick), Pause / Resume / Finish the rest,
+     * and Open note. It redraws as voice messages come back. Same page as the Android app.
+     */
+    private void ImportsSection(StackPanel col)
+    {
+        col.Children.Add(Spaced(Ui.Text("WhatsApp chats and recordings brought into Tokalot. Pause one, switch what transcribes it, or finish the voice messages one was stopped before.", 13.5, C.Sub), 0, 0, 0, 10));
+        var all = NoteImport.Imports();
+        if (all.Count == 0)
+        {
+            col.Children.Add(Ui.Text("Nothing yet. Drop a WhatsApp chat export or a recording on Tokalot and it shows here.", 13.5, C.Sub));
+            return;
+        }
+        var openai = S.Key(Catalog.Stt.First(o => o.Id == "OPENAI").Service).Length > 0;
+        var groqKey = S.Key(Catalog.Stt.First(o => o.Id == "GROQ").Service).Length > 0;
+        foreach (var j in all)
+        {
+            var chat = j.ChatFile != null;
+            var name = j.Name.Length > 0 ? j.Name : chat ? "WhatsApp chat" : j.Title ?? "Recording";
+            var left = chat ? NoteImport.Remaining(j) : 0;
+            var failed = j.VoiceState == "failed" || j.Status == "failed";
+            var state = !chat ? (j.Status == "failed" ? "Stopped: " + (j.Error.Length > 0 ? j.Error : "unknown error") : "Transcribing…")
+                : j.VoiceState == "run" ? NoteImport.VoiceStatus(j) + (NoteImport.IsRunning(j.Id) ? "" : " · starting…")
+                : j.VoiceState == "paused" ? NoteImport.VoiceStatus(j)
+                : j.VoiceState == "failed" ? NoteImport.VoiceStatus(j) + ". Stopped: " + (j.Error.Length > 0 ? j.Error : "unknown error")
+                : j.VoiceState == "ask" ? NoteImport.VoiceStatus(j) + " · waiting for you to start it"
+                : left > 0 ? NoteImport.VoiceStatus(j) + $" · stopped, {left:N0} not transcribed"
+                : $"All {j.VoiceCount:N0} voice messages transcribed";
+            var parts = new List<Control>
+            {
+                Ui.Text(name, 15.5, bold: true),
+                Spaced(Ui.Text(state, 13.5, failed ? C.Warn : C.Sub), 0, 2, 0, 0),
+            };
+            if (chat) parts.Add(Spaced(Ui.Text($"About {NoteImport.Hours(j.VoiceSeconds)} of voice", 13, C.Sub), 0, 2, 0, 0));
+            var finished = chat && left == 0 && j.VoiceState is not ("run" or "ask");
+            if (!finished)
+            {
+                // What transcribes it. Changing it while it runs takes effect at the next voice message.
+                parts.Add(Spaced(Ui.Text("Transcribe with", 13, C.Sub, bold: true), 0, 10, 0, 4));
+                var via = (string?)j.O["voiceVia"];
+                var chips = new WrapPanel();
+                var settingsName = S.ImportStt is { Length: > 0 } pick ? Catalog.SttById(pick).Label : "Automatic";
+                foreach (var (v, label) in new (string?, string)[] { (null, $"Settings ({settingsName})"), ("GROQ", "Groq"), ("OPENAI", "OpenAI"), ("local", "This computer") }.Where(o => ModelManager.Supported || o.Item1 != "local"))
+                {
+                    var needsKey = (v == "GROQ" && !groqKey) || (v == "OPENAI" && !openai);
+                    var chip = TagChip(label, () =>
+                    {
+                        if (needsKey) { Toast($"Add a {(v == "GROQ" ? "Groq" : "OpenAI")} key in Settings › Speech & AI first"); return; }
+                        NoteImport.SetVia(S, j.Id, v);
+                        Render();
+                    }, via == v);
+                    chip.Margin = new Thickness(0, 0, 6, 6);
+                    chips.Children.Add(chip);
+                }
+                parts.Add(chips);
+            }
+            var buttons = new List<Control>();
+            void Add(string label, Action a, bool filled = false) => buttons.Add(Ui.Button(label, () => { a(); Render(); }, filled: filled));
+            if (chat)
+            {
+                if (j.VoiceState == "run") Add("Pause", () => NoteImport.PauseVoice(j.Id));
+                else if (j.VoiceState == "paused") Add("Resume", () => NoteImport.ChooseVoice(S, j.Id, true), filled: true);
+                else if (j.VoiceState == "failed") Add("Try again", () => NoteImport.ChooseVoice(S, j.Id, true), filled: true);
+                else if (j.VoiceState == "ask") Add("Start", () => NoteImport.ChooseVoice(S, j.Id, true), filled: true);
+                else if (left > 0) Add("Finish the rest", () => NoteImport.ChooseVoice(S, j.Id, true), filled: true);
+                if (left > 0 && j.VoiceState is "run" or "paused" or "failed" or "ask") Add("Leave the rest out", () => NoteImport.ChooseVoice(S, j.Id, false));
+            }
+            else if (j.Status == "failed") Add("Try again", () => _ = NoteImport.Transcribe(S, j.Id), filled: true);
+            if (Notes.Has(j.Id)) buttons.Add(Ui.Button("Open note", () => { Go(Page.Notes); OpenNote(j.Id); }));
+            if (buttons.Count > 0) parts.Add(Spaced(Wrap(buttons), 0, 10, 0, 0));
+            col.Children.Add(Spaced(Ui.Card(Ui.Stack(parts.ToArray()), 20), 0, 0, 0, 12));
+        }
+    }
+
     /**
      * WhatsApp chats whose voice messages need something: a big one (over 2 hours of audio) asks first, with what it
      * would take on the person's keys; one being transcribed shows how far it got and any pause; one that stopped says why.
@@ -1177,8 +1311,7 @@ public sealed partial class MainWindow : Window
     {
         foreach (var j in NoteImport.VoiceJobs())
         {
-            var groq = S.Key(Catalog.Stt.First(o => o.Id == "GROQ").Service).Length > 0;
-            var openai = S.Key(Catalog.Stt.First(o => o.Id == "OPENAI").Service).Length > 0;
+            var (groq, openai) = NoteImport.CloudKeys(S);
             var buttons = new List<Control>();
             void Add(string label, Action a, bool filled = false)
             {
@@ -1192,8 +1325,11 @@ public sealed partial class MainWindow : Window
             {
                 head = "Transcribe the voice messages in " + j.Name + "?";
                 body = NoteImport.Advice(S, j);
-                if (!groq && !openai) Add("Add a key", () => OpenSettingsAt(KeysPage), filled: true);
-                else Add(groq && !openai ? "Use my free key" : "Transcribe them", () => NoteImport.ChooseVoice(S, j.Id, true), filled: true);
+                // The service picked in Settings decides which way is the main (filled) button.
+                var computerFirst = S.ImportStt == "LOCAL" || (!groq && !openai);
+                if (!groq && !openai) Add("Add an OpenAI key", () => OpenSettingsAt(KeysPage));
+                else Add(groq && !openai ? "Use my free key" : "Use my key", () => NoteImport.ChooseVoice(S, j.Id, true, "cloud"), filled: !computerFirst);
+                Add("On this computer", () => NoteImport.ChooseVoice(S, j.Id, true, "local"), filled: computerFirst);
                 if (groq && !openai) Add("Add a paid key", () => OpenSettingsAt(KeysPage));
                 Add("Leave them out", () => NoteImport.ChooseVoice(S, j.Id, false));
             }
@@ -1203,19 +1339,38 @@ public sealed partial class MainWindow : Window
                 body = NoteImport.VoiceStatus(j) + ". Stopped: " + (j.Error.Length > 0 ? j.Error : "unknown error");
                 color = C.Warn;
                 Add("Try again", () => NoteImport.ChooseVoice(S, j.Id, true), filled: true);
-                Add("Leave the rest out", () => NoteImport.ChooseVoice(S, j.Id, false));
+                Add("Imports", () => OpenSettingsAt(ImportsPage));
+            }
+            else if (j.VoiceState == "paused")
+            {
+                head = j.Name;
+                body = NoteImport.VoiceStatus(j);
+                Add("Resume", () => NoteImport.ChooseVoice(S, j.Id, true), filled: true);
+                Add("Imports", () => OpenSettingsAt(ImportsPage));
             }
             else
             {
                 head = j.Name;
                 body = NoteImport.VoiceStatus(j) + (NoteImport.IsRunning(j.Id) ? "" : " · starting…");
-                Add("Stop", () => NoteImport.ChooseVoice(S, j.Id, false));
+                Add("Pause", () => NoteImport.PauseVoice(j.Id));
+                // Waiting out Groq's limit: carry on with the on-device model instead, right now.
+                if (j.WaitWhy == "limit" && j.ResumeAt is { } until && until > DateTimeOffset.Now)
+                    Add("Use this computer now", () => NoteImport.SetVia(S, j.Id, "local"), filled: true);
+                Add("Imports", () => OpenSettingsAt(ImportsPage));
             }
             col.Children.Add(Spaced(Ui.Card(Ui.Stack(
                 Ui.Text(head, 15.5, bold: true),
                 Spaced(Ui.Text(body, 13.5, color), 0, 2, 0, 10),
-                Ui.Row(buttons.ToArray())), 20), 0, 0, 0, 16));
+                Wrap(buttons)), 20), 0, 0, 0, 16));
         }
+    }
+
+    /** Buttons side by side that wrap onto a second line when the window is narrow. */
+    private static WrapPanel Wrap(List<Control> buttons)
+    {
+        var w = new WrapPanel();
+        foreach (var b in buttons) { b.Margin = new Thickness(0, 0, 8, 6); w.Children.Add(b); }
+        return w;
     }
 
     // ---------- Notes (beta) ----------
@@ -2671,7 +2826,7 @@ public sealed partial class MainWindow : Window
     // ---------- Settings ----------
 
     private const string SetupPage = "Setup", PrivacyPage = "Privacy", SpeechPage = "Speech & AI", KeysPage = "API keys",
-        NotesPage = "Notes", StoragePage = "Storage & stats";
+        NotesPage = "Notes", StoragePage = "Storage & stats", ImportsPage = "Imports";
 
     /** Pages that were folded into another; opening one opens where its settings are now. */
     private static readonly Dictionary<string, string> MovedPages = new() { [KeysPage] = SpeechPage, ["Recordings & usage"] = StoragePage };
@@ -2685,8 +2840,9 @@ public sealed partial class MainWindow : Window
     {
         (SetupPage, new[] { "Setup" }),
         (PrivacyPage, new[] { "Privacy" }),
-        (SpeechPage, new[] { "Speech to text", "Offline model", "AI cleanup", "Speed and bad signal", "API keys" }),
+        (SpeechPage, new[] { "Speech to text", "Voice notes and WhatsApp chats", "Offline model", "AI cleanup", "Speed and bad signal", "API keys" }),
         (NotesPage, new[] { "Notes" }),
+        (ImportsPage, new[] { "Imports" }),
         ("Recording", new[] { "Recording", "Microphone", "Recording indicator" }),
         ("Appearance", new[] { "Appearance" }),
         ("Sync & backup", new[] { "Sync", "Backup" }),
@@ -2700,7 +2856,7 @@ public sealed partial class MainWindow : Window
     {
         (null, new[] { SetupPage }),
         ("Dictation", new[] { SpeechPage, "Recording", "AI assistants" }),
-        ("Notes", new[] { NotesPage }),
+        ("Notes", new[] { NotesPage, ImportsPage }),
         ("App", new[] { PrivacyPage, "Appearance", "Sync & backup", StoragePage, "About" }),
     };
 
@@ -2709,6 +2865,7 @@ public sealed partial class MainWindow : Window
 
     /** The Settings page showing on the right. Null until Settings is first opened: then Setup while it isn't finished, else Privacy. */
     private string? settingsPage;
+    private bool compactSettingsDetails;
 
     /** A section's small heading. Its tag carries the title, so BuildPages can tell where each section starts. */
     private static void Section(StackPanel col, string title)
@@ -2722,6 +2879,7 @@ public sealed partial class MainWindow : Window
     internal void OpenSettingsAt(string page)
     {
         settingsPage = MovedPages.TryGetValue(page, out var moved) ? moved : page;
+        compactSettingsDetails = true;
         scroller.Offset = default;
         Go(Page.Settings);
     }
@@ -2801,14 +2959,32 @@ public sealed partial class MainWindow : Window
         searchBox.Margin = new Thickness(0, 0, 0, 10);
         FillList();
         var list = Ui.Stack(searchBox, pageList);
-        var grid = new Grid { Margin = new Thickness(0, 4, 0, 0) };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(250) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(32) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.Children.Add(list);
-        Grid.SetColumn(body, 2);
-        grid.Children.Add(body);
-        col.Children.Add(grid);
+        if (Compact)
+        {
+            if (!compactSettingsDetails && !ShotMode)
+            {
+                col.Children.Add(list);
+                return;
+            }
+            col.Children.Add(Spaced(Ui.Button("‹ All settings", () =>
+            {
+                compactSettingsDetails = false;
+                scroller.Offset = default;
+                Render();
+            }), 0, 0, 0, 14));
+            col.Children.Add(body);
+        }
+        else
+        {
+            var grid = new Grid { Margin = new Thickness(0, 4, 0, 0) };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(250) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(32) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.Children.Add(list);
+            Grid.SetColumn(body, 2);
+            grid.Children.Add(body);
+            col.Children.Add(grid);
+        }
         if (settingsFind is { } want)
         {
             settingsFind = null;
@@ -2867,7 +3043,7 @@ public sealed partial class MainWindow : Window
         var b = new Border { Child = texts, CornerRadius = new CornerRadius(12), Padding = new Thickness(14, 8, 14, 8), Margin = new Thickness(0, 0, 0, 4), Background = Brushes.Transparent, Cursor = Cursors.Hand };
         b.OnEnter(() => b.Background = C.Hover);
         b.OnLeave(() => b.Background = Brushes.Transparent);
-        void Open() { settingsQuery = ""; settingsPage = h.Page; settingsFind = h.Title; scroller.Offset = default; Render(); }
+        void Open() { settingsQuery = ""; settingsPage = h.Page; compactSettingsDetails = true; settingsFind = h.Title; scroller.Offset = default; Render(); }
         b.OnClick(Open);
         return Ui.Keys(b, Open, $"{h.Title}, {h.Where}");
     }
@@ -2907,7 +3083,8 @@ public sealed partial class MainWindow : Window
         };
         b.OnEnter(() => { if (!active) b.Background = C.Hover; });
         b.OnLeave(() => { if (!active) b.Background = Brushes.Transparent; });
-        void OpenPage() { settingsPage = name; scroller.Offset = default; Render(); }
+        void OpenPage() { settingsPage = name; compactSettingsDetails = true; scroller.Offset = default; Render(); }
+        if (Compact) b.MinHeight = 48;
         b.OnClick(OpenPage);
         return Ui.Keys(b, OpenPage, sub.Length > 0 ? $"{name}, {sub}" : name);
     }
@@ -2934,11 +3111,12 @@ public sealed partial class MainWindow : Window
         static string OnOff(bool on) => on ? "on" : "off";
         return name switch
         {
-            SetupPage => SetupComplete ? ("All set", false) : ("Add a key or the offline model", true),
+            SetupPage => SetupComplete ? ("All set", false) : (ModelManager.Supported ? "Add a key or the offline model" : "Add a Groq key", true),
             PrivacyPage => (Privacy.Current(S) is { } l ? Privacy.Label(l) : "Custom", false),
             SpeechPage => Catalog.Services.Count(v => S.Key(v.Id).Length > 0) is var keys
                 ? ($"{(S.Stt == "LOCAL" ? "On this computer" : S.SttOption.Label)} · cleanup {(S.Cleanup == "OFF" ? "off" : S.CleanupOption.Label)} · {(keys == 0 ? "no API keys yet" : keys == 1 ? "1 key" : $"{keys} keys")}",
                     keys == 0 && S.Stt != "LOCAL") : ("", false),
+            ImportsPage => ImportsSummary(),
             NotesPage => (!S.NotesBeta ? "Off" : string.Join(" · ", new[] { S.NoteAutoSpeed ? "Auto speed" : NoteMedia.SpeedLabel(S.NoteSpeed),
                 S.NoteSkipSilence ? "skip silence" : null, S.NoteSkipUms ? "skip ums" : null }.Where(x => x != null)), false),
             "Recording" => ($"Auto-stop {OnOff(S.AutoStop)} · {(S.PreferHeadset ? "headset mic" : S.MicDevice.Length > 0 ? MicName(S.MicDevice) : "default mic")}", false),
@@ -2958,13 +3136,13 @@ public sealed partial class MainWindow : Window
     {
         var level = Privacy.Current(S);
         var rows = Enum.GetValues<Privacy.Level>()
-            .Select(l => (Control)Ui.Choice(Privacy.Label(l), Privacy.Blurb(l), level == l, () => { if (level != l) SetLevel(l); }))
+            .Select(l => (Control)Ui.Choice(Privacy.Label(l), !ModelManager.Supported && l == Privacy.Level.Private ? "Speech recognition is off. Typing and swipe stay on this device." : Privacy.Blurb(l), level == l, () => { if (level != l) SetLevel(l); }))
             .ToList();
         if (level == null) rows.Add(Ui.Choice("Custom", "Your own mix of the switches below.", true, () => { }));
         col.Children.Add(Ui.List(rows.ToArray()));
         col.Children.Add(Spaced(Ui.Text("What's on", 14, C.Sub), 4, 16, 0, 8));
         col.Children.Add(Ui.List(Privacy.Here
-            .Select(w => (Control)Ui.SettingRow(w.Title, w.Note, Ui.Switch(w.IsOn(S), v => { w.Set(S, v); PrivacyChanged(); })))
+            .Select(w => (Control)Ui.SettingRow(w.Title, !ModelManager.Supported && w.Title == "Cloud speech to text" ? "Turn off to disable dictation." : w.Note, Ui.Switch(w.IsOn(S), v => { w.Set(S, v); PrivacyChanged(); })))
             .ToArray()));
     }
 
@@ -3015,7 +3193,7 @@ public sealed partial class MainWindow : Window
     private void PrivacyChanged()
     {
         S.Save();
-        if (S.Stt == "LOCAL" && !ModelManager.IsReady && modelDownloading == null) StartDownload(ModelManager.Of(S.LocalModel));
+        if (ModelManager.Supported && S.Stt == "LOCAL" && !ModelManager.IsReady && modelDownloading == null) StartDownload(ModelManager.Of(S.LocalModel));
         else Render();
     }
 
@@ -3123,10 +3301,10 @@ public sealed partial class MainWindow : Window
             return;
         }
         col.Children.Add(Ui.Heading("Set it up", 36));
-        col.Children.Add(Spaced(Ui.Text($"Then hold {Host.Shortcut} in any app and talk.", 15, C.Sub), 0, 6, 0, 18));
+        col.Children.Add(Spaced(Ui.Text(ModelManager.Supported ? $"Then hold {Host.Shortcut} in any app and talk." : "Open the keyboard and tap Mic to start or finish speaking.", 15, C.Sub), 0, 6, 0, 18));
         var rows = new List<Control>();
         PlatformSetupRows(rows);
-        if (S.Stt == "LOCAL")
+        if (ModelManager.Supported && S.Stt == "LOCAL")
         {
             var active = ModelManager.Active;
             var text = active != null ? active.Label + " downloaded" : downloadPct != null ? $"Downloading {downloadPct}%" : downloadError != null ? "Failed: " + downloadError : "Speech to text runs on this computer.";
@@ -3134,7 +3312,7 @@ public sealed partial class MainWindow : Window
             rows.Add(Status("Offline model (" + m.Label + ")", active != null || downloadPct != null, text, text,
                 active != null || downloadPct != null ? null : Ui.Button("Download", () => StartDownload(m), filled: true)));
         }
-        rows.Add(Ui.SettingRow("Start at login", Startup.Supported ? $"Runs quietly in the {Host.TrayName} so {Host.Shortcut} always works." : "Not available in a test or development copy.",
+        if (ModelManager.Supported) rows.Add(Ui.SettingRow("Start at login", Startup.Supported ? $"Runs quietly in the {Host.TrayName} so {Host.Shortcut} always works." : "Not available in a test or development copy.",
             Ui.Switch(S.LaunchAtStartup, v => { S.LaunchAtStartup = v; S.Save(); Startup.Apply(v); })));
         col.Children.Add(Ui.List(rows.ToArray()));
 
@@ -3181,9 +3359,9 @@ public sealed partial class MainWindow : Window
         // The shortcut, pasting and microphone rows, which name this platform's own permissions.
         PlatformSetupRows(setup);
         setup.Add(Status("Speech-to-text key", S.CloudSttReady, "Added", "Add a Groq key below (free)"));
-        setup.Add(Status("Offline backup model", active != null || downloadPct != null, modelText, modelText,
+        if (ModelManager.Supported) setup.Add(Status("Offline backup model", active != null || downloadPct != null, modelText, modelText,
             active != null || downloadPct != null ? null : Ui.Button("Download", () => StartDownload(ModelManager.Of(S.LocalModel)))));
-        setup.Add(Ui.SettingRow("Start at login", Startup.Supported ? $"Runs quietly in the {Host.TrayName} so {Host.Shortcut} always works." : "Not available in a test or development copy.",
+        if (ModelManager.Supported) setup.Add(Ui.SettingRow("Start at login", Startup.Supported ? $"Runs quietly in the {Host.TrayName} so {Host.Shortcut} always works." : "Not available in a test or development copy.",
             Ui.Switch(S.LaunchAtStartup, v => { S.LaunchAtStartup = v; S.Save(); Startup.Apply(v); })));
         col.Children.Add(Ui.List(setup.ToArray()));
         col.Children.Add(Spaced(Ui.Text(MicHelp, 13, C.Sub), 4, 8, 0, 0));
@@ -3251,6 +3429,10 @@ public sealed partial class MainWindow : Window
         col.Children.Add(Spaced(Ui.Text("Or drag the indicator itself to the bottom, left or right edge of your screen. On the sides it turns to face the screen.", 13, C.Sub), 4, 8, 0, 0));
         col.Children.Add(Spaced(Ui.List(Ui.SettingRow("Show when idle", "A slim bar stays on the edge between dictations. Click it to dictate, drag it to move it. Hidden while an app is full screen.",
             Ui.Switch(S.ShowIdleIndicator, v => { S.ShowIdleIndicator = v; S.Save(); App.Current.Controller?.RefreshIndicator(); }))), 0, 12, 0, 0));
+
+        // --- Imports: every WhatsApp chat and big recording, how far it got, and what transcribes it
+        Section(col, ImportsPage);
+        ImportsSection(col);
 
         // --- Notes: the voice notes beta, and the defaults every note starts with (a note's ⋮ menu can change them)
         Section(col, NotesPage);
@@ -3334,6 +3516,7 @@ public sealed partial class MainWindow : Window
                 "Skips the cloud when there's no connection, or the speech service was slow to answer while you talked, and gives the cloud only a few seconds before switching to the offline model. Needs an offline model.",
                 Ui.Switch(S.WeakSignal, v => { S.WeakSignal = v; S.Save(); })),
         };
+        if (!ModelManager.Supported) speedRows.RemoveAt(speedRows.Count - 1);
         var timings = Dictation.Recent;
         speedRows.Add(Spaced(Ui.Stack(
             Ui.Text("Last dictations", 15.5),
@@ -3342,7 +3525,7 @@ public sealed partial class MainWindow : Window
 
         // --- Speech to text
         Section(col, "Speech to text");
-        col.Children.Add(Ui.List(Catalog.Stt.Select(o =>
+        col.Children.Add(Ui.List(Catalog.Stt.Where(o => ModelManager.Supported || o.Id != "LOCAL").Select(o =>
         {
             var needsKey = o.Service != null && S.Key(o.Service).Length == 0;
             // The shared catalog says "this PC"; same thing, said for any computer.
@@ -3351,29 +3534,50 @@ public sealed partial class MainWindow : Window
         }).ToArray()));
         if (S.Stt != "LOCAL") col.Children.Add(ModelField(S.SttModelPinned(S.SttOption), S.SttModel(S.SttOption), v => { S.SttModels[S.Stt] = v.Trim(); S.Save(); }));
 
-        // --- Offline model
-        Section(col, "Offline model");
-        col.Children.Add(Ui.List(ModelManager.All.Select(m =>
+        // --- Voice notes and chats: their own service, so a long chat can't use up Groq's free allowance for dictation.
+        Section(col, "Voice notes and WhatsApp chats");
+        col.Children.Add(Ui.List(new (string Id, string Label, string Note)[]
         {
-            var state = modelDownloading == m ? "Downloading…"
-                : ModelManager.IsDownloaded(m) ? "Downloaded"
-                : modelDownloading == null && downloadError != null && S.LocalModel == m.Id ? "Download failed: " + downloadError
-                : "Click to download";
-            return (Control)Ui.Choice(m.Label, m.Note + "\n" + state, S.LocalModel == m.Id, () =>
-            {
-                S.LocalModel = m.Id; S.Save();
-                if (!ModelManager.IsDownloaded(m)) StartDownload(m); else Render();
-            });
+            ("", "Automatic", "OpenAI if you have a key, otherwise this computer. Never Groq, so a big chat can't use up the free allowance you dictate with."),
+            ("OPENAI", "OpenAI", "Your OpenAI key, with this computer as backup. Never Groq."),
+            ("LOCAL", "On-device", "On this computer only. Free, private, no limits, slower."),
+            ("GROQ", "Groq Whisper", "Groq first, then OpenAI, then this computer. A big chat can use up Groq's free allowance for the day."),
+        }.Where(o => ModelManager.Supported || o.Id is "GROQ" or "OPENAI").Select(o =>
+        {
+            var service = o.Id is "" or "LOCAL" ? null : Catalog.SttById(o.Id).Service;
+            var needsKey = service != null && S.Key(service).Length == 0;
+            var note = ModelManager.Supported ? o.Note : o.Id == "GROQ"
+                ? "Use Groq for imports. Large chats can use up your dictation allowance." : "Use your OpenAI key for imports.";
+            return (Control)Ui.Choice(o.Label, note + (needsKey ? " Needs a key." : ""), S.ImportStt == o.Id, () => { S.ImportStt = o.Id; S.Save(); Render(); });
         }).ToArray()));
-        modelProgress = Ui.Text(modelDownloading != null ? $"Downloading {modelDownloading.Label}: {downloadPct ?? 0}%" : "", 13, C.Sub);
-        if (modelDownloading != null) col.Children.Add(Spaced(modelProgress, 4, 8, 0, 0));
-        var others = ModelManager.All.Where(m => m.Id != S.LocalModel && m != modelDownloading && ModelManager.IsDownloaded(m)).ToArray();
-        if (others.Length > 0)
-            col.Children.Add(Spaced(Ui.Button($"Remove the others ({others.Sum(m => m.Size) / 1_000_000} MB)", () =>
+
+        if (ModelManager.Supported)
+        {
+            // --- Offline model
+            Section(col, "Offline model");
+            col.Children.Add(Ui.List(ModelManager.All.Select(m =>
             {
-                foreach (var m in others) ModelManager.Delete(m);
-                Render();
-            }), 0, 10, 0, 0));
+                var state = modelDownloading == m ? "Downloading…"
+                    : ModelManager.IsDownloaded(m) ? "Downloaded"
+                    : modelDownloading == null && downloadError != null && S.LocalModel == m.Id ? "Download failed: " + downloadError
+                    : "Click to download";
+                return (Control)Ui.Choice(m.Label, m.Note + "\n" + state, S.LocalModel == m.Id, () =>
+                {
+                    S.LocalModel = m.Id; S.Save();
+                    if (!ModelManager.IsDownloaded(m)) StartDownload(m); else Render();
+                });
+            }).ToArray()));
+            modelProgress = Ui.Text(modelDownloading != null ? $"Downloading {modelDownloading.Label}: {downloadPct ?? 0}%" : "", 13, C.Sub);
+            if (modelDownloading != null) col.Children.Add(Spaced(modelProgress, 4, 8, 0, 0));
+            var others = ModelManager.All.Where(m => m.Id != S.LocalModel && m != modelDownloading && ModelManager.IsDownloaded(m)).ToArray();
+            if (others.Length > 0)
+                col.Children.Add(Spaced(Ui.Button($"Remove the others ({others.Sum(m => m.Size) / 1_000_000} MB)", () =>
+                {
+                    foreach (var m in others) ModelManager.Delete(m);
+                    Render();
+                }), 0, 10, 0, 0));
+
+        }
 
         // --- Cleanup
         Section(col, "AI cleanup");

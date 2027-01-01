@@ -270,6 +270,15 @@ class Prefs(ctx: Context) {
         get() = enumOr(sp.safeString("stt", null), SttChoice.GROQ)
         set(v) = sp.edit().putString("stt", v.name).apply()
 
+    /**
+     * The service for recordings brought in (shared voice notes, WhatsApp voice messages), or null to use [stt]. Picking
+     * one other than Groq keeps Groq's free allowance for dictation: Groq is then never used for them, not even as
+     * backup. Kept on this device (which keys and on-device model it has is per device too).
+     */
+    var importStt: SttChoice?
+        get() = sp.safeString("import_stt", null)?.let { runCatching { enumValueOf<SttChoice>(it) }.getOrNull() }
+        set(v) = sp.edit().apply { if (v == null) remove("import_stt") else putString("import_stt", v.name) }.apply()
+
     var cleanup: CleanupChoice
         get() = enumOr(sp.safeString("cleanup", null), CleanupChoice.GROQ)
         set(v) = sp.edit().putString("cleanup", v.name).apply()

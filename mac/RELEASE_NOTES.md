@@ -2,6 +2,20 @@
 
 **Mac testers wanted:** if you try it, please comment on the ["Mac testers wanted" issue](https://github.com/sidewinderzz/tokalot/issues/6), even if everything works.
 
+## New in 0.30.0
+
+- Imports page (Settings › Imports, or the Imports button on a chat's card): every WhatsApp chat and recording you brought in, how many voice messages are done, and what's left.
+- Pause and Resume a chat. A chat you stopped earlier has "Finish the rest", which transcribes only the voice messages it hadn't got to.
+- "Transcribe with" for each import: Groq, OpenAI or This computer. Changing it while a chat runs takes effect at the next voice message. Waiting at Groq's limit? "Use this computer now" carries on with the on-device model straight away.
+- Voice notes and chats never use Groq unless you pick it: by default they use OpenAI if you have a key, otherwise this computer, so a big chat can't use up the Groq allowance you dictate with.
+
+## New in 0.29.0
+
+- WhatsApp chats and recordings added to Notes can be transcribed on this computer with the on-device model: free, private, no daily limit. A big chat's card has an "On this computer" button, and it downloads the model first if needed. WhatsApp's Opus voice messages and WAV are read directly; other formats need ffmpeg installed.
+- Settings › Speech › Voice notes and WhatsApp chats: pick the service for them. Pick OpenAI or On-device to keep your free Groq allowance for dictation; Groq is then never used for them.
+- If a key is refused or out of credit, or there's no internet, the next key and then the on-device model take over, and the card says which key failed. An OpenAI account with no credit no longer looks like a limit to wait out.
+- The buttons on the WhatsApp card wrap onto a second line in a narrow window.
+
 ## New in 0.28.0
 
 - Big WhatsApp chats: the chat shows on Home right away, and its voice messages fill in as they're transcribed, with a card that shows how many are done.

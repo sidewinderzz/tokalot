@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Net.Sockets;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
@@ -57,6 +58,9 @@ public sealed partial class App : Application
             return 0;
         }
 
+        // "Tokalot --dictate press|release|toggle|cancel" drives the running copy, for a key the desktop binds (or a phone's mic key).
+        if (args.Length >= 1 && args[0] == "--dictate") return SendDictate(args.Length == 2 ? args[1] : "");
+
         // One copy per data folder. (A copy started with its own TOKALOT_DATA folder, for testing, runs beside the installed one.)
         try
         {
@@ -95,6 +99,110 @@ public sealed partial class App : Application
     }
 
     private static string ShowSocket => Paths.File("show.sock");
+
+    /** Sends a dictation command to the running copy. 0 = taken, 1 = rejected, 2 = invalid, 3 = no listening instance. */
+    private static int SendDictate(string command)
+    {
+        if (!Controller.Commands.Contains(command))
+        {
+            Console.Error.WriteLine("Use: Tokalot --dictate " + string.Join("|", Controller.Commands));
+            return 2;
+        }
+        string answer;
+        try
+        {
+            using var s = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified) { ReceiveTimeout = 3000 };
+            s.Connect(new UnixDomainSocketEndPoint(ShowSocket));
+            s.Send(Encoding.ASCII.GetBytes(command));
+            s.Shutdown(SocketShutdown.Send);
+            var buf = new byte[200];
+            answer = Encoding.UTF8.GetString(buf, 0, s.Receive(buf));
+        }
+        catch (SocketException e)
+        {
+            if (e.SocketErrorCode is SocketError.ConnectionRefused or SocketError.AddressNotAvailable ||
+                !File.Exists(ShowSocket))
+            {
+                Console.Error.WriteLine("Tokalot is not running. Start it first (Tokalot --background).");
+                return 3;
+            }
+            Console.Error.WriteLine("Tokalot didn't answer: " + e.SocketErrorCode);
+            return 1;
+        }
+        if (answer == "ok") return 0;
+        Console.Error.WriteLine(answer.Length > 0 ? answer : "The running Tokalot is an older version. Quit it and start it again.");
+        return 1;
+    }
+
+    /** One connection to the running copy: "watch" streams dictation state, a dictation command runs once, or empty shows the window. */
+    private void Answer(Socket c)
+    {
+        c.ReceiveTimeout = 1000;
+        var buf = new byte[32];
+        int got = 0;
+        try
+        {
+            for (int n; got < buf.Length && (n = c.Receive(buf, got, buf.Length - got, SocketFlags.None)) > 0;)
+            {
+                got += n;
+                if (memchr_nl(buf, got)) break;
+            }
+        }
+        catch (SocketException) { c.Dispose(); return; }
+        static bool memchr_nl(byte[] b, int len) { for (int i = 0; i < len; i++) if (b[i] == (byte)'\n') return true; return false; }
+        if (got == 0) { c.Dispose(); Dispatcher.UIThread.Post(ShowWindow); return; }
+        var command = Encoding.ASCII.GetString(buf, 0, got).Trim();
+        if (command == "watch")
+        {
+            new Thread(() => WatchLoop(c)) { IsBackground = true, Name = "Tokalot watch" }.Start();
+            return;
+        }
+        try
+        {
+            string answer = "ok";
+            if (!Controller.Commands.Contains(command)) answer = "Unknown command";
+            // Like the shortcut, nothing starts on the lock screen. Asked here, so commands keep their order.
+            else if (command is "press" or "toggle" && !Session.Usable) answer = "The screen is locked";
+            else Dispatcher.UIThread.Post(() => Controller?.Command(command));
+            c.Send(Encoding.UTF8.GetBytes(answer));
+        }
+        finally { c.Dispose(); }
+    }
+
+    private void WatchLoop(Socket c)
+    {
+        using var socket = c;
+        using var signal = new AutoResetEvent(false);
+        var queue = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        void Enqueue(string line)
+        {
+            queue.Enqueue(line);
+            try { signal.Set(); } catch { }
+        }
+        var ctrl = Controller;
+        if (ctrl == null) return;
+        socket.SendTimeout = 1500;
+        var initial = ctrl.SubscribeWatch(Enqueue);
+        try
+        {
+            socket.Send(Encoding.UTF8.GetBytes(initial + "\n"));
+            while (true)
+            {
+                while (queue.TryDequeue(out var line))
+                {
+                    socket.Send(Encoding.UTF8.GetBytes(line + "\n"));
+                }
+                // Wake periodically so a dead peer without pending lines is cleaned up.
+                if (!signal.WaitOne(5000) && socket.Poll(0, SelectMode.SelectRead) && socket.Available == 0)
+                    return;
+            }
+        }
+        catch { }
+        finally
+        {
+            ctrl.UnsubscribeWatch(Enqueue);
+        }
+    }
 
     private TrayIcon? tray;
 
@@ -141,19 +249,21 @@ public sealed partial class App : Application
             Startup.EnsureMenuEntry();
         }
 
-        // A second launch signals this one to show the window.
+        // A second launch signals this one to show the window, and "--dictate" sends its commands here.
         try
         {
             File.Delete(ShowSocket);
             var listener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
             listener.Bind(new UnixDomainSocketEndPoint(ShowSocket));
-            listener.Listen(4);
+            if (OperatingSystem.IsLinux()) File.SetUnixFileMode(ShowSocket, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            listener.Listen(8);
             new Thread(() =>
             {
                 while (true)
                 {
-                    try { using var c = listener.Accept(); } catch { return; }
-                    Dispatcher.UIThread.Post(ShowWindow);
+                    Socket c;
+                    try { c = listener.Accept(); } catch { return; }
+                    try { Answer(c); } catch { try { c.Dispose(); } catch { } } // Answer owns disposal so watch can outlive this turn
                 }
             }) { IsBackground = true, Name = "Tokalot show signal" }.Start();
         }
@@ -168,7 +278,7 @@ public sealed partial class App : Application
         catch { }
 
         if (!background) ShowWindow();
-        else if (!Controller!.HotkeyWorks)
+        else if (ModelManager.Supported && !Controller!.HotkeyWorks)
             Sh.Notify("Tokalot", "Couldn't listen for Ctrl+Super. Open Tokalot to see how to fix it.");
 
         _ = Sync.Run(); // no-op unless sync is on
@@ -184,7 +294,7 @@ public sealed partial class App : Application
         {
             tray = new TrayIcon
             {
-                ToolTipText = "Tokalot: hold Ctrl+Super to dictate",
+                ToolTipText = ModelManager.Supported ? "Tokalot: hold Ctrl+Super to dictate" : "Tokalot Mobile: tap the keyboard Mic to dictate",
                 Icon = new WindowIcon(AssetLoader.Open(new Uri("avares://Tokalot/Assets/icon.png"))),
                 IsVisible = true,
             };
@@ -293,6 +403,12 @@ public sealed partial class App : Application
             ? (AppDetect.Detect() is { } focused ? "OK (focused window now: " + focused.Label + (AppDetect.IsTerminal(focused) ? ", a terminal" : "") + ")"
                 : "off (this Wayland compositor doesn't say which window is focused, or the tool for it is missing; works on KDE, Sway, Hyprland, niri)")
             : X11.Available ? "OK (X11)" : Sh.First("xdotool", "xprop") ?? "not available");
+        if (!ModelManager.Supported)
+        {
+            Line("Speech engine", "cloud (add a Groq key in Settings)");
+            Uinput.Dispose();
+            return;
+        }
         if (downloadModel && !ModelManager.IsReady)
         {
             Console.WriteLine("Downloading the offline model (60 MB)…");

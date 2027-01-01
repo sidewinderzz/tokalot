@@ -112,7 +112,26 @@ public static class TextInjector
     private static string? workingTool;
     private static bool toolsFailed;
 
-    private static bool SendPaste(bool terminal) => Send(Pick(terminal));
+    private static bool SendPaste(bool terminal)
+    {
+        var combo = Pick(terminal);
+        if (!ModelManager.Supported && Sh.IsWayland && combo is Combo.CtrlV or Combo.CtrlShiftV &&
+            Sh.Which("busctl") is { } bus)
+        {
+            // Reuse the mobile keyboard's settled virtual device. Hyprland can
+            // drop the paste chord from a short-lived wtype virtual device.
+            var result = Sh.Run(bus, new[] { "--user", "call", "sm.puri.OSK0", "/sm/puri/OSK0",
+                "org.tokalot.Keyboard", "Paste", "b", combo == Combo.CtrlShiftV ? "true" : "false" }, timeoutMs: 1000);
+            if (result.Exit == 0)
+            {
+                if (result.Out.Trim() != "b true") return false;
+                workingTool = "Tokalot Keyboard";
+                toolsFailed = false;
+                return true;
+            }
+        }
+        return Send(combo);
+    }
 
     private static bool Send(Combo combo)
     {

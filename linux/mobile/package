@@ -1,0 +1,32 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Assemble the release payload from a self-contained Tokalot and native keyboard.
+set -eu
+
+if [ "$#" -ne 3 ]; then
+    printf 'Usage: %s DOTNET_PUBLISH_DIR KEYBOARD_BINARY DESTINATION\n' "$0" >&2
+    exit 2
+fi
+
+here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+repo=$(CDPATH='' cd -- "$here/../.." && pwd)
+desktop=$1
+binary=$2
+dest=$3
+test -x "$desktop/Tokalot"
+test -x "$binary"
+if grep -q '"Whisper.net/' "$desktop/Tokalot.deps.json" || [ -e "$desktop/Whisper.net.dll" ]; then
+    printf 'Publish a clean app with -p:TokalotMobile=true before packaging.\n' >&2
+    exit 1
+fi
+mkdir -p "$dest/keyboard"
+cp -a "$desktop/." "$dest/"
+find "$dest" -name '*.pdb' -type f -delete
+install -m755 "$binary" "$dest/tokalot-keyboard"
+install -m755 "$here/tokalot-mobile" "$dest/tokalot-mobile"
+install -m644 "$here/README.md" "$dest/MOBILE.md"
+install -m644 "$repo/LICENSE" "$dest/LICENSE"
+install -m644 "$here/LICENSE.Apache-2.0" "$here/NOTICE" "$dest/keyboard/"
+for asset in en_US.txt.gz en_US_extra.txt; do
+    install -m644 "$repo/app/src/main/assets/keyboard/$asset" "$dest/keyboard/"
+done
