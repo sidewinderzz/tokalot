@@ -352,9 +352,11 @@ object NoteImport {
         val days = maxOf(1, Math.ceil(secs / 3600 / 2).toInt())
         val sb = StringBuilder("${"%,d".format(count)} voice messages, about ${hours(secs)} of audio. ")
         when {
-            !groq && !openai -> sb.append(if (prefs.key(SttChoice.GROQ.service).isNotEmpty())
-                "Your Groq key is kept for dictation (pick Groq in Settings › Speech & AI to use it here). An OpenAI API key does them in minutes for about $openaiCost. "
-                else "An OpenAI API key does them in minutes for about $openaiCost. ")
+            !groq && !openai -> {
+                val kept = dictationService(prefs)?.takeIf { prefs.key(it.service!!).isNotEmpty() }
+                if (kept != null) sb.append("Your ${kept.label} key is kept for dictation (pick it under Voice notes and WhatsApp chats in Settings › Speech & AI to use it here). ")
+                if (kept != SttChoice.OPENAI) sb.append("An OpenAI API key does them in minutes for about $openaiCost. ")
+            }
             openai && (!groq || (prefs.importStt ?: prefs.stt) == SttChoice.OPENAI) -> sb.append("With your OpenAI key that's done in minutes and costs about $openaiCost. ")
             else -> {
                 sb.append("A free Groq key only allows so much audio an hour and a day (about 2 hours a day), so with it Tokalot works through them a bit at a time, every hour or two, for about $days day${if (days == 1) "" else "s"}. ")
@@ -367,10 +369,11 @@ object NoteImport {
         return sb.toString()
     }
 
-    /** Whether a Groq and an OpenAI key can be used for imports (Groq only when it's picked for them in Settings). */
+    /** Whether a Groq and an OpenAI key can be used for imports (the dictation service only when it's picked for them). */
     fun cloudKeys(prefs: Prefs): Pair<Boolean, Boolean> {
-        val spareGroq = prefs.importStt != SttChoice.GROQ
-        return Pair(!spareGroq && prefs.key(SttChoice.GROQ.service).isNotEmpty(), prefs.key(SttChoice.OPENAI.service).isNotEmpty())
+        val spare = dictationService(prefs).takeIf { it != prefs.importStt }
+        fun ok(c: SttChoice) = prefs.key(c.service!!).isNotEmpty() && c != spare
+        return Pair(ok(SttChoice.GROQ), ok(SttChoice.OPENAI))
     }
 
     fun hours(seconds: Double) = when {
@@ -586,21 +589,26 @@ object NoteImport {
     // ---------- the cloud calls ----------
 
     /**
-     * Where a recording is transcribed: the service picked for imports in Settings first, then the other keys as
-     * backup. Groq is used only when it's picked (for imports, or for this one), never by default or as a backup, so
-     * its free allowance stays for dictation. [via] is one import's own pick (Imports page): "GROQ", "OPENAI" or
-     * "local", which counts like a pick in Settings. On-device (picked, or "local") uses
-     * only the phone, never the cloud. With no key at all, the on-device model if it's on the phone.
+     * The service the person dictates with, which imports leave alone unless it's picked for them: a big chat would
+     * use up its allowance (or credit) and leave nothing for dictation. Null when dictation runs on the phone.
+     */
+    fun dictationService(prefs: Prefs): SttChoice? = prefs.stt.takeIf { it.service != null }
+
+    /**
+     * Where a recording is transcribed: the service picked for imports first, then the other keys as backup, then the
+     * phone. The service used for dictation is never used unless it's the one picked (for imports, or for this one),
+     * so it stays free for dictation. Automatic (nothing picked): the first other key, OpenAI before Groq, otherwise
+     * this phone. [via] is one import's own pick (Imports page): "GROQ", "OPENAI" or "local", which counts like a pick
+     * in Settings. On-device (picked, or "local") uses only the phone, never the cloud.
      */
     fun order(app: Context, prefs: Prefs, via: String? = null): List<SttChoice> {
         val explicit = when (via) { "local" -> SttChoice.LOCAL; "GROQ" -> SttChoice.GROQ; "OPENAI" -> SttChoice.OPENAI; else -> null }
-        // Automatic (nothing picked): OpenAI if there's a key, otherwise this phone. Never Groq: a big chat would use
-        // up its free allowance and leave nothing for dictation until it resets.
-        val first = explicit ?: prefs.importStt ?: if (prefs.key(SttChoice.OPENAI.service).isNotEmpty()) SttChoice.OPENAI else SttChoice.LOCAL
+        val picked = explicit ?: prefs.importStt
+        val spare = dictationService(prefs).takeIf { it != picked }
+        fun usable(c: SttChoice) = c.service != null && prefs.key(c.service).isNotEmpty() && c != spare
+        val first = picked ?: listOf(SttChoice.OPENAI, SttChoice.GROQ).firstOrNull { usable(it) } ?: SttChoice.LOCAL
         if (first == SttChoice.LOCAL) return listOf(SttChoice.LOCAL)
-        val spareGroq = first != SttChoice.GROQ
-        val cloud = (listOf(first) + listOf(SttChoice.GROQ, SttChoice.OPENAI))
-            .distinct().filter { it.service != null && prefs.key(it.service).isNotEmpty() && !(spareGroq && it == SttChoice.GROQ) }
+        val cloud = (listOf(first) + listOf(SttChoice.OPENAI, SttChoice.GROQ)).distinct().filter { usable(it) }
         return cloud.ifEmpty { listOf(SttChoice.LOCAL) }
     }
 
@@ -645,9 +653,12 @@ object NoteImport {
             }
             throw limit
         }
-        // Every key failed (refused, out of credit, no internet, service down): the on-device model, if it's on the phone.
-        if (ModelManager.isReady(app)) {
-            val text = try { LocalStt.hold { LocalStt.transcribe(app, file) } } catch (e: Exception) { throw last ?: e }
+        // Every key failed (refused, out of credit, no internet, service down): the on-device model. When the keys were
+        // refused or out of credit, waiting won't help, so the model is downloaded if it isn't on the phone yet rather
+        // than leaving the recording stuck; for other failures only a model already here is used.
+        val allRefused = refused.size == order.size
+        if (ModelManager.isReady(app) || allRefused) {
+            val text = try { LocalStt.hold { LocalStt.ensureModel(app) {}; LocalStt.transcribe(app, file) } } catch (e: Exception) { throw last ?: e }
             keyTrouble = if (refused.isNotEmpty()) "${refused.joinToString(" and ")} key refused, used the on-device model" else null
             val length = duration.takeIf { it > 0 } ?: durationOf(file)
             return Pair(if (text.isEmpty()) emptyList() else listOf(NoteMedia.Segment(0.0, length, text)), emptyList())
@@ -690,10 +701,29 @@ object NoteImport {
         } catch (e: HttpException) {
             // OpenAI says 429 for an account out of credit too; waiting won't fix that, so it's treated like a refused key.
             val msg = e.message.orEmpty()
-            if (e.code == 429 && ("insufficient_quota" in msg || "exceeded your current quota" in msg)) throw HttpException(402, "Out of credit: $msg")
+            if (e.code == 429 && outOfCredit(msg)) throw HttpException(402, "Out of credit: $msg")
             if (e.code == 429) throw LimitException(e.message ?: "HTTP 429", conn.getHeaderField("Retry-After")?.trim()?.toDoubleOrNull())
             throw e
         }
+    }
+
+    /**
+     * Whether a 429 means the account is out of credit rather than busy for a moment. OpenAI has worded it several
+     * ways ("insufficient_quota", "exceeded your current quota", "You have no credits remaining"), so any mention of
+     * credit, quota or billing counts. Waiting never fixes these, so they fall through to the next service.
+     */
+    fun outOfCredit(msg: String): Boolean {
+        val m = msg.lowercase()
+        return listOf("insufficient_quota", "quota", "credit", "billing").any { it in m }
+    }
+
+    /** A stored error in plain words for a card: an out-of-credit reply says so, not the raw HTTP text. */
+    fun plainError(error: String): String = when {
+        error.isEmpty() -> "unknown error"
+        (error.startsWith("Out of credit") || error.contains("HTTP 429") || error.contains("HTTP 402")) && outOfCredit(error) ->
+            "the OpenAI key is out of credit. Add credit at platform.openai.com, or transcribe it on this phone."
+        error.contains("HTTP 401") || error.contains("HTTP 403") -> "the key was refused. Check it in Settings, or transcribe it on this phone."
+        else -> error
     }
 
     /** The segments and timed words of a verbose_json reply. With no segments, the whole text is one. */

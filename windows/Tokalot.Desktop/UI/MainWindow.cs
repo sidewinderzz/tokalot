@@ -1122,11 +1122,20 @@ public sealed class MainWindow : Window
             var running = NoteImport.IsRunning(w.Id);
             var status = running ? (w.Progress.Length > 0 ? "Transcribing " + w.Progress + "…" : w.ChatFile != null ? "Reading the chat…" : "Transcribing…")
                 : w.Status == "pending" ? "Tokalot closed before this was transcribed."
-                : "Couldn't transcribe it: " + (w.Error.Length > 0 ? w.Error : "unknown error");
+                : "Couldn't transcribe it: " + NoteImport.PlainError(w.Error);
             var actions = new List<UIElement>();
             if (!running)
             {
-                var again = Ui.Button("Try again", () => { _ = NoteImport.Transcribe(S, w.Id); Render(); }, filled: true);
+                // Never stuck on a key that stopped working: transcribe it with the on-device model instead (downloaded
+                // first if it isn't here yet). The main button when the cloud was what failed.
+                var phone = w.ChatFile == null && w.Status == "failed";
+                if (phone)
+                {
+                    var local = Ui.Button("On this computer", () => { NoteImport.SetVia(S, w.Id, "local"); _ = NoteImport.Transcribe(S, w.Id); Render(); }, filled: true);
+                    local.Margin = new Thickness(0, 0, 8, 0);
+                    actions.Add(local);
+                }
+                var again = Ui.Button("Try again", () => { if (phone) NoteImport.SetVia(S, w.Id, null); _ = NoteImport.Transcribe(S, w.Id); Render(); }, filled: !phone);
                 again.Margin = new Thickness(0, 0, 8, 0);
                 actions.Add(again);
             }
@@ -1177,7 +1186,7 @@ public sealed class MainWindow : Window
             var name = j.Name.Length > 0 ? j.Name : chat ? "WhatsApp chat" : j.Title ?? "Recording";
             var left = chat ? NoteImport.Remaining(j) : 0;
             var failed = j.VoiceState == "failed" || j.Status == "failed";
-            var state = !chat ? (j.Status == "failed" ? "Stopped: " + (j.Error.Length > 0 ? j.Error : "unknown error") : "Transcribing…")
+            var state = !chat ? (j.Status == "failed" ? "Stopped: " + NoteImport.PlainError(j.Error) : "Transcribing…")
                 : j.VoiceState == "run" ? NoteImport.VoiceStatus(j) + (NoteImport.IsRunning(j.Id) ? "" : " · starting…")
                 : j.VoiceState == "paused" ? NoteImport.VoiceStatus(j)
                 : j.VoiceState == "failed" ? NoteImport.VoiceStatus(j) + ". Stopped: " + (j.Error.Length > 0 ? j.Error : "unknown error")
@@ -1224,6 +1233,8 @@ public sealed class MainWindow : Window
                 if (left > 0 && j.VoiceState is "run" or "paused" or "failed" or "ask") Add("Leave the rest out", () => NoteImport.ChooseVoice(S, j.Id, false));
             }
             else if (j.Status == "failed") Add("Try again", () => _ = NoteImport.Transcribe(S, j.Id), filled: true);
+            if (j.VoiceState == "failed") Add("On this computer", () => NoteImport.ChooseVoice(S, j.Id, true, "local"));
+            else if (!chat && j.Status == "failed") Add("On this computer", () => { NoteImport.SetVia(S, j.Id, "local"); _ = NoteImport.Transcribe(S, j.Id); });
             if (Notes.Has(j.Id)) buttons.Add(Ui.Button("Open note", () => { Go(Page.Notes); OpenNote(j.Id); }));
             if (buttons.Count > 0) parts.Add(Spaced(Wrap(buttons), 0, 10, 0, 0));
             col.Children.Add(Spaced(Ui.Card(Ui.Stack(parts.ToArray()), 20), 0, 0, 0, 12));
@@ -1254,7 +1265,7 @@ public sealed class MainWindow : Window
                 body = NoteImport.Advice(S, j);
                 // The service picked in Settings decides which way is the main (filled) button.
                 var computerFirst = S.ImportStt == "LOCAL" || (!groq && !openai);
-                if (!groq && !openai) Add("Add an OpenAI key", () => OpenSettingsAt(KeysPage));
+                if (!groq && !openai) Add(NoteImport.DictationService(S) == "OPENAI" ? "Add a key" : "Add an OpenAI key", () => OpenSettingsAt(KeysPage));
                 else Add(groq && !openai ? "Use my free key" : "Use my key", () => NoteImport.ChooseVoice(S, j.Id, true, "cloud"), filled: !computerFirst);
                 Add("On this computer", () => NoteImport.ChooseVoice(S, j.Id, true, "local"), filled: computerFirst);
                 if (groq && !openai) Add("Add a paid key", () => OpenSettingsAt(KeysPage));
@@ -1265,7 +1276,8 @@ public sealed class MainWindow : Window
                 head = j.Name;
                 body = NoteImport.VoiceStatus(j) + ". Stopped: " + (j.Error.Length > 0 ? j.Error : "unknown error");
                 color = C.Amber;
-                Add("Try again", () => NoteImport.ChooseVoice(S, j.Id, true), filled: true);
+                Add("On this computer", () => NoteImport.ChooseVoice(S, j.Id, true, "local"), filled: true);
+                Add("Try again", () => NoteImport.ChooseVoice(S, j.Id, true));
                 Add("Imports", () => OpenSettingsAt(ImportsPage));
             }
             else if (j.VoiceState == "paused")
@@ -3350,14 +3362,22 @@ public sealed class MainWindow : Window
         }).ToArray()));
         if (S.Stt != "LOCAL") col.Children.Add(ModelField(S.SttModelPinned(S.SttOption), S.SttModel(S.SttOption), v => { S.SttModels[S.Stt] = v.Trim(); SaveSoon(); }));
 
-        // --- Voice notes and chats: their own service, so a long chat can't use up Groq's free allowance for dictation.
+        // --- Voice notes and chats: their own service, so a long chat can't use up the service you dictate with.
         Section(col, "Voice notes and WhatsApp chats");
+        var dict = NoteImport.DictationService(S);
+        var keep = dict != null ? $" Never {Catalog.SttById(dict).Label}, the service you dictate with, so a big chat can't use it up." : "";
+        string PickNote(string id)
+        {
+            var others = new[] { "OPENAI", "GROQ" }.Where(o => o != id && o != dict).Select(o => "then " + Catalog.SttById(o).Label);
+            var order = string.Join(", ", new[] { $"Your {Catalog.SttById(id).Label} key first" }.Concat(others).Append("then this computer")) + ".";
+            return order + (id == dict ? " This is also your dictation service, so a big chat can use up its allowance or credit." : keep);
+        }
         col.Children.Add(Ui.List(new (string Id, string Label, string Note)[]
         {
-            ("", "Automatic", "OpenAI if you have a key, otherwise this computer. Never Groq, so a big chat can't use up the free allowance you dictate with."),
-            ("OPENAI", "OpenAI", "Your OpenAI key, with this computer as backup. Never Groq."),
-            ("LOCAL", "On-device", "On this PC only. Free, private, no limits, slower."),
-            ("GROQ", "Groq Whisper", "Groq first, then OpenAI, then this computer. A big chat can use up Groq's free allowance for the day."),
+            ("", "Automatic", "Another key if you have one, otherwise this computer." + keep),
+            ("OPENAI", "OpenAI", PickNote("OPENAI")),
+            ("LOCAL", "On-device", "On this computer only. Free, private, no limits, slower."),
+            ("GROQ", "Groq Whisper", PickNote("GROQ")),
         }.Select(o =>
         {
             var service = o.Id is "" or "LOCAL" ? null : Catalog.SttById(o.Id).Service;

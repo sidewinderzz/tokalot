@@ -6,6 +6,12 @@ the text of each GitHub release. Add a "## <versionName>" section, newest first,
 versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per change.
 -->
 
+## 2.01 · 2026-12-22
+- A voice note whose key ran out of credit no longer gets stuck. OpenAI's newer "You have no credits remaining" reply was read as a short rate limit, so Tokalot waited instead of moving on; now it counts as out of credit and the recording is transcribed on this phone (the on-device model downloads first if needed).
+- Failed voice notes and chats have an "On this phone" button, so you can always transcribe them with the on-device model yourself.
+- Card errors are in plain words ("the OpenAI key is out of credit") instead of the raw HTTP reply.
+- Automatic for voice notes and chats now leaves alone whichever service you dictate with, not just Groq: it uses another key if you have one, otherwise this phone. Pick your dictation service for them yourself if you want it used.
+
 ## 2.00 · 2026-12-22
 - Keyboard: words spelled the way they sound, texting style, stay as you typed them: "cud", "wud", "shud", "luv", "wat", "nite", "neva", "thanx" and about a hundred more. They were being swapped for a different word ("cud" became "did"), often a moment later. Where the word they stand for makes no sense ("on my wat") it's still fixed.
 - Keyboard: a dot typed after a space for a file type or web address stays put: "save it as .tap" no longer turns into "as. Tap". The dot still moves onto the word before when a space or nothing follows it, as at the end of a sentence.
