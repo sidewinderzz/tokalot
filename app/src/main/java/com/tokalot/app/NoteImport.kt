@@ -160,6 +160,9 @@ object NoteImport {
         return true
     }
 
+    /** This many voice messages turned down in a row stops a chat (see [runVoice]). */
+    const val TURNED_DOWN_STOP = 3
+
     /** Voice audio above this (2 hours) asks first: a free Groq key allows only so much an hour and a day. */
     const val ASK_ABOVE_SECONDS = 2 * 3600.0
     private const val LATER = "(voice message, transcribing…)"
@@ -260,6 +263,9 @@ object NoteImport {
                 val prefs = Prefs(app)
                 var flushed = System.currentTimeMillis()
                 var sinceFlush = 0
+                // Voice messages the service just turned down one after another. Three in a row means the trouble is the
+                // service (a retired model, say), not the recordings, so it stops instead of skipping the whole chat.
+                val turnedDown = ArrayList<String>()
                 val finished = LocalStt.hold { for (f in voiceFiles(chat)) {
                     while (true) {
                         cur = info(app, id) ?: return@hold false
@@ -305,8 +311,17 @@ object NoteImport {
                                 update(app, id) { it.put("voiceState", "failed").put("error", "The transcription service refused your key: ${e.message}") }
                                 return@hold false
                             }
-                            if (e.code in 400..499) said = WhatsAppChat.UNREADABLE // this one recording can't be read; go on
-                            else update(app, id) { it.put("resumeAt", System.currentTimeMillis() + 60_000).put("waitWhy", "offline") }
+                            if (e.code in 400..499) {
+                                turnedDown.add(f)
+                                if (turnedDown.size >= TURNED_DOWN_STOP || modelGone(e)) {
+                                    update(app, id) { o ->
+                                        o.optJSONObject("voice")?.let { v -> turnedDown.forEach { v.remove(it) } }
+                                        o.put("voiceState", "failed").put("error", "The service turned down ${if (turnedDown.size > 1) "${turnedDown.size} voice messages in a row" else "a voice message"} (${e.message}). Stopped so it doesn't skip the rest of the chat.")
+                                    }
+                                    return@hold false
+                                }
+                                said = WhatsAppChat.UNREADABLE // this one recording can't be read; go on
+                            } else update(app, id) { it.put("resumeAt", System.currentTimeMillis() + 60_000).put("waitWhy", "offline") }
                         } catch (e: Exception) {
                             if (e.message.orEmpty().startsWith("Add a ")) {
                                 update(app, id) { it.put("voiceState", "failed").put("error", e.message) }
@@ -317,6 +332,7 @@ object NoteImport {
                         } finally { tmp.delete() }
                         changed()
                         val got = said ?: continue
+                        if (got != WhatsAppChat.UNREADABLE && got != WhatsAppChat.MISSING) turnedDown.clear()
                         update(app, id) { o -> (o.optJSONObject("voice") ?: JSONObject().also { o.put("voice", it) }).put(f, got) }
                         sinceFlush++
                         break
@@ -339,17 +355,16 @@ object NoteImport {
 
     /**
      * What a big chat's voice messages would take, for the card that asks before starting: how much audio, roughly how
-     * long on a free Groq key, and what a paid key would cost (prices checked December 2026: Groq whisper-large-v3
-     * $0.111 an hour of audio with 10 s billed at least per recording, OpenAI whisper-1 $0.006 a minute).
+     * long on a free Groq key, and what a paid key would cost (see [groqPerHour], [openAiPerMinute]).
      */
     fun advice(app: Context, prefs: Prefs, i: Info): String {
         val secs = i.o.optDouble("voiceSeconds", 0.0)
         val billed = i.o.optDouble("voiceBilled", 0.0)
         val count = i.o.optInt("voiceCount", 0)
         val (groq, openai) = cloudKeys(prefs)
-        val groqCost = money(billed / 3600 * 0.111)
-        val openaiCost = money(secs / 60 * 0.006)
-        val days = maxOf(1, Math.ceil(secs / 3600 / 2).toInt())
+        val groqCost = money(billed / 3600 * groqPerHour(groqModel(prefs)))
+        val openaiCost = money(secs / 60 * openAiPerMinute())
+        val days = groqDays(billed, count)
         val sb = StringBuilder("${"%,d".format(count)} voice messages, about ${hours(secs)} of audio. ")
         when {
             !groq && !openai -> {
@@ -359,7 +374,7 @@ object NoteImport {
             }
             openai && (!groq || (prefs.importStt ?: prefs.stt) == SttChoice.OPENAI) -> sb.append("With your OpenAI key that's done in minutes and costs about $openaiCost. ")
             else -> {
-                sb.append("A free Groq key only allows so much audio an hour and a day (about 2 hours a day), so with it Tokalot works through them a bit at a time, every hour or two, for about $days day${if (days == 1) "" else "s"}. ")
+                sb.append("A free Groq key only allows so much audio an hour and a day, so with it Tokalot works through them a bit at a time, for about $days day${if (days == 1) "" else "s"} (longer if your account's caps are lower). ")
                 sb.append(if (openai) "When Groq says stop, your OpenAI key takes over, so it's done in minutes for at most about $openaiCost. "
                     else "To have it all in minutes: Groq's paid Developer plan (about $groqCost for this chat), or an OpenAI API key (about $openaiCost). A ChatGPT subscription doesn't include the API: it's set up and billed separately at platform.openai.com. ")
             }
@@ -368,6 +383,22 @@ object NoteImport {
         sb.append(if (ModelManager.isReady(app)) "." else " (it downloads the ${prefs.localModel.label} on-device model first).")
         return sb.toString()
     }
+
+    /**
+     * Prices checked 1 January 2027. Groq bills at least 10 s per recording: whisper-large-v3-turbo $0.04 an hour,
+     * whisper-large-v3 $0.111. OpenAI: whisper-1 $0.006 a minute until it shuts down on 26 February 2027, then
+     * gpt-transcribe at $0.0045.
+     */
+    fun groqPerHour(model: String) = if ("turbo" in model) 0.04 else 0.111
+    fun openAiPerMinute() = if (OPENAI_TIMED in gone) 0.0045 else 0.006
+
+    /**
+     * Days a free Groq key takes, from its published free caps (28,800 s of audio and 2,000 recordings a day). Some
+     * accounts are given less, so the card says it could take longer.
+     */
+    fun groqDays(billedSeconds: Double, count: Int) = maxOf(1, Math.ceil(maxOf(billedSeconds / 28_800, count / 2000.0)).toInt())
+
+    private fun groqModel(prefs: Prefs) = prefs.sttModel(SttChoice.GROQ).takeIf { it.startsWith("whisper") } ?: SttChoice.GROQ.model
 
     /** Whether a Groq and an OpenAI key can be used for imports (the dictation service only when it's picked for them). */
     fun cloudKeys(prefs: Prefs): Pair<Boolean, Boolean> {
@@ -626,20 +657,83 @@ object NoteImport {
             val length = duration.takeIf { it > 0 } ?: durationOf(file)
             return Pair(if (text.isEmpty()) emptyList() else listOf(NoteMedia.Segment(0.0, length, text)), emptyList())
         }
-        val order = choices.map { c -> c to if (c == SttChoice.GROQ) prefs.sttModel(SttChoice.GROQ).takeIf { it.startsWith("whisper") }.orEmpty().ifEmpty { SttChoice.GROQ.model } else "whisper-1" }
+        val length = duration.takeIf { it > 0 } ?: durationOf(file)
+        // Groq and OpenAI take at most 25 MB at a time: a longer recording goes up in pieces.
+        if (file.length() > CLOUD_MAX_BYTES) return inPieces(app, file, length) { piece, secs -> cloud(app, prefs, choices, piece, "audio/mp4", secs) }
+        return cloud(app, prefs, choices, file, mime, length)
+    }
+
+    /** What Groq and OpenAI take in one upload is 25 MB; a little under, for the form around it. */
+    const val CLOUD_MAX_BYTES = 24L shl 20
+
+    /**
+     * Transcribes a recording too big to upload at once: decoded [LocalStt.PIECE_SECONDS] at a time (cut at a quiet
+     * moment), each piece packed small (AAC, 48 kbit/s mono: 10 minutes is about 3.6 MB) and sent by [send1], with its
+     * times moved along by where it starts.
+     */
+    private fun inPieces(app: Context, file: File, length: Double, send1: (File, Double) -> Pair<List<NoteMedia.Segment>, List<NoteMedia.Word>>): Pair<List<NoteMedia.Segment>, List<NoteMedia.Word>> {
+        val segments = ArrayList<NoteMedia.Segment>()
+        val words = ArrayList<NoteMedia.Word>()
+        var at = 0.0
+        val dir = file.parentFile ?: app.cacheDir
+        LocalStt.decode16k(file, LocalStt.PIECE_SECONDS * 16_000) { samples ->
+            val pcm = File(dir, "piece.pcm")
+            val m4a = File(dir, "piece.m4a")
+            try {
+                pcm.outputStream().buffered().use { out ->
+                    for (v in samples) { val x = (v * 32767f).toInt().coerceIn(-32768, 32767); out.write(x and 0xff); out.write(x shr 8 and 0xff) }
+                }
+                Listen.encodeAac(pcm, 16_000, m4a)
+                val secs = samples.size / 16_000.0
+                val (s1, w1) = send1(m4a, secs)
+                s1.forEach { segments.add(NoteMedia.Segment(it.start + at, it.end + at, it.text)) }
+                w1.forEach { words.add(NoteMedia.Word(it.text, it.start + at, it.end + at)) }
+                at += secs
+            } finally { pcm.delete(); m4a.delete() }
+        }
+        return segments to words
+    }
+
+    /** Models a service has said are gone (retired or unknown), so they aren't tried again until the app restarts. */
+    private val gone = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    /** OpenAI's model with a time for every word. Retired 26 February 2027; after that, [openAiModels] goes on. */
+    const val OPENAI_TIMED = "whisper-1"
+
+    /** The models to try for OpenAI: whisper-1 (word times) while it's there, then the one dictation uses. */
+    private fun openAiModels(prefs: Prefs) = listOf(OPENAI_TIMED, prefs.sttModel(SttChoice.OPENAI).ifEmpty { SttChoice.OPENAI.model }, SttChoice.OPENAI.model).distinct()
+    private fun groqModels(prefs: Prefs) = listOf(groqModel(prefs), SttChoice.GROQ.model, "whisper-large-v3").distinct()
+
+    /**
+     * Whether a reply means the model itself is retired or unknown, not that the recording was bad. Services word it
+     * several ways ("model_not_found", "does not exist", "has been deprecated", "decommissioned").
+     */
+    fun modelGone(e: HttpException): Boolean {
+        if (e.code != 400 && e.code != 404) return false
+        val m = e.message.orEmpty().lowercase()
+        return "model" in m && listOf("not found", "not_found", "does not exist", "deprecat", "decommission", "retired", "no longer", "not supported", "unknown", "invalid model").any { it in m }
+    }
+
+    private fun cloud(app: Context, prefs: Prefs, choices: List<SttChoice>, file: File, mime: String?, duration: Double): Pair<List<NoteMedia.Segment>, List<NoteMedia.Word>> {
+        val order = choices.filter { it.service != null }
         if (order.isEmpty()) throw IOException(prefs.importStt?.takeIf { it.service != null }?.let { "Add a key for ${it.label} in Settings, or pick another service for voice notes and chats" }
             ?: "Add a Groq key in Settings to transcribe voice notes")
         var last: Exception? = null
         var limit: LimitException? = null
         val refused = ArrayList<String>()
-        for ((c, model) in order) {
-            try {
-                val got = parseTimed(send(c.baseUrl, prefs.key(c.service), model, file, mime, prefs.autoLanguage, duration))
-                keyTrouble = if (refused.isEmpty()) null else "${refused.joinToString(" and ")} key refused, used ${c.label}"
-                return got
-            } catch (e: LimitException) { if (limit == null) limit = e else last = e } catch (e: Exception) {
-                last = e
-                if (e is HttpException && e.code in setOf(401, 402, 403)) refused.add(c.label)
+        for (c in order) {
+            // A retired model moves on to the service's next one, so an OpenAI import keeps working after whisper-1 goes.
+            for (model in (if (c == SttChoice.GROQ) groqModels(prefs) else openAiModels(prefs)).filter { "${c.name}/$it" !in gone }) {
+                try {
+                    val got = parseTimed(send(c.baseUrl, prefs.key(c.service!!), model, file, mime, prefs.autoLanguage, duration), duration)
+                    keyTrouble = if (refused.isEmpty()) null else "${refused.joinToString(" and ")} key refused, used ${c.label}"
+                    return got
+                } catch (e: LimitException) { if (limit == null) limit = e else last = e; break } catch (e: Exception) {
+                    last = e
+                    if (e is HttpException && modelGone(e)) { gone.add("${c.name}/$model"); continue }
+                    if (e is HttpException && e.code in setOf(401, 402, 403)) refused.add(c.label)
+                    break
+                }
             }
         }
         // Groq's limit counts for more than why the other service failed: waiting it out will work. The card still
@@ -660,8 +754,7 @@ object NoteImport {
         if (ModelManager.isReady(app) || allRefused) {
             val text = try { LocalStt.hold { LocalStt.ensureModel(app) {}; LocalStt.transcribe(app, file) } } catch (e: Exception) { throw last ?: e }
             keyTrouble = if (refused.isNotEmpty()) "${refused.joinToString(" and ")} key refused, used the on-device model" else null
-            val length = duration.takeIf { it > 0 } ?: durationOf(file)
-            return Pair(if (text.isEmpty()) emptyList() else listOf(NoteMedia.Segment(0.0, length, text)), emptyList())
+            return Pair(if (text.isEmpty()) emptyList() else listOf(NoteMedia.Segment(0.0, duration, text)), emptyList())
         }
         if (refused.size == order.size) keyTrouble = "${refused.joinToString(" and ")} key refused"
         throw last ?: limit ?: IOException("Couldn't transcribe it")
@@ -675,10 +768,16 @@ object NoteImport {
         fun field(name: String, value: String) = "--$boundary\r\nContent-Disposition: form-data; name=\"$name\"\r\n\r\n$value\r\n"
         val head = buildString {
             append(field("model", model))
-            if (!autoLanguage) append(field("language", "en"))
-            append(field("response_format", "verbose_json"))
-            append(field("timestamp_granularities[]", "word"))
-            append(field("timestamp_granularities[]", "segment"))
+            if (model.startsWith("whisper")) {
+                if (!autoLanguage) append(field("language", "en"))
+                append(field("response_format", "verbose_json"))
+                append(field("timestamp_granularities[]", "word"))
+                append(field("timestamp_granularities[]", "segment"))
+            } else {
+                // gpt-transcribe and the like: text only, no word times (the player shares the time out over the words),
+                // and the language left to the model, since they take it as a list rather than one code.
+                append(field("response_format", "json"))
+            }
             append("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"${file.name}\"\r\n")
             append("Content-Type: ${mime?.takeIf { it.startsWith("audio/") } ?: "audio/ogg"}\r\n\r\n")
         }.toByteArray()
@@ -726,13 +825,16 @@ object NoteImport {
         else -> error
     }
 
-    /** The segments and timed words of a verbose_json reply. With no segments, the whole text is one. */
-    fun parseTimed(reply: JSONObject): Pair<List<NoteMedia.Segment>, List<NoteMedia.Word>> {
+    /**
+     * The segments and timed words of a verbose_json reply. With no segments (a plain json reply), the whole text is
+     * one, lasting the reply's duration or, when it gives none, [length].
+     */
+    fun parseTimed(reply: JSONObject, length: Double = 0.0): Pair<List<NoteMedia.Segment>, List<NoteMedia.Word>> {
         val segs = reply.optJSONArray("segments")
         val segments = if (segs != null && segs.length() > 0) List(segs.length()) {
             val s = segs.getJSONObject(it)
             NoteMedia.Segment(s.optDouble("start", 0.0), s.optDouble("end", 0.0), s.optString("text"))
-        } else listOf(NoteMedia.Segment(0.0, reply.optDouble("duration", 0.0), reply.optString("text")))
+        } else listOf(NoteMedia.Segment(0.0, reply.optDouble("duration", 0.0).takeIf { it > 0 } ?: length, reply.optString("text")))
         val ws = reply.optJSONArray("words")
         val words = if (ws == null) emptyList() else List(ws.length()) {
             val w = ws.getJSONObject(it)

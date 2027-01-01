@@ -213,6 +213,9 @@ public static class NoteImport
 
     /** Voice audio above this (2 hours) asks first: a free Groq key allows only so much an hour and a day. */
     public const double AskAboveSeconds = 2 * 3600;
+
+    /** This many voice messages turned down in a row stops a chat (see [RunVoice]). */
+    public const int TurnedDownStop = 3;
     private const string Later = "(voice message, transcribing…)";
     private const string NotYet = "(voice message, not transcribed)";
 
@@ -312,6 +315,9 @@ public static class NoteImport
             var chat = WhatsAppChat.Read(path, info.Name);
             var flushed = DateTime.UtcNow;
             var sinceFlush = 0;
+            // Voice messages the service just turned down one after another. Three in a row means the trouble is the
+            // service (a retired model, say), not the recordings, so it stops instead of skipping the whole chat.
+            var turnedDown = new List<string>();
             foreach (var f in VoiceFiles(chat))
             {
                 while (true)
@@ -378,6 +384,17 @@ public static class NoteImport
                     }
                     catch (HttpFail e) when (e.Code is >= 400 and < 500)
                     {
+                        turnedDown.Add(f);
+                        if (turnedDown.Count >= TurnedDownStop || ModelGone(e))
+                        {
+                            Update(id, o =>
+                            {
+                                if (o["voice"] is JsonObject v) foreach (var t in turnedDown) v.Remove(t);
+                                o["voiceState"] = "failed";
+                                o["error"] = $"The service turned down {(turnedDown.Count > 1 ? $"{turnedDown.Count} voice messages in a row" : "a voice message")} ({e.Message}). Stopped so it doesn't skip the rest of the chat.";
+                            });
+                            return;
+                        }
                         said = WhatsAppChat.Unreadable; // this one recording can't be read; go on to the next
                     }
                     catch (Exception e) when (e.Message.StartsWith("Add a "))
@@ -393,6 +410,7 @@ public static class NoteImport
                     finally { try { File.Delete(tmp); } catch { } }
                     Changed?.Invoke();
                     if (said == null) continue;
+                    if (said != WhatsAppChat.Unreadable && said != WhatsAppChat.Missing) turnedDown.Clear();
                     Update(id, o =>
                     {
                         if (o["voice"] is not JsonObject v) o["voice"] = v = new JsonObject();
@@ -421,17 +439,15 @@ public static class NoteImport
 
     /**
      * What a big chat's voice messages would take, for the card that asks before starting: how much audio, roughly how
-     * long on a free Groq key, and what a paid key would cost (prices checked December 2026: Groq whisper-large-v3
-     * $0.111 an hour of audio with 10 s billed at least per recording, OpenAI whisper-1 $0.006 a minute).
+     * long on a free Groq key, and what a paid key would cost (see [GroqPerHour], [OpenAiPerMinute]).
      */
     public static string Advice(Settings s, Info i)
     {
-        var hours = i.VoiceSeconds / 3600;
         var sb = new StringBuilder($"{i.VoiceCount:N0} voice messages, about {Hours(i.VoiceSeconds)} of audio. ");
         var (groq, openai) = CloudKeys(s);
-        var groqCost = Money(i.VoiceBilled / 3600 * 0.111);
-        var openaiCost = Money(i.VoiceSeconds / 60 * 0.006);
-        var days = Math.Max(1, (int)Math.Ceiling(hours / 2));
+        var groqCost = Money(i.VoiceBilled / 3600 * GroqPerHour(GroqModel(s)));
+        var openaiCost = Money(i.VoiceSeconds / 60 * OpenAiPerMinute());
+        var days = GroqDays(i.VoiceBilled, i.VoiceCount);
         if (!groq && !openai)
         {
             var kept = DictationService(s) is { } d && Catalog.SttById(d).Service is { } svc && s.Key(svc).Length > 0 ? d : null;
@@ -442,7 +458,7 @@ public static class NoteImport
             sb.Append($"With your OpenAI key that's done in minutes and costs about {openaiCost}. ");
         else
         {
-            sb.Append($"A free Groq key only allows so much audio an hour and a day (about 2 hours a day), so with it Tokalot works through them a bit at a time, every hour or two, for about {days} day{(days == 1 ? "" : "s")}. ");
+            sb.Append($"A free Groq key only allows so much audio an hour and a day, so with it Tokalot works through them a bit at a time, for about {days} day{(days == 1 ? "" : "s")} (longer if your account's caps are lower). ");
             sb.Append(openai
                 ? $"When Groq says stop, your OpenAI key takes over, so it's done in minutes for at most about {openaiCost}. "
                 : $"To have it all in minutes: Groq's paid Developer plan (about {groqCost} for this chat), or an OpenAI API key (about {openaiCost}). A ChatGPT subscription doesn't include the API: it's set up and billed separately at platform.openai.com. ");
@@ -450,6 +466,23 @@ public static class NoteImport
         sb.Append("On this computer: free and private with no limits, but slower");
         sb.Append(ModelManager.IsReady ? "." : $" (it downloads the {ModelManager.Of(s.LocalModel).Label} on-device model first).");
         return sb.ToString();
+    }
+
+    /**
+     * Prices checked 1 January 2027. Groq bills at least 10 s per recording: whisper-large-v3-turbo $0.04 an hour,
+     * whisper-large-v3 $0.111. OpenAI: whisper-1 $0.006 a minute until it shuts down on 26 February 2027, then
+     * gpt-transcribe at $0.0045. Same as Android's NoteImport.groqPerHour / openAiPerMinute.
+     */
+    public static double GroqPerHour(string model) => model.Contains("turbo") ? 0.04 : 0.111;
+    public static double OpenAiPerMinute() => Gone.ContainsKey("OPENAI/" + OpenAiTimed) ? 0.0045 : 0.006;
+
+    /** Days a free Groq key takes, from its published free caps (28,800 s of audio and 2,000 recordings a day). */
+    public static int GroqDays(double billedSeconds, int count) => Math.Max(1, (int)Math.Ceiling(Math.Max(billedSeconds / 28_800, count / 2000.0)));
+
+    private static string GroqModel(Settings s)
+    {
+        var groq = Catalog.Stt.First(o => o.Id == "GROQ");
+        return s.SttModel(groq).StartsWith("whisper") ? s.SttModel(groq) : groq.Model;
     }
 
     public static string Hours(double seconds) =>
@@ -599,29 +632,112 @@ public static class NoteImport
                 throw new IOException("Couldn't download the on-device model: " + err);
             return FromLocal(await LocalSegments(file));
         }
-        var groq = Catalog.Stt.First(o => o.Id == "GROQ");
-        var groqModel = s.SttModel(groq).StartsWith("whisper") ? s.SttModel(groq) : groq.Model;
-        var order = choices.Select(id => (Catalog.SttById(id), id == "GROQ" ? groqModel : "whisper-1")).ToList();
+        var order = choices.Where(id => id != "LOCAL").Select(Catalog.SttById).ToList();
         if (order.Count == 0)
             throw new IOException(s.ImportStt is "OPENAI" ? "Add a key for OpenAI in Settings, or pick another service for voice notes and chats"
                 : "Choose Groq for voice notes and chats and add its key in Settings to transcribe recordings");
-        var bytes = await File.ReadAllBytesAsync(file);
+        // Groq and OpenAI take at most 25 MB at a time: a longer recording goes up in pieces.
+        if (new FileInfo(file).Length > CloudMaxBytes) return await InPieces(s, file, order);
+        return await Cloud(s, file, null, order, await File.ReadAllBytesAsync(file), Path.GetFileName(file), 0);
+    }
+
+    /** What Groq and OpenAI take in one upload is 25 MB; a little under, for the form around it. */
+    public const long CloudMaxBytes = 24L << 20;
+
+    /** Ten minutes of audio a piece: as 16 kHz mono FLAC that's about 10 MB. */
+    public const int PieceSeconds = 600;
+
+    /**
+     * Transcribes a recording too big to upload at once: decoded, cut into [PieceSeconds] pieces at quiet moments,
+     * each sent as FLAC, with its times moved along by where it starts.
+     */
+    private static async Task<(List<NoteMedia.Segment>, List<NoteMedia.Word>, double)> InPieces(Settings s, string file, List<SttOption> order)
+    {
+        float[] samples;
+        try { samples = await Task.Run(() => LocalAudio.Decode16k(file)); }
+        catch (Exception e) { throw new IOException("That recording is over 25 MB, more than Groq or OpenAI take at once, and Tokalot couldn't read it to split it up (" + e.Message + "). Transcribe it on this computer, or save it as a smaller file.", e); }
+        var segments = new List<NoteMedia.Segment>();
+        var words = new List<NoteMedia.Word>();
+        foreach (var (from, to) in Pieces(samples, PieceSeconds * 16000))
+        {
+            var at = from / 16000.0;
+            var piece = samples[from..to];
+            var (s1, w1, _) = await Cloud(s, null, piece, order, Flac.Encode(piece), "piece.flac", (to - from) / 16000.0);
+            segments.AddRange(s1.Select(g => new NoteMedia.Segment(g.Start + at, g.End + at, g.Text)));
+            words.AddRange(w1.Select(w => new NoteMedia.Word(w.Text, w.Start + at, w.End + at)));
+        }
+        return (segments, words, samples.Length / 16000.0);
+    }
+
+    /** Where to cut [a] into pieces of about [window] samples: each at the quietest 0.1 s in its last 3 seconds. */
+    public static List<(int From, int To)> Pieces(float[] a, int window)
+    {
+        var list = new List<(int, int)>();
+        var start = 0;
+        while (a.Length - start > window)
+        {
+            var end = start + window;
+            int frame = 1600, best = end;
+            var bestE = double.MaxValue;
+            for (var i = Math.Max(start + 1, end - 48000); i + frame <= end; i += frame / 2)
+            {
+                double e = 0;
+                for (var k = i; k < i + frame; k++) e += a[k] * a[k];
+                if (e < bestE) { bestE = e; best = i + frame / 2; }
+            }
+            list.Add((start, best));
+            start = best;
+        }
+        if (start < a.Length) list.Add((start, a.Length));
+        return list;
+    }
+
+    /** Models a service has said are gone (retired or unknown), so they aren't tried again until the app restarts. */
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> Gone = new();
+
+    /** OpenAI's model with a time for every word. Retired 26 February 2027; after that the dictation model is used. */
+    public const string OpenAiTimed = "whisper-1";
+
+    private static List<string> Models(Settings s, SttOption c) => (c.Id == "GROQ"
+        ? new[] { GroqModel(s), c.Model, "whisper-large-v3" }
+        : new[] { OpenAiTimed, s.SttModel(c) is { Length: > 0 } m ? m : c.Model, c.Model }).Distinct().Where(m => !Gone.ContainsKey(c.Id + "/" + m)).ToList();
+
+    /**
+     * Whether a reply means the model itself is retired or unknown, not that the recording was bad. Services word it
+     * several ways ("model_not_found", "does not exist", "has been deprecated", "decommissioned").
+     */
+    public static bool ModelGone(HttpFail e)
+    {
+        if (e.Code is not (400 or 404)) return false;
+        var m = e.Message.ToLowerInvariant();
+        return m.Contains("model") && new[] { "not found", "not_found", "does not exist", "deprecat", "decommission", "retired", "no longer", "not supported", "unknown", "invalid model" }.Any(m.Contains);
+    }
+
+    /** One upload's worth, through the keys in [order] and then the on-device model. A piece has no [file], only its [samples]. */
+    private static async Task<(List<NoteMedia.Segment>, List<NoteMedia.Word>, double)> Cloud(Settings s, string? file, float[]? samples, List<SttOption> order, byte[] bytes, string name, double length)
+    {
         Exception? last = null;
         HttpFail? limit = null;
         var refused = new List<string>();
-        foreach (var (c, model) in order)
+        foreach (var c in order)
         {
-            try
+            // A retired model moves on to the service's next one, so an OpenAI import keeps working after whisper-1 goes.
+            foreach (var model in Models(s, c))
             {
-                var got = Parse(await Send(c.BaseUrl, s.Key(c.Service), model, bytes, Path.GetFileName(file), !s.AutoLanguage));
-                KeyTrouble = refused.Count == 0 ? null : $"{string.Join(" and ", refused)} key refused, used {c.Label}";
-                return got;
-            }
-            catch (HttpFail e) when (e.Code == 429) { if (limit == null) limit = e; else last = e; }
-            catch (Exception e)
-            {
-                last = e;
-                if (e is HttpFail { Code: 401 or 402 or 403 }) refused.Add(c.Label);
+                try
+                {
+                    var got = Parse(await Send(c.BaseUrl, s.Key(c.Service!), model, bytes, name, !s.AutoLanguage), length);
+                    KeyTrouble = refused.Count == 0 ? null : $"{string.Join(" and ", refused)} key refused, used {c.Label}";
+                    return got;
+                }
+                catch (HttpFail e) when (e.Code == 429) { if (limit == null) limit = e; else last = e; break; }
+                catch (HttpFail e) when (ModelGone(e)) { last = e; Gone[c.Id + "/" + model] = true; }
+                catch (Exception e)
+                {
+                    last = e;
+                    if (e is HttpFail { Code: 401 or 402 or 403 }) refused.Add(c.Label);
+                    break;
+                }
             }
         }
         // Groq's limit counts for more than why the other service failed: waiting it out will work. The card still
@@ -641,7 +757,7 @@ public static class NoteImport
             {
                 if (!ModelManager.IsReady && await ModelManager.Download(new Progress<int>()) is { } err)
                     throw new IOException("Couldn't download the on-device model: " + err);
-                segs = await LocalSegments(file);
+                segs = file != null ? await LocalSegments(file) : await Local.TranscribeSegments(samples!, "", !s.AutoLanguage);
             }
             catch (Exception e) { throw last ?? e; }
             KeyTrouble = refused.Count > 0 ? $"{string.Join(" and ", refused)} key refused, used the on-device model" : null;
@@ -688,10 +804,16 @@ public static class NoteImport
     {
         using var form = new MultipartFormDataContent();
         form.Add(new StringContent(model), "model");
-        if (english) form.Add(new StringContent("en"), "language");
-        form.Add(new StringContent("verbose_json"), "response_format");
-        form.Add(new StringContent("word"), "timestamp_granularities[]");
-        form.Add(new StringContent("segment"), "timestamp_granularities[]");
+        if (model.StartsWith("whisper"))
+        {
+            if (english) form.Add(new StringContent("en"), "language");
+            form.Add(new StringContent("verbose_json"), "response_format");
+            form.Add(new StringContent("word"), "timestamp_granularities[]");
+            form.Add(new StringContent("segment"), "timestamp_granularities[]");
+        }
+        // gpt-transcribe and the like: text only, no word times (the player shares the time out over the words), and
+        // the language left to the model, since they take it as a list rather than one code.
+        else form.Add(new StringContent("json"), "response_format");
         var content = new ByteArrayContent(audio);
         content.Headers.ContentType = new MediaTypeHeaderValue(Mime(Path.GetExtension(name).TrimStart('.')));
         form.Add(content, "file", name);
@@ -712,10 +834,13 @@ public static class NoteImport
         return JsonNode.Parse(body) ?? throw new IOException("Empty response");
     }
 
-    /** The segments, timed words and length of a verbose_json reply. With no segments, the whole text is one. */
-    public static (List<NoteMedia.Segment>, List<NoteMedia.Word>, double) Parse(JsonNode reply)
+    /**
+     * The segments, timed words and length of a verbose_json reply. With no segments (a plain json reply), the whole
+     * text is one, lasting the reply's duration or, when it gives none, [length].
+     */
+    public static (List<NoteMedia.Segment>, List<NoteMedia.Word>, double) Parse(JsonNode reply, double length = 0)
     {
-        var duration = (double?)reply["duration"] ?? 0;
+        var duration = (double?)reply["duration"] is double d && d > 0 ? d : length;
         var segments = (reply["segments"] as JsonArray)?.Select(x => new NoteMedia.Segment(
             (double?)x?["start"] ?? 0, (double?)x?["end"] ?? 0, (string?)x?["text"] ?? "")).ToList() ?? new();
         if (segments.Count == 0) segments.Add(new NoteMedia.Segment(0, duration, (string?)reply["text"] ?? ""));

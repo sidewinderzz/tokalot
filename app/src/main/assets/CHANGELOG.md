@@ -6,6 +6,13 @@ the text of each GitHub release. Add a "## <versionName>" section, newest first,
 versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per change.
 -->
 
+## 2.02 · 2027-01-01
+- Big WhatsApp chats and long recordings are safer. If the transcription service turns down 3 voice messages in a row, the chat stops with the reason instead of marking every message "unreadable" and calling it done. Try again picks up where it stopped.
+- OpenAI imports keep working after OpenAI shuts down whisper-1 on 26 February 2027: Tokalot moves on to gpt-transcribe by itself (those notes have no per-word times, so tapping a word jumps close to it rather than exactly).
+- Recordings over 25 MB (about half an hour of normal phone audio) used to fail in the cloud. They're now sent in 10-minute pieces, cut at a quiet moment.
+- On this phone, long recordings are transcribed 10 minutes at a time, so an hour-long recording no longer runs out of memory.
+- Cost estimates on the big-chat card use today's prices: Groq's turbo model costs $0.04 an hour (the card said $0.111, which is the bigger model's price).
+
 ## 2.01 · 2027-01-01
 - Dictation no longer uses up Groq's daily allowance as fast: long dictations stop being sent in pieces when few requests are left for the day, and a warning says so in plain words when a key is out.
 - If the AI cleanup drops or rewords too many of the words you said, your own words are typed instead. Fillers, numbers and "scratch that" don't count.

@@ -395,7 +395,7 @@ object Listen {
     // ---------- the sound file ----------
 
     /** Raw 16-bit mono samples, streamed from [pcm] into an AAC (.m4a) file, about a tenth the size. */
-    private fun encodeAac(pcm: File, rate: Int, dest: File) {
+    fun encodeAac(pcm: File, rate: Int, dest: File) {
         val fmt = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, rate, 1).apply {
             setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
             setInteger(MediaFormat.KEY_BIT_RATE, 48_000)
