@@ -27,7 +27,7 @@ class FlickLayoutTest {
         assertEquals(-90.0, Math.toDegrees(items[1].angle), 0.01) // Reminder straight up
     }
 
-    /** Shelby's edge case: the button parked against the right edge. Nothing goes off screen. */
+    /** Edge case: the button parked against the right edge. Nothing goes off screen. */
     @Test fun againstTheRightEdgeItTurnsLeft() {
         val items = at(970f, 1500f)
         assertTrue(onScreen(items))
