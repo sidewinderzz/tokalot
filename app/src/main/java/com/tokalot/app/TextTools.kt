@@ -207,7 +207,8 @@ object TextTools {
      * something was taken back ("no wait") far more may go.
      */
     fun lostText(input: String, output: String): Boolean {
-        fun words(s: String) = s.lowercase().replace('’', '\'').split(Regex("[^\\p{L}\\p{N}']+")).filter { it.length > 1 || it == "i" || it == "a" }
+        // Apostrophes don't count: the Very casual style types "I'll" as "ill" on purpose.
+        fun words(s: String) = s.lowercase().replace("’", "").replace("'", "").split(Regex("[^\\p{L}\\p{N}]+")).filter { it.length > 1 || it == "i" || it == "a" }
         val said = words(input).filterIndexed { i, w -> w !in NOT_KEPT }.fold(ArrayList<String>()) { l, w -> if (l.lastOrNull() != w) l.add(w); l }
         if (said.size < 6) return false // too little to judge by
         val typed = words(output).groupingBy { it }.eachCount().toMutableMap()

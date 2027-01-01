@@ -6,11 +6,20 @@ the text of each GitHub release. Add a "## <versionName>" section, newest first,
 versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per change.
 -->
 
-## 2.01 · 2026-12-22
+## 2.01 · 2027-01-01
+- Dictation no longer uses up Groq's daily allowance as fast: long dictations stop being sent in pieces when few requests are left for the day, and a warning says so in plain words when a key is out.
+- If the AI cleanup drops or rewords too many of the words you said, your own words are typed instead. Fillers, numbers and "scratch that" don't count.
+- New switch in Settings › Speech & AI: "Use the on-device model". Off, a dictation the cloud can't do fails and its recording stays in History to try again, instead of using the less accurate phone model. Each downloaded model can now be deleted, the one in use too.
+- Dictation records from Android's speech-recognition input, without the volume boosting and effects meant for calls (the plain mic where a phone won't open it).
+- Keyboard: words you dictated are left as dictated; the keyboard no longer learns words it hasn't checked.
+- Keyboard: something you copied comes back on the bar right after a full stop or comma, for 5 minutes after the copy.
+- Keyboard: opens faster while Tokalot's keyboard is in use, because the floating mic no longer looks through the other app's screen.
+- Keyboard: short forms (tf, alr) and held letters ("wayyyy") stay as typed, and the neural test switch no longer turns names into other words.
 - A voice note whose key ran out of credit no longer gets stuck. OpenAI's newer "You have no credits remaining" reply was read as a short rate limit, so Tokalot waited instead of moving on; now it counts as out of credit and the recording is transcribed on this phone (the on-device model downloads first if needed).
 - Failed voice notes and chats have an "On this phone" button, so you can always transcribe them with the on-device model yourself.
 - Card errors are in plain words ("the OpenAI key is out of credit") instead of the raw HTTP reply.
 - Automatic for voice notes and chats now leaves alone whichever service you dictate with, not just Groq: it uses another key if you have one, otherwise this phone. Pick your dictation service for them yourself if you want it used.
+- Thanks to tester flyboy-byte for most of these.
 
 ## 2.00 · 2026-12-22
 - Keyboard: words spelled the way they sound, texting style, stay as you typed them: "cud", "wud", "shud", "luv", "wat", "nite", "neva", "thanx" and about a hundred more. They were being swapped for a different word ("cud" became "did"), often a moment later. Where the word they stand for makes no sense ("on my wat") it's still fixed.

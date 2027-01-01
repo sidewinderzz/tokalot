@@ -35,6 +35,8 @@ class LogicTest {
         assertTrue(TextTools.lostText(long, "I propose an excursion to the lake this weekend, transporting our vintage canoe."))
         assertFalse(TextTools.lostText("um " + long + " period", "So I was thinking we could drive out to the lake on Saturday and bring the old canoe with us."))
         assertFalse(TextTools.lostText("the total came to twenty five percent of one thousand two hundred dollars for the whole job", "The total came to 25% of \$1,200 for the whole job."))
+        // Very casual drops apostrophes on purpose: not a lost word.
+        assertFalse(TextTools.lostText("I'll tell you what I don't get, I can't find the one you're on about and it's late", "ill tell you what i dont get, i cant find the one youre on about and its late"))
         assertFalse(TextTools.lostText("let's meet at the north gate on Tuesday no wait make that Wednesday at the usual time", "Let's meet at the north gate Wednesday at the usual time."))
         assertFalse(TextTools.addedText(said, said))
         assertFalse(TextTools.addedText(said, "Could you create me a demo SVG logo for this app, maybe just the letter N? Give me three radically different designs."))
