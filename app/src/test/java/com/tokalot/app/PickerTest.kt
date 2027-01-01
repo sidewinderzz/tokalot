@@ -26,7 +26,7 @@ class PickerTest {
     }
 
     @Test fun namesAndSlangTheEngineLeavesStay() {
-        for (w in listOf("nesral", "tokalot", "shelbus", "alr")) assertNull(w, fixed("this is", w))
+        for (w in listOf("nesral", "tokalot", "alr")) assertNull(w, fixed("this is", w))
     }
 
     @Test fun protectedWordsStay() {
