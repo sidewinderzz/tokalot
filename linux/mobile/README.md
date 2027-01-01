@@ -74,7 +74,7 @@ the compact window and whether the installed PipeWire, wtype and clipboard
 tools work. Compare keyboard idle memory against squeekboard under the same
 compositor.
 
-For an Omamobile contribution, ship a small package recipe pinned to Shelby's
+For an Omamobile contribution, ship a small package recipe pinned to the Tokalot
 release asset and checksum. Omamobile's keyboard chooser currently has an
 explicit keyboard list and an early-crash fallback. Add a `tokalot-mobile`
 choice with the same fallback and protect hardware-only Hyprland bindings
