@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Download Tokalot</title>
+<meta name="description" content="Download Tokalot, voice typing for Android, Windows, Mac and Linux.">
+<meta property="og:title" content="Download Tokalot">
+<meta property="og:description" content="Voice typing for Android, Windows, Mac and Linux. Talk, and it types what you meant.">
+<meta property="og:image" content="https://sidewinderzz.github.io/tokalot/readme/social-preview.png">
+<link rel="icon" href="icon.png">
+<style>
+  :root {
+    --bg: #fbfaf7; --card: #ffffff; --text: #1c1c1e; --muted: #6b6b70; --line: #e6e3dc;
+    --accent: #f2a93b; --accent-ink: #1c1c1e; --accent-soft: #fdf1dc;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #121214; --card: #1c1c1f; --text: #f2f2f4; --muted: #a0a0a8; --line: #2c2c31; --accent-soft: #2e2615; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
+  main { max-width: 860px; margin: 0 auto; padding: 32px 20px 56px; }
+  header { display: flex; align-items: center; gap: 14px; margin-bottom: 8px; }
+  header img { width: 52px; height: 52px; border-radius: 12px; }
+  h1 { font-size: 28px; margin: 0; letter-spacing: -0.01em; }
+  .tag { color: var(--muted); margin: 0 0 28px; }
+  a { color: inherit; }
+
+  .hero { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 28px; text-align: center; }
+  .hero .for { color: var(--muted); margin: 0 0 14px; font-size: 15px; }
+  .big { display: inline-flex; align-items: center; gap: 10px; background: var(--accent); color: var(--accent-ink); text-decoration: none;
+         font-weight: 700; font-size: 20px; padding: 16px 30px; border-radius: 14px; min-height: 56px; }
+  .big:hover { filter: brightness(1.05); }
+  .big:focus-visible, .row a:focus-visible { outline: 3px solid var(--text); outline-offset: 3px; }
+  .hero .sub { margin: 14px 0 0; color: var(--muted); font-size: 14px; }
+  .hero .alt { margin: 10px 0 0; font-size: 15px; }
+  .steps { text-align: left; max-width: 560px; margin: 20px auto 0; padding: 14px 18px 14px 36px; background: var(--accent-soft); border-radius: 12px; font-size: 15px; }
+  .steps li + li { margin-top: 6px; }
+  .note { margin: 14px auto 0; max-width: 560px; font-size: 15px; }
+
+  h2 { font-size: 18px; margin: 40px 0 12px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; }
+  .row { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 4px; }
+  .row.mine { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .row b { font-size: 16px; }
+  .row span { color: var(--muted); font-size: 14px; flex: 1; }
+  .row a { margin-top: 10px; align-self: flex-start; text-decoration: none; font-weight: 600; padding: 9px 16px; border-radius: 10px;
+           border: 1px solid var(--line); min-height: 44px; display: inline-flex; align-items: center; }
+  .row.mine a { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  .row a:hover { border-color: var(--accent); }
+  .ver { font-variant-numeric: tabular-nums; }
+
+  details { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 4px 16px; margin-top: 10px; }
+  summary { cursor: pointer; font-weight: 600; padding: 12px 0; min-height: 44px; }
+  details p, details ol { margin: 0 0 14px; font-size: 15px; }
+  footer { margin-top: 40px; color: var(--muted); font-size: 14px; }
+  footer a { margin-right: 16px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <img src="icon.png" alt="">
+    <h1>Download Tokalot</h1>
+  </header>
+  <p class="tag">Voice typing for your phone and your computer. Talk, and it types what you meant. Free and open source.</p>
+
+  <section class="hero" aria-live="polite">
+    <p class="for" id="for">Finding the right download for this device…</p>
+    <a class="big" id="big" href="https://github.com/sidewinderzz/tokalot/releases">Download</a>
+    <p class="sub" id="sub"></p>
+    <p class="alt" id="alt" hidden></p>
+    <ol class="steps" id="steps" hidden></ol>
+    <p class="note" id="note" hidden></p>
+  </section>
+
+  <h2>Every download</h2>
+  <div class="grid" id="grid"></div>
+
+  <h2>Help</h2>
+  <details>
+    <summary>Which Windows do I have, Intel/AMD or ARM?</summary>
+    <p>Open <b>Settings › System › About</b> and look at <b>System type</b>. If it says <b>ARM-based processor</b> (most Snapdragon laptops, like Surface Pro X or Copilot+ PCs with Snapdragon), get <b>Windows on ARM</b>. Otherwise get <b>Windows</b>. Not sure? The regular Windows one also runs on ARM PCs, a bit slower, and moves itself to the ARM build at its next update.</p>
+  </details>
+  <details>
+    <summary>Is there an iPhone app?</summary>
+    <p>Not yet. Tokalot is on Android, Windows, Mac and Linux.</p>
+  </details>
+  <details>
+    <summary>Do I need to pay or make an account?</summary>
+    <p>No. You bring your own free API key (Groq's free tier covers most people) or use the offline mode. There is no Tokalot account or server. The app walks you through it the first time you open it.</p>
+  </details>
+  <details>
+    <summary>Want new Android features early?</summary>
+    <p>Install the <a id="betaLink" href="https://github.com/sidewinderzz/tokalot/releases/download/android-beta/Tokalot-beta.apk">Android beta</a> instead, or turn on <b>Get beta updates</b> in the app under Settings › About. Betas are less tested.</p>
+  </details>
+
+  <footer>
+    <a href="https://github.com/sidewinderzz/tokalot">About Tokalot</a>
+    <a href="https://github.com/sidewinderzz/tokalot/releases">Older versions</a>
+    <a href="https://github.com/sidewinderzz/tokalot/issues/new/choose">Report a problem</a>
+  </footer>
+</main>
+
+<script>
+(() => {
+  const REPO = "https://github.com/sidewinderzz/tokalot";
+  const DL = REPO + "/releases/download/";
+
+  // Every download. Windows has fixed links (the rolling "desktop" release); the others are filled in
+  // from GitHub's list of releases below, and fall back to the releases page if it can't be read.
+  const P = {
+    windows:      { name: "Windows",            what: "Windows 10 and 11, Intel or AMD PCs (most PCs)", url: DL + "desktop/TokalotSetup.exe", file: "TokalotSetup.exe" },
+    "windows-arm":{ name: "Windows on ARM",     what: "Snapdragon laptops and other ARM PCs",            url: DL + "desktop/TokalotSetup-arm64.exe", file: "TokalotSetup-arm64.exe" },
+    android:      { name: "Android",            what: "Phones and tablets, Android 8 or newer",          url: REPO + "/releases/latest" },
+    mac:          { name: "Mac",                what: "Apple silicon (M1 or newer), macOS 15 or newer. Experimental", url: REPO + "/releases?q=mac-v&expanded=true" },
+    linux:        { name: "Linux",              what: "64-bit Intel or AMD. Beta",                       url: REPO + "/releases?q=linux-v&expanded=true" },
+    "linux-arm":  { name: "Linux on ARM",       what: "Raspberry Pi 4/5 and other 64-bit ARM. Beta",     url: REPO + "/releases?q=linux-v&expanded=true" },
+  };
+  const ORDER = ["windows", "windows-arm", "android", "mac", "linux", "linux-arm"];
+
+  const STEPS = {
+    windows: [
+      "Open <b>TokalotSetup.exe</b> from your downloads.",
+      "If Windows says <b>“Windows protected your PC”</b>, click <b>More info</b>, then <b>Run anyway</b>. It shows this because the installer isn't code-signed yet.",
+      "Tokalot opens and sits in the tray. Click into any text box, hold <b>Ctrl+Win</b> and talk.",
+    ],
+    android: [
+      "Open the downloaded <b>.apk</b> file (tap the download notification, or find it in Files › Downloads).",
+      "If your phone asks, allow your browser to <b>install unknown apps</b>, then tap <b>Install</b>.",
+      "Open Tokalot and follow the short setup. It updates itself after that.",
+    ],
+    mac: [
+      "Open the downloaded zip and move <b>Tokalot.app</b> to <b>Applications</b>.",
+      "The first time, open it, then go to <b>System Settings › Privacy &amp; Security</b> and click <b>Open Anyway</b> (it isn't signed by Apple yet).",
+      "Allow the three permissions it asks for, then hold <b>Ctrl+Cmd</b> and talk.",
+    ],
+    linux: [
+      "Unpack it: <code>mkdir -p ~/.local/opt &amp;&amp; tar -xzf Tokalot-linux-*.tar.gz -C ~/.local/opt</code>",
+      "Run <code>~/.local/opt/Tokalot/Tokalot</code>. It shows two one-time permission commands with a Copy button.",
+      "Log out and back in, then hold <b>Ctrl+Super</b> and talk. <a href=\"" + REPO + "/blob/main/linux/README.md\">Full Linux guide</a>",
+    ],
+  };
+  STEPS["windows-arm"] = STEPS.windows.map(s => s.replace("TokalotSetup.exe", "TokalotSetup-arm64.exe"));
+  STEPS["linux-arm"] = STEPS.linux;
+
+  const $ = id => document.getElementById(id);
+  const params = new URLSearchParams(location.search);
+  const asked = (params.get("get") || location.hash.slice(1) || "").toLowerCase();
+
+  function renderGrid(mine) {
+    $("grid").innerHTML = ORDER.map(k => {
+      const p = P[k];
+      return `<div class="row${k === mine ? " mine" : ""}"><b>${p.name}${k === mine ? " · this device" : ""}</b>` +
+        `<span>${p.what}${p.version ? ` · <span class="ver">version ${p.version}</span>` : ""}</span>` +
+        `<a href="${p.url}" data-k="${k}">Download${p.size ? " (" + p.size + ")" : ""}</a></div>`;
+    }).join("");
+  }
+
+  function showHero(k, how) {
+    const p = P[k];
+    $("for").textContent = how;
+    $("big").textContent = "Download for " + p.name;
+    $("big").href = p.url;
+    $("sub").innerHTML = [p.version ? "Version " + p.version : "", p.size, p.what].filter(Boolean).join(" · ");
+    $("steps").innerHTML = (STEPS[k] || []).map(s => "<li>" + s + "</li>").join("");
+    $("steps").hidden = !STEPS[k];
+    const other = k === "windows" ? "windows-arm" : k === "windows-arm" ? "windows" : k === "linux" ? "linux-arm" : k === "linux-arm" ? "linux" : null;
+    if (other) {
+      $("alt").innerHTML = `Not right? <a href="${P[other].url}">Get ${P[other].name} instead</a>`;
+      $("alt").hidden = false;
+    }
+  }
+
+  // Which download fits this device. Browsers say little about the processor: Chrome and Edge on
+  // Windows tell ARM apart through userAgentData; other browsers get the Intel/AMD build, with the ARM
+  // one offered just under it (and an x64 copy on an ARM PC moves itself to ARM at its next update).
+  async function detect() {
+    const ua = navigator.userAgent;
+    if (/iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return { k: null, ios: true };
+    if (/Android/.test(ua)) return { k: "android", how: "Looks like you're on Android." };
+    if (/Windows/.test(ua)) {
+      let arm = /ARM64|aarch64/i.test(ua);
+      try {
+        if (navigator.userAgentData && navigator.userAgentData.getHighEntropyValues) {
+          const v = await navigator.userAgentData.getHighEntropyValues(["architecture"]);
+          if (v.architecture) arm = v.architecture === "arm";
+        }
+      } catch (e) {}
+      return arm ? { k: "windows-arm", how: "Looks like you're on a Windows on ARM PC." }
+                 : { k: "windows", how: "Looks like you're on Windows." };
+    }
+    if (/Macintosh|Mac OS X/.test(ua)) return { k: "mac", how: "Looks like you're on a Mac." };
+    if (/CrOS/.test(ua)) return { k: "android", how: "Looks like you're on a Chromebook. The Android app works on Chromebooks with Play apps turned on." };
+    if (/Linux/.test(ua)) return /aarch64|arm64|armv8/i.test(ua)
+      ? { k: "linux-arm", how: "Looks like you're on Linux (ARM)." } : { k: "linux", how: "Looks like you're on Linux." };
+    return { k: null };
+  }
+
+  function mb(bytes) { return bytes ? (bytes / 1048576).toFixed(bytes < 10485760 ? 1 : 0) + " MB" : ""; }
+
+  // Newest version of each app from GitHub's release list (works without signing in).
+  async function fillFromReleases() {
+    const r = await fetch("https://api.github.com/repos/sidewinderzz/tokalot/releases?per_page=60", { headers: { Accept: "application/vnd.github+json" } });
+    if (!r.ok) return;
+    const list = await r.json();
+    const first = (test) => list.find(x => !x.draft && test(x));
+    const set = (k, rel, match) => {
+      const a = rel && rel.assets.find(a => match.test(a.name));
+      if (a) Object.assign(P[k], { url: a.browser_download_url, size: mb(a.size), file: a.name, version: rel.tag_name.replace(/^[a-z-]*v/, "") });
+    };
+    set("android", first(x => /^v\d/.test(x.tag_name) && !x.prerelease), /\.apk$/);
+    set("mac", first(x => /^mac-v/.test(x.tag_name)), /\.zip$/);
+    const linux = first(x => /^linux-v/.test(x.tag_name));
+    set("linux", linux, /linux-x64.*\.tar\.gz$/);
+    set("linux-arm", linux, /linux-arm64.*\.tar\.gz$/);
+    const win = first(x => /^desktop-v/.test(x.tag_name));
+    if (win) for (const k of ["windows", "windows-arm"]) {
+      P[k].version = win.tag_name.replace("desktop-v", "");
+      const a = win.assets.find(a => a.name === P[k].file);
+      if (a) P[k].size = mb(a.size);
+    }
+    const beta = list.find(x => x.tag_name === "android-beta");
+    if (beta) $("betaLink").textContent = beta.name.replace("Tokalot ", "Android beta ");
+  }
+
+  (async () => {
+    renderGrid(null);
+    const [d] = await Promise.all([detect(), fillFromReleases().catch(() => {})]);
+    // ?get=windows (or #windows) jumps straight to that download, for links in the README and elsewhere.
+    if (P[asked]) {
+      showHero(asked, "Your download should start in a moment.");
+      renderGrid(asked);
+      if (!/releases(\/latest|\?)/.test(P[asked].url)) setTimeout(() => { location.href = P[asked].url; }, 400);
+      return;
+    }
+    if (d.k) {
+      showHero(d.k, d.how);
+      renderGrid(d.k);
+    } else {
+      $("for").textContent = d.ios ? "Tokalot isn't on iPhone or iPad yet. Pick the device you'll use it on:" : "Pick your device below.";
+      $("big").hidden = true;
+      renderGrid(null);
+    }
+  })();
+})();
+</script>
+</body>
+</html>

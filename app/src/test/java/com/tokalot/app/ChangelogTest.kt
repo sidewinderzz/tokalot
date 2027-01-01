@@ -65,6 +65,13 @@ class ChangelogTest {
         )
     }
 
+    @Test fun releaseTextLeavesOutTheDownloadNote() {
+        assertEquals(
+            "• Faster uploads",
+            Changelog.releaseText("- Faster uploads\n\n<!-- download -->\n---\n**Download:** on your phone, tap the .apk below."),
+        )
+    }
+
     /** The release workflow and the app both read this file, so a released version must have its section. */
     @Test fun bundledChangelogCoversThisVersion() {
         val version = Regex("versionName = \"([^\"]+)\"").find(File("build.gradle.kts").readText())!!.groupValues[1]

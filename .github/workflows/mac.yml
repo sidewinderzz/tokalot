@@ -255,5 +255,10 @@ jobs:
           done
           if [ "$PENDING" -gt 0 ]; then echo "The other builds didn't finish in time; not publishing."; exit 1; fi
           echo "$RUNS"
+          {
+            echo "**To install:** download **Tokalot-mac-arm64-$VERSION.zip** below (Macs with Apple silicon, M1 or newer), open it and move Tokalot.app to Applications. Other devices: [download page](https://sidewinderzz.github.io/tokalot/)."
+            echo
+            cat mac/RELEASE_NOTES.md
+          } > release-notes.md
           gh release create "$TAG" "Tokalot-mac-arm64-$VERSION.zip" --target "$GITHUB_SHA" --prerelease --latest=false \
-            --title "Tokalot for Mac $VERSION (experimental)" --notes-file mac/RELEASE_NOTES.md
+            --title "Tokalot for Mac $VERSION (experimental)" --notes-file release-notes.md

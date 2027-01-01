@@ -7,6 +7,11 @@
 - Card errors are in plain words ("the OpenAI key is out of credit") instead of the raw HTTP reply.
 - Automatic for voice notes and chats now leaves alone whichever service you dictate with, not just Groq: it uses another key if you have one, otherwise this computer. Pick your dictation service for them yourself if you want it used.
 
+## New in 0.35.1
+
+- Linux phone build (experimental, thanks to tester flyboy-byte): the keyboard's Mic button no longer drops its command when the app is busy, terminals are detected reliably (and apps whose names merely contain a terminal's name are no longer taken for one), and the level meter stays smooth.
+- An API key already saved in your login keyring is found on a fresh install, on desktop Linux too.
+
 ## New in 0.35.0
 
 - New, experimental: Tokalot for Linux phones (thanks to tester flyboy-byte). Download Tokalot-linux-mobile-arm64-0.35.0.tar.gz from this release. It has a phone build of the app that uses cloud speech only (add a Groq key), and its own touch keyboard for Wayland phones with swipe typing, autocorrect, a row of terminal keys and the mic built in. It has been tested on one phone setup (Omamobile on Hyprland); see MOBILE.md inside the download. Experimental means it may not get every new feature right away.

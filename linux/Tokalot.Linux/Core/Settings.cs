@@ -208,12 +208,16 @@ public sealed class Settings
         lock (Gate) EncryptedKeys[service] = where;
     }
 
-    /** The keyring turned a key away and it went to the file instead: correct the note. (Called from a background thread.) */
-    internal void NoteKeyPlace(string service, string where)
+    /** The keyring turned a key away and it went to the file instead, or an existing keyring key was found on fresh settings. */
+    internal void NoteKeyPlace(string service, string where, bool addIfMissing = false)
     {
         lock (Gate)
         {
-            if (!EncryptedKeys.TryGetValue(service, out var w) || w == where) return;
+            if (EncryptedKeys.TryGetValue(service, out var w))
+            {
+                if (w == where) return;
+            }
+            else if (!addIfMissing) return;
             EncryptedKeys[service] = where;
         }
         try { Save(); } catch { }

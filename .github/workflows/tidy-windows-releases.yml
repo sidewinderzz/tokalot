@@ -1,0 +1,50 @@
+name: Tidy Windows release pages
+
+# One-off cleanup (2026-12-19): older desktop-v<version> releases carried the update files (feeds,
+# .nupkg packages, portable zips) next to the installers, which made their pages confusing. Installed
+# apps only ever read the rolling "desktop" release, so those copies are deleted here and each
+# desktop-v<version> release keeps just TokalotSetup.exe and TokalotSetup-arm64.exe. The rolling
+# "desktop" release is never touched. Safe to run again: it only removes what is left to remove.
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/tidy-windows-releases.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: download-tally
+
+jobs:
+  tidy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Count downloads first, so the README's downloads badge keeps them (see download_tally.py).
+      - name: Update the downloads ledger
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/download_tally.py
+
+      - name: Keep only the installers on desktop-v releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          REPO="$GITHUB_REPOSITORY"
+          removed=0
+          for page in $(seq 1 10); do
+            json=$(gh api "repos/$REPO/releases?per_page=100&page=$page")
+            rows=$(echo "$json" | jq -r '.[] | select(.tag_name | startswith("desktop-v")) | .tag_name as $t | .assets[]
+                    | select(.name != "TokalotSetup.exe" and .name != "TokalotSetup-arm64.exe") | "\(.id) \($t) \(.name)"')
+            while read -r id tag name; do
+              [ -n "$id" ] || continue
+              echo "Removing $name from $tag"
+              gh api -X DELETE "repos/$REPO/releases/assets/$id"
+              removed=$((removed + 1))
+            done <<< "$rows"
+            [ "$(echo "$json" | jq length)" -eq 100 ] || break
+          done
+          echo "Removed $removed files."
