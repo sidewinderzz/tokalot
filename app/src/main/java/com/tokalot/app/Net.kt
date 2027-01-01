@@ -287,6 +287,7 @@ object CloudStt {
                 out.write(tail)
             }
             val t1 = System.nanoTime()
+            SttAllowance.heard(baseUrl, conn.responseCode, conn.getHeaderField("x-ratelimit-remaining-requests"))
             val reply = Net.readResponse(conn)
             call?.let { it.sendMs += (t1 - t0) / 1_000_000; it.waitMs += (System.nanoTime() - t1) / 1_000_000 }
             text(reply)
@@ -348,4 +349,31 @@ object Loudness {
         if (g == 1f) return a
         return FloatArray(a.size) { (a[it] * g).coerceIn(-0.99f, 0.99f) }
     }
+}
+
+/**
+ * How many speech requests the service still allows today, as its last reply said (Groq sends
+ * x-ratelimit-remaining-requests with every answer). Some keys get as few as 100 a day, and "Transcribe while I
+ * talk" spends one per 10-second piece, so a few long dictations used it up and every dictation after that fell
+ * back to the phone's own, weaker model. When it runs low, dictations go up whole: one request each.
+ * In memory only; a reply that carries no count leaves it as it was. Same as the desktop apps' SttAllowance.
+ */
+object SttAllowance {
+    /** Below this many requests left today, recordings are no longer sent in pieces. */
+    const val LOW = 30
+    private val left = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
+    fun heard(baseUrl: String, code: Int, remaining: String?) {
+        val n = remaining?.trim()?.toIntOrNull()
+        when {
+            n != null -> left[baseUrl] = n
+            code == 429 -> left[baseUrl] = 0
+        }
+    }
+
+    /** True when the service said it has fewer than [LOW] requests left today. */
+    fun low(baseUrl: String): Boolean = (left[baseUrl] ?: Int.MAX_VALUE) < LOW
+
+    /** For tests. */
+    fun reset() = left.clear()
 }

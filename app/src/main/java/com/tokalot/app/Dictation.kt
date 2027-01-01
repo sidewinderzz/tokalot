@@ -154,6 +154,8 @@ class Dictation(context: Context) {
         val prefs = Prefs(app)
         if (!prefs.liveStt || !prefs.cloudSttReady || !prefs.cleanupReady) return null
         val c = prefs.stt
+        // Few requests left today: the whole recording goes up as one, so the rest of the day's dictations still get them.
+        if (SttAllowance.low(c.baseUrl)) return null
         val hint = hint(prefs)
         return LiveStt { piece, call ->
             sendPcm(prefs, c, piece, hint, piece.size * 1000L / Recorder.SAMPLE_RATE, call, small = Link.slow(app))
@@ -161,7 +163,7 @@ class Dictation(context: Context) {
     }
 
     /** The dictionary as a hint for the speech model (see [hintWords]). */
-    private fun hint(prefs: Prefs) = hintWords(prefs.words, prefs.kbLearned)
+    private fun hint(prefs: Prefs) = hintWords(TextTools.speechWords(prefs.words), prefs.kbLearned)
 
     /** Main thread. Aborts the dictation in progress, if any; its onDone gets [CANCELLED]. */
     fun cancel() { current?.halt(CANCELLED) }
@@ -308,7 +310,7 @@ class Dictation(context: Context) {
                 call.check()
                 if (!outOfTime.get()) Reports.dictationFailed("speech to text", c.name, e, audioMs)
                 if (outOfTime.get()) weakSwitch = true
-                else if (warnings.isEmpty()) warnings += "${c.label} failed: ${e.message?.take(80)}"
+                else if (warnings.isEmpty()) warnings += TextTools.sttTrouble(c.label, e.message)
                 // No answer at all (rather than an error from the service): the connection is the problem, and the
                 // next provider would only wait out the same timeout. Use the phone's own model if it's there.
                 if (e !is HttpException && ModelManager.isReady(app)) { offline = true; break }
