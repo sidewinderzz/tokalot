@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Download Tokalot</title>
-<meta name="description" content="Download Tokalot, voice typing for Android, Windows, Mac and Linux.">
+<meta name="description" content="Download Tokalot, free voice typing for Android, Windows, Mac and Linux: talk in any app, voice notes and reminders, WhatsApp voice messages as text, and an optional keyboard.">
 <meta property="og:title" content="Download Tokalot">
 <meta property="og:description" content="Voice typing for Android, Windows, Mac and Linux. Talk, and it types what you meant.">
 <meta property="og:image" content="https://sidewinderzz.github.io/tokalot/readme/social-preview.png">
@@ -50,6 +50,23 @@
   .row a:hover { border-color: var(--accent); }
   .ver { font-variant-numeric: tabular-nums; }
 
+
+  /* What Tokalot does */
+  .lead { color: var(--muted); margin: -4px 0 16px; font-size: 15px; }
+  .shots { display: flex; gap: 14px; overflow-x: auto; scroll-snap-type: x mandatory; padding: 4px 2px 14px; margin: 0 -2px; }
+  .shots figure { flex: 0 0 auto; margin: 0; scroll-snap-align: start; width: 200px; }
+  .shots figure.wide { width: 440px; }
+  .shots img { display: block; width: 100%; height: auto; border-radius: 16px; border: 1px solid var(--line); background: var(--card); }
+  .shots figcaption { font-size: 13px; color: var(--muted); margin-top: 6px; }
+  .feats { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
+  .feat { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px 16px 14px; }
+  .feat h3 { font-size: 16px; margin: 0 0 6px; }
+  .feat ul { margin: 0; padding-left: 18px; font-size: 14.5px; }
+  .feat li + li { margin-top: 4px; }
+  .on { display: inline-block; font-size: 11.5px; font-weight: 600; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 0 7px; margin-left: 2px; vertical-align: 1px; white-space: nowrap; }
+  .more { margin-top: 12px; font-size: 15px; }
+  @media (max-width: 520px) { .shots figure { width: 62vw; } .shots figure.wide { width: 86vw; } }
+
   details { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 4px 16px; margin-top: 10px; }
   summary { cursor: pointer; font-weight: 600; padding: 12px 0; min-height: 44px; }
   details p, details ol { margin: 0 0 14px; font-size: 15px; }
@@ -73,6 +90,95 @@
     <ol class="steps" id="steps" hidden></ol>
     <p class="note" id="note" hidden></p>
   </section>
+
+  <h2 id="features">What Tokalot does</h2>
+  <p class="lead">Talk instead of typing, in any app. Tokalot writes down what you meant, not every “um”, and keeps your notes and voice messages in one place.</p>
+
+  <div class="shots" id="shots">
+    <figure><img src="features/home.webp" width="540" height="1200" loading="lazy" alt="Tokalot's Home screen on Android: word count for the month, a search box and recent dictations with Copy and Original buttons"><figcaption>Every dictation, ready to copy</figcaption></figure>
+    <figure><img src="features/keyboard.webp" width="540" height="1200" loading="lazy" alt="Tokalot Keyboard open under a text box, with the mic, AI fix and clipboard buttons on its bar"><figcaption>Tokalot Keyboard (optional)</figcaption></figure>
+    <figure><img src="features/notes.webp" width="540" height="1200" loading="lazy" alt="The Notes tab with voice notes, tags and a search box"><figcaption>Voice notes and reminders</figcaption></figure>
+    <figure><img src="features/float.webp" width="540" height="1118" loading="lazy" alt="Drawing: a note floating over a chat app, showing a voice message's main points while a reply is recorded"><figcaption>Float a note over any app</figcaption></figure>
+    <figure><img src="features/looks.webp" width="540" height="1200" loading="lazy" alt="Keyboard looks to pick from, including Material and Material gradient in your phone's colours"><figcaption>Keyboard looks</figcaption></figure>
+    <figure><img src="features/words.webp" width="540" height="1200" loading="lazy" alt="The Words tab: your dictionary of names and words, with Snippets and Style beside it"><figcaption>Your words, spelled right</figcaption></figure>
+    <figure><img src="features/privacy.webp" width="540" height="1200" loading="lazy" alt="The privacy levels: Everything on, Balanced, or Most private where nothing leaves the phone"><figcaption>Pick how private it is</figcaption></figure>
+    <figure class="wide"><img src="features/desktop.webp" width="1100" height="521" loading="lazy" alt="Tokalot on a computer: recent dictations from Slack, Outlook and WhatsApp, and the hold-to-talk shortcut"><figcaption>On Windows, Mac and Linux: hold Ctrl+Win (Ctrl+Cmd on Mac) and talk</figcaption></figure>
+  </div>
+
+  <div class="feats">
+    <div class="feat">
+      <h3>Talk in any app</h3>
+      <ul>
+        <li>A small mic floats over the keyboard you already use, in every app <span class="on">Android</span></li>
+        <li>Hold <b>Ctrl+Win</b> in any program and the text lands at your cursor <span class="on">Computer</span></li>
+        <li>Hold to talk, or tap once for hands-free. Your words show up while you talk.</li>
+        <li>Start from a Quick Settings tile or both volume keys, no text box needed <span class="on">Android</span></li>
+      </ul>
+    </div>
+    <div class="feat">
+      <h3>Types what you meant</h3>
+      <ul>
+        <li>Drops “um” and “uh” and applies “no wait, I mean…” fixes</li>
+        <li>Lists come out as real lists, emails get a greeting and lines</li>
+        <li>A different tone for chats, email and AI or code apps, plus your own rules (“always write lol in lowercase”)</li>
+        <li>Dictating into the middle of a sentence skips the capital and the period</li>
+      </ul>
+    </div>
+    <div class="feat">
+      <h3>Your words, spelled right</h3>
+      <ul>
+        <li>A dictionary for names and unusual words. Spell one out once (“K-O-W-A-L-S-K-I”) and it's offered for the dictionary.</li>
+        <li>Snippets: say “my email” and get the whole address</li>
+        <li>Words you keep typing are learned, so dictation gets them right on every device</li>
+      </ul>
+    </div>
+    <div class="feat">
+      <h3>Notes, reminders and lists</h3>
+      <ul>
+        <li>Say a note and it's saved with a title, tags and search</li>
+        <li>“Remind me to call the shop at 7:30” sets a real reminder</li>
+        <li>Hold the mic and slide to Note, Reminder or List <span class="on">Android</span></li>
+        <li>Every recording is kept, so you can play it back or transcribe it again</li>
+      </ul>
+    </div>
+    <div class="feat">
+      <h3>Voice messages, read not heard</h3>
+      <ul>
+        <li>Share a voice message to Tokalot and read it as text</li>
+        <li>Import a whole WhatsApp chat: one note, voice messages typed out where they were sent</li>
+        <li>Float a note over any app with the full text, a summary or the main points while you record your reply <span class="on">Android</span></li>
+        <li>A player with a speed wheel, Auto speed and Skip silence</li>
+      </ul>
+    </div>
+    <div class="feat">
+      <h3>A keyboard that learns you <span class="on">Android</span></h3>
+      <ul>
+        <li>Optional, in the style of Gboard: autocorrect, next-word guesses and swipe typing that read the whole sentence</li>
+        <li>Learns where your thumbs really land and moves the keys' touch spots to match</li>
+        <li>The ✨ button fixes spelling and punctuation in what you typed, with Undo</li>
+        <li>Emoji with search, GIFs, a clipboard, one-handed mode and colour themes that match your phone</li>
+      </ul>
+    </div>
+    <div class="feat">
+      <h3>Private, with no account</h3>
+      <ul>
+        <li>No sign-up, no subscription and no Tokalot server. You bring your own keys.</li>
+        <li>Three privacy levels, up to “Most private”, where speech is turned into text on the device</li>
+        <li>Works offline with the on-device model, and falls back to it if a service is down</li>
+        <li>Free and open source</li>
+      </ul>
+    </div>
+    <div class="feat">
+      <h3>Cheap, fast and yours to keep</h3>
+      <ul>
+        <li>Groq's free tier covers most people. Heavy use costs cents.</li>
+        <li>Picks the newest AI models by itself and tries another service if one is busy</li>
+        <li>Optional sync of your words, notes, styles and settings between your phone and computers</li>
+        <li>One-file backup, word stats, light and dark themes, and updates from inside the app</li>
+      </ul>
+    </div>
+  </div>
+  <p class="more">The full list, with every setting, is in the <a href="https://github.com/sidewinderzz/tokalot#features">Tokalot README</a>.</p>
 
   <h2>Every download</h2>
   <div class="grid" id="grid"></div>
