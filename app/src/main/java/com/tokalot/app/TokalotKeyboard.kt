@@ -1090,7 +1090,7 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
         dotMoved = if (swapped && s == ".") (if (typedSpace) " ." else ".") else null
         phantomSpace = owed
         // The bar's Undo for a word just fixed matters more than a paste.
-        clipAfterStop = (s == "." || s == ",") && offer == null
+        clipAfterStop = (s == "." || s == ",") && offer == null && prefs.kbClipAfterStop
         updateShift()
         showStrip()
         lookBack()

@@ -12,6 +12,8 @@
     <!-- Keeps the mic alive while recording even if the text field closes. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <!-- Big imports keep transcribing in the background with a progress notification (see ImportService). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Tokalot Keyboard offers a screenshot you just took on its bar, ready to paste (Settings › Keyboard). -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
@@ -212,6 +214,11 @@
             android:name=".RecordingService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
+
+        <service
+            android:name=".ImportService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
         <!-- Tokalot Keyboard: a full keyboard with the mic and AI fix on its suggestion bar (see TokalotKeyboard). -->
         <service

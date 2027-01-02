@@ -457,13 +457,66 @@ class StyleScreen(private val a: MainActivity) {
  * Shared voice notes still being transcribed, or that failed or were stopped, each with Remove and Try again. On Home
  * for shares, and on Notes for ones shared before Home held them.
  */
+/** Imports whose pop-up has already opened by itself, so it opens once; "Choose how…" opens it again. */
+internal val importPopupShown = java.util.Collections.synchronizedSet(HashSet<Long>())
+
 /**
- * WhatsApp chats whose voice messages need something: a big one (over 2 hours of audio) asks first, with what it
+ * The pop-up before a big import (over 10 minutes of audio, a chat or one recording): every way to do it as a row
+ * with its cost and time, starting on the last pick. A paid way above the limit in Settings › Imports asks once more
+ * and offers this phone instead.
+ */
+internal fun MainActivity.importPopup(j: NoteImport.Info) {
+    importPopupShown.add(j.id)
+    val i = NoteImport.info(this, j.id) ?: return
+    val ways = NoteImport.ways(this, prefs, i)
+    var picked = NoteImport.startWay(prefs, ways)
+    val chat = i.chat != null
+    val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    val secs = i.o.optDouble("voiceSeconds", i.duration)
+    list.addView(text(if (chat) "${"%,d".format(i.o.optInt("voiceCount", 0))} voice messages, about ${NoteImport.hours(secs)} of audio · ${i.o.optString("name")}"
+        else "About ${NoteImport.hours(secs)} of audio", 14f, C.SUB), lp().margins(this, b = 8))
+    val rows = ArrayList<Pair<NoteImport.Way, LinearLayout>>()
+    fun paint() = rows.forEach { (w, r) -> r.background = rounded(if (w.via == picked) C.PILL else C.CARD, 16, if (w.via == picked) C.TEXT else C.LINE, if (w.via == picked) 2 else 1) }
+    for (w in ways) {
+        val r = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            minimumHeight = dp(TOUCH_DP + 8)
+        }
+        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        texts.addView(text(w.title, 16f, bold = true))
+        texts.addView(text(w.detail, 13f, C.SUB))
+        w.note?.let { texts.addView(text(it, 13f, C.SUB)) }
+        r.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val price = when { w.via == "local" -> "$0"; w.via == "GROQ" -> "free key"; w.cost != null -> NoteImport.money(w.cost); else -> "" }
+        if (price.isNotEmpty()) r.addView(text(price, 15f, bold = true), lp().margins(this, l = 8))
+        r.contentDescription = "${w.title}. ${w.detail}. $price"
+        r.setOnClickListener {
+            if (w.via == "keys") { openSettings(SettingsScreen.KEYS); return@setOnClickListener }
+            picked = w.via; paint()
+        }
+        rows.add(w to r)
+        list.addView(r, lp().margins(this, b = 6))
+    }
+    paint()
+    sheet(if (chat) "Transcribe the voice messages?" else "Transcribe this recording?", list, positive = "Start", negative = "Later") {
+        val w = ways.firstOrNull { it.via == picked } ?: return@sheet
+        fun go(via: String) { NoteImport.choose(this, i.id, via); render() }
+        if (NoteImport.overCap(prefs, w)) {
+            sheet("This could cost about ${NoteImport.money(w.cost!!)}", text("That's more than your ${NoteImport.money(prefs.importCap.toDouble())} limit for one import (Settings › Imports)." +
+                if (w.via == "GROQ") " On a free Groq key it costs nothing but takes longer." else "", 16f),
+                positive = "Go ahead this time", negative = "Cancel", neutral = "On this phone", onNeutral = { go("local") }) { go(w.via) }
+        } else go(w.via)
+    }
+}
+
+/**
+ * WhatsApp chats whose voice messages need something: a big one (over 10 minutes of audio) asks first, with what it
  * would take on the person's keys; one being transcribed shows how far it got and any pause; one that stopped says why.
  */
 internal fun MainActivity.voiceCard(jobs: List<NoteImport.Info>): View {
     val c = card()
-    val (groq, openai) = NoteImport.cloudKeys(prefs)
     jobs.forEachIndexed { i, j ->
         if (i > 0) c.addView(divider())
         val box = LinearLayout(this).apply {
@@ -479,14 +532,9 @@ internal fun MainActivity.voiceCard(jobs: List<NoteImport.Info>): View {
         when (j.voiceState) {
             "ask" -> {
                 box.addView(text("Transcribe the voice messages in $name?", 16f, bold = true))
-                box.addView(text(NoteImport.advice(this, prefs, j), 14f, C.SUB), lp().margins(this, t = 2))
-                // The Speech to text choice in Settings decides which way is the main (filled) button.
-                val phoneFirst = prefs.importStt == SttChoice.LOCAL || (!groq && !openai)
+                box.addView(text("${"%,d".format(j.o.optInt("voiceCount", 0))} voice messages, about ${NoteImport.hours(j.o.optDouble("voiceSeconds", 0.0))} of audio.", 14f, C.SUB), lp().margins(this, t = 2))
+                add("Choose how…", filled = true) { importPopup(j) }
                 add("Leave them out") { NoteImport.chooseVoice(this, j.id, false) }
-                if (groq && !openai) add("Add a paid key") { openSettings(SettingsScreen.KEYS) }
-                if (!groq && !openai) add(if (NoteImport.dictationService(prefs) == SttChoice.OPENAI) "Add a key" else "Add an OpenAI key") { openSettings(SettingsScreen.KEYS) }
-                else add(if (groq && !openai) "Use my free key" else "Use my key", filled = !phoneFirst) { NoteImport.chooseVoice(this, j.id, true, "cloud") }
-                add("On this phone", filled = phoneFirst) { NoteImport.chooseVoice(this, j.id, true, "local") }
             }
             "failed" -> {
                 box.addView(text(name, 16f, bold = true))
@@ -527,6 +575,17 @@ internal fun MainActivity.waitingCard(waiting: List<NoteImport.Info>): View {
         }
         val going = NoteImport.isRunning(w.id)
         val length = if (w.duration > 0) " · ${NoteMedia.clock(w.duration)}" else ""
+        if (w.status == "ask") {
+            // A long recording waits for the person to pick how (see importPopup).
+            box.addView(text("Transcribe this recording?", 16f, bold = true))
+            box.addView(text("About ${NoteImport.hours(w.duration)} of audio.", 14f, C.SUB), lp().margins(this, t = 2))
+            val buttons = FlowRow(this, dp(8))
+            buttons.addView(pill("Choose how…", filled = true) { importPopup(w) })
+            buttons.addView(pill("Remove") { confirm("Remove this recording? It's deleted.", "Remove") { NoteImport.deleteMedia(this, w.id); render() } })
+            box.addView(buttons, lp().margins(this, t = 6))
+            c.addView(box)
+            return@forEachIndexed
+        }
         val listen = Listen.isListen(w)
         val chat = w.chat != null
         box.addView(text(if (listen) Listen.label(w) else if (chat) w.o.optString("name").ifEmpty { "WhatsApp chat" } else "Shared voice note$length", 16f, bold = true))
@@ -1198,6 +1257,7 @@ class SettingsScreen(private val a: MainActivity) {
             if (!it) TokalotKeyboard.clearClips(this)
         }
         kbSwitch("Suggest what I copied", "Something you just copied shows on the bar, ready to paste. A link, email address or phone number in it gets its own button.", prefs.kbClipSuggest) { prefs.kbClipSuggest = it }
+        kbSwitch("Offer it again after . or ,", "Something you copied in the last 5 minutes comes back on the bar right after a full stop or comma, where a paste often goes.", prefs.kbClipAfterStop) { prefs.kbClipAfterStop = it }
         kbSwitch("Offer new screenshots", "A screenshot you just took shows on the bar as a small picture; tap it to paste it into apps that take pictures, like texting apps. Needs Paste new screenshots above.", prefs.kbScreenshots) { prefs.kbScreenshots = it }
         kbSwitch("Offer codes from texts and emails", "A sign-in code that just came in a text, or in an email whose notification shows it, is on the bar for a few minutes, ready to paste. Needs Codes from texts and emails above. Tokalot only looks for the code, keeps nothing and sends nothing.", prefs.kbCodes) { prefs.kbCodes = it }
         smartAutocorrectCard(col)
@@ -1572,6 +1632,16 @@ class SettingsScreen(private val a: MainActivity) {
         sp.addView(switchRow("Transcribe while I talk", "A shorter wait after long dictations", prefs.liveStt,
             "In a long dictation, what you've said so far is sent to the speech service each time you pause, so the wait at the end stays short. With Show words as I talk on, those words appear at each pause too. Needs a cloud speech service and AI cleanup.") {
             prefs.liveStt = it
+        })
+        sp.addView(divider())
+        sp.addView(switchRow("Keep my words if the AI rewrites them", "Types what you said when the cleanup cuts or rewords too much", prefs.cleanupKeepWords,
+            "If the AI cleanup drops or rewords too many of the words you said, your own words are typed instead. Fillers, numbers and \"scratch that\" don't count. Off: the cleanup is always typed, as before 2.01.") {
+            prefs.cleanupKeepWords = it
+        })
+        sp.addView(divider())
+        sp.addView(switchRow("Speech mic input", "Records without call-style volume boosting", prefs.micSpeechInput,
+            "Dictation records from Android's input meant for speech recognition, without the volume boosting and effects meant for calls. If your dictations come out too quiet on this phone, turn it off to use the plain mic.") {
+            prefs.micSpeechInput = it
         })
         sp.addView(divider())
         sp.addView(switchRow("Use the on-device model", "Off: never, not even as a fallback", prefs.onDeviceAllowed,
@@ -2093,6 +2163,17 @@ class SettingsScreen(private val a: MainActivity) {
      */
     private fun importsSection(col: LinearLayout) = with(a) {
         col.addView(text("WhatsApp chats and recordings brought into Tokalot. Pause one, switch what transcribes it, or finish the voice messages one was stopped before.", 14f, C.SUB), lp().margins(this, l = 4, b = 8))
+        // Spending: the limit that asks once more, and this month's estimate.
+        val caps = listOf(0f, 0.5f, 1f, 2f, 5f, 10f)
+        val capLabel = { v: Float -> if (v <= 0f) "Never ask again" else "Above ${NoteImport.money(v.toDouble())}" }
+        col.addView(card().apply {
+            val box = LinearLayout(this@with).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(14), dp(14), dp(12)) }
+            box.addView(text("Ask again before spending", 16f, bold = true))
+            box.addView(text("${capLabel(prefs.importCap)} for one import. Big imports always show the cost first.", 14f, C.SUB), lp().margins(this@with, t = 2))
+            box.addView(text("This month: " + (NoteImport.monthSpend(prefs) ?: "nothing paid yet") + ". An estimate from the audio sent, not your bill; Groq is free on a free key.", 13f, C.SUB), lp().margins(this@with, t = 6))
+            addView(box)
+            setOnClickListener { choose("Ask again before spending", caps.map(capLabel), caps.indexOf(prefs.importCap).coerceAtLeast(0)) { prefs.importCap = caps[it]; render() } }
+        }, lp().margins(this, b = 10))
         val all = NoteImport.imports(this)
         if (all.isEmpty()) {
             col.addView(text("Nothing yet. Share a WhatsApp chat export or a voice message to Tokalot and it shows here.", 15f, C.SUB), lp().margins(this, l = 4, t = 4))
@@ -2107,7 +2188,7 @@ class SettingsScreen(private val a: MainActivity) {
             box.addView(text(name, 16f, bold = true))
             val left = if (chat) NoteImport.remaining(j) else 0
             val state = when {
-                !chat -> if (j.status == "failed") "Stopped: " + NoteImport.plainError(j.error) else "Transcribing…"
+                !chat -> if (j.status == "failed") "Stopped: " + NoteImport.plainError(j.error) else if (j.status == "ask") "About ${NoteImport.hours(j.duration)} · waiting for you to choose how" else "Transcribing…" + (NoteImport.spentText(j)?.let { " · $it" } ?: "")
                 j.voiceState == "run" -> NoteImport.voiceStatus(j) + if (NoteImport.isRunning(j.id)) "" else " · starting…"
                 j.voiceState == "paused" -> NoteImport.voiceStatus(j)
                 j.voiceState == "failed" -> NoteImport.voiceStatus(j) + ". Stopped: " + NoteImport.plainError(j.error)
@@ -2142,9 +2223,10 @@ class SettingsScreen(private val a: MainActivity) {
                 j.voiceState == "run" -> add("Pause") { NoteImport.pauseVoice(this, j.id) }
                 j.voiceState == "paused" -> add("Resume", filled = true) { NoteImport.chooseVoice(this, j.id, true) }
                 j.voiceState == "failed" -> add("Try again", filled = true) { NoteImport.chooseVoice(this, j.id, true) }
-                j.voiceState == "ask" -> add("Start", filled = true) { NoteImport.chooseVoice(this, j.id, true) }
+                j.voiceState == "ask" -> add("Choose how…", filled = true) { importPopup(j) }
                 left > 0 -> add("Finish the rest", filled = true) { NoteImport.chooseVoice(this, j.id, true) }
-            } else if (j.status == "failed") add("Try again", filled = true) { NoteImport.transcribe(this, j.id) }
+            } else if (j.status == "ask") add("Choose how…", filled = true) { importPopup(j) }
+            else if (j.status == "failed") add("Try again", filled = true) { NoteImport.transcribe(this, j.id) }
             if (j.voiceState == "failed" || (!chat && j.status == "failed")) add("On this phone") {
                 NoteImport.setVia(this, j.id, "local")
                 if (chat) NoteImport.chooseVoice(this, j.id, true) else NoteImport.transcribe(this, j.id)

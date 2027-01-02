@@ -6,6 +6,11 @@ import android.media.MediaRecorder
 
 /** Records 16 kHz mono PCM (what Whisper wants) only between start() and stop(). */
 class Recorder {
+    companion object {
+        /** Settings › Speech: record from the speech-recognition input (see [Prefs.micSpeechInput]). */
+        @Volatile var speechInput = true
+    }
+
     private var record: AudioRecord? = null
     private var thread: Thread? = null
     @Volatile private var running = false
@@ -76,7 +81,7 @@ class Recorder {
         if (headset != null && viaHeadset == null) closed()
         // Android's input meant for speech recognition: no gain control or effects meant for calls or video, which
         // recognizers hear worse. The plain mic where a phone won't open it.
-        val rec = viaHeadset ?: open(MediaRecorder.AudioSource.VOICE_RECOGNITION) ?: open(MediaRecorder.AudioSource.MIC) ?: run { closed(); return false }
+        val rec = viaHeadset ?: (if (speechInput) open(MediaRecorder.AudioSource.VOICE_RECOGNITION) else null) ?: open(MediaRecorder.AudioSource.MIC) ?: run { closed(); return false }
         chunks.clear()
         total = 0
         lastVoiceAt = System.currentTimeMillis()

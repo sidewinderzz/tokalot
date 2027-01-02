@@ -12,6 +12,11 @@ versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per 
 - Recordings over 25 MB (about half an hour of normal phone audio) used to fail in the cloud. They're now sent in 10-minute pieces, cut at a quiet moment.
 - On this phone, long recordings are transcribed 10 minutes at a time, so an hour-long recording no longer runs out of memory.
 - Cost estimates on the big-chat card use today's prices: Groq's turbo model costs $0.04 an hour (the card said $0.111, which is the bigger model's price).
+- Before a WhatsApp chat or a recording with more than 10 minutes of audio is transcribed, a new pop-up lists every way to do it (your Groq key, your OpenAI key, or this phone) with what each would cost and how long it should take. It starts on the one you picked last time. Automatic now tries Groq first and OpenAI second.
+- A paid way above $1 for one import asks once more before it starts. Change the limit in Settings › Imports, which also shows what imports cost this month. Each import shows what it cost too. These are estimates from the audio sent, not your bill.
+- Time estimates for this phone learn from the jobs it has done, so they get closer after the first long one.
+- A big import keeps going when you leave the app, with a progress notification you can pause from. When it's running on this phone, it waits while the battery is under 30% and not charging.
+- New switches for the 2.01 features: "Offer it again after . or ," (keyboard clipboard after a stop), "Keep my words if the AI rewrites them" and "Speech mic input".
 
 ## 2.01 · 2027-01-01
 - Dictation no longer uses up Groq's daily allowance as fast: long dictations stop being sent in pieces when few requests are left for the day, and a warning says so in plain words when a key is out.

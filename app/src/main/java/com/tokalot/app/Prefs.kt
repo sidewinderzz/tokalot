@@ -259,6 +259,7 @@ class Prefs(ctx: Context) {
 
     private val app = ctx.applicationContext
     private val sp = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        .also { Recorder.speechInput = it.safeBoolean("mic_speech_input", true) }
     // Sync's own state lives in a separate file that Backup never reads or replaces, so a
     // backup restored on another phone can't carry this phone's sync file with it.
     private val syncSp = app.getSharedPreferences("sync", Context.MODE_PRIVATE)
@@ -278,6 +279,21 @@ class Prefs(ctx: Context) {
     var importStt: SttChoice?
         get() = sp.safeString("import_stt", null)?.let { runCatching { enumValueOf<SttChoice>(it) }.getOrNull() }
         set(v) = sp.edit().apply { if (v == null) remove("import_stt") else putString("import_stt", v.name) }.apply()
+
+    /** Big imports: the way picked last time in the pop-up ("local", "GROQ", "OPENAI"), which it starts on next time. */
+    var importLastPick: String?
+        get() = sp.safeString("import_last_pick", null)
+        set(v) = sp.edit().apply { if (v == null) remove("import_last_pick") else putString("import_last_pick", v) }.apply()
+
+    /** Big imports: a paid way estimated above this many dollars asks once more (0 = never asks again). */
+    var importCap: Float
+        get() = runCatching { sp.getFloat("import_cap", 1f) }.getOrDefault(1f)
+        set(v) = sp.edit().putFloat("import_cap", v).apply()
+
+    /** Estimated spend on imports, by month and service: {"2027-01":{"OPENAI":1.23,"GROQ":0.1}}. This phone only. */
+    var importSpend: String
+        get() = sp.safeString("import_spend", null) ?: "{}"
+        set(v) = sp.edit().putString("import_spend", v).apply()
 
     var cleanup: CleanupChoice
         get() = enumOr(sp.safeString("cleanup", null), CleanupChoice.GROQ)
@@ -945,6 +961,24 @@ class Prefs(ctx: Context) {
      * can't do fails and its recording is kept to try again. Picking On-device as the speech service counts as on.
      * Not synced: whether the model is worth using depends on the phone.
      */
+    /** 2.01: something copied comes back on the keyboard bar after a full stop or comma. This phone only. */
+    var kbClipAfterStop: Boolean
+        get() = sp.safeBoolean("kb_clip_after_stop", true)
+        set(v) = sp.edit().putBoolean("kb_clip_after_stop", v).apply()
+
+    /** 2.01: when the AI cleanup rewords or cuts too many of the words said, type the words as said instead. This phone only. */
+    var cleanupKeepWords: Boolean
+        get() = sp.safeBoolean("cleanup_keep_words", true)
+        set(v) = sp.edit().putBoolean("cleanup_keep_words", v).apply()
+
+    /**
+     * 2.01: record dictation from Android's speech-recognition input (no call-style gain and effects). Off: the plain
+     * mic, as before 2.01, for phones where that input is quieter. This phone only.
+     */
+    var micSpeechInput: Boolean
+        get() = sp.safeBoolean("mic_speech_input", true)
+        set(v) { sp.edit().putBoolean("mic_speech_input", v).apply(); Recorder.speechInput = v }
+
     var onDeviceAllowed: Boolean
         get() = stt == SttChoice.LOCAL || sp.safeBoolean("on_device_allowed", true)
         set(v) = sp.edit().putBoolean("on_device_allowed", v).apply()

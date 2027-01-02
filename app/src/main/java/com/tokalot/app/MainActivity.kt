@@ -1248,6 +1248,11 @@ class MainActivity : Activity() {
         // WhatsApp chats whose voice messages are waiting for a choice, transcribing or stopped.
         val jobs = NoteImport.voiceJobs(this)
         if (jobs.isNotEmpty() && q.isEmpty()) box.addView(voiceCard(jobs), lp().margins(this, t = 16))
+        // A big import that just came in opens its pop-up by itself, once; its card's "Choose how…" opens it again.
+        (jobs.filter { it.voiceState == "ask" } + waiting.filter { it.status == "ask" }).firstOrNull { it.id !in importPopupShown }?.let { j ->
+            importPopupShown.add(j.id)
+            box.post { importPopup(j) }
+        }
         val shared = Notes.all(this).filter { it.home && it.id != pendingDelete }.map { HomeItem(it.time, note = it, info = NoteImport.info(this, it.id)) }
         val all = (History.all(this).map { HomeItem(it.time, entry = it) } + shared).sortedByDescending { it.time }
         val list = if (q.isEmpty()) all else all.filter { item ->

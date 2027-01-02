@@ -163,7 +163,7 @@ object Cleanup {
         if (TextTools.addedText(text, clean)) throw java.io.IOException("it added words of its own, so they were left out")
         // Nor may it rewrite or cut it. Not where that was asked for: polishing, the user's own instructions, or typed text.
         val asked = polish || typed || prefs.customInstructions.trim().let { it.isNotEmpty() && it != DEFAULT_INSTRUCTIONS }
-        if (!asked && TextTools.lostText(text, clean)) throw java.io.IOException("it changed or dropped your words, so your own were kept")
+        if (!asked && prefs.cleanupKeepWords && TextTools.lostText(text, clean)) throw java.io.IOException("it changed or dropped your words, so your own were kept")
         return Result(clean, inTok, outTok)
     }
 
