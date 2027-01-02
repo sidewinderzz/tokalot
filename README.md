@@ -51,33 +51,73 @@ If a provider is down or out of free quota, Tokalot tries another one you have a
 
 ## Features
 
+<p align="center">
+  <img src="docs/features/home.webp" width="19%" alt="Home: recent dictations with Copy and Original">
+  <img src="docs/features/keyboard.webp" width="19%" alt="Tokalot Keyboard with suggestions and the mic on its bar">
+  <img src="docs/features/notes.webp" width="19%" alt="Notes with tags and search">
+  <img src="docs/features/float.webp" width="19%" alt="Drawing: a voice message's main points floating over a chat while you record a reply">
+  <img src="docs/features/looks.webp" width="19%" alt="Keyboard looks, including colours that match your phone">
+</p>
+<p align="center">
+  <img src="docs/features/desktop.webp" width="49%" alt="Tokalot on a computer: dictations from Slack, Outlook and WhatsApp">
+  <img src="docs/features/desktop-style.webp" width="49%" alt="Style: a different tone for messages, email and AI and code apps">
+</p>
+
 <table>
   <tr>
     <td width="33%" valign="top">
-      <b>Works where you type</b><br>
-      Android: a floating button over any keyboard, in any app. Windows: hold Ctrl+Win anywhere and the text is pasted at your cursor.
+      <b>Talk in any app</b><br>
+      Android: a small mic floats over the keyboard you already use. Computer: hold Ctrl+Win (Ctrl+Cmd on Mac, Ctrl+Super on Linux) and the text lands at your cursor. Hold to talk or tap for hands-free, and watch your words appear while you talk.
     </td>
     <td width="33%" valign="top">
-      <b>Talk your way</b><br>
-      Hold to talk or tap for hands-free. Auto-stop after 30&nbsp;s of silence, and Esc cancels on the computer.
+      <b>Types what you meant</b><br>
+      Drops "um" and "uh", applies "no wait, I mean…" corrections, turns spoken lists into real lists and keeps the slang you meant, like lol.
     </td>
     <td width="33%" valign="top">
-      <b>Cleans up after you</b><br>
-      Drops "um" and "uh", applies "no wait, I mean…" corrections, and keeps the slang you meant, like lol.
+      <b>Styles per app</b><br>
+      Messages, email, and AI &amp; code apps each get their own tone, from formal to very casual, plus your own rules ("Use US spelling").
     </td>
   </tr>
   <tr>
     <td valign="top">
-      <b>Styles per app</b><br>
-      Messages, email, and AI &amp; code apps each get their own tone, from formal to very casual.
+      <b>Your words, spelled right</b><br>
+      A dictionary for names and unusual words, plus snippets: say "my email" and get the full address. Spell a name out ("K-O-W-A-L-S-K-I") and it's written once, then offered for your dictionary.
     </td>
     <td valign="top">
-      <b>Your words, spelled right</b><br>
-      A dictionary for names and jargon, plus snippets: say "my email" and get the full address.
+      <b>Notes, reminders and lists</b><br>
+      Save a dictation as a note with tags and search. "Remind me to call back at 7:30" sets a reminder. On Android, hold the floating mic and slide to Note, Reminder or List.
+    </td>
+    <td valign="top">
+      <b>Voice messages as text</b><br>
+      Share a voice message to Tokalot to read it, or import a whole WhatsApp chat: one note, with every voice message typed out where it was sent. The player has a speed wheel, Auto speed and Skip silence.
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <b>Float a note (Android)</b><br>
+      A small panel over any app shows a note or voice message in full, as a summary or as its main points, so you can read it while you record your reply.
+    </td>
+    <td valign="top">
+      <b>A keyboard too (Android)</b><br>
+      Optional Tokalot Keyboard in the style of Gboard: autocorrect and swipe typing that read the whole sentence, next-word suggestions, emoji with search, GIFs, a clipboard, one-handed mode and looks that match your phone's colours.
+    </td>
+    <td valign="top">
+      <b>Learns how you type</b><br>
+      The keyboard learns where your thumbs really land and moves each key's touch spot to match. Words you keep go into your dictionary, so dictation spells them right too, on every device. The ✨ button fixes what you typed, with Undo.
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <b>Private by design</b><br>
+      No account, no subscription, no Tokalot server. Pick one of three privacy levels, up to "Most private", where nothing leaves the phone. Dictation goes only to the providers you pick, with your keys.
+    </td>
+    <td valign="top">
+      <b>Works offline</b><br>
+      An on-device speech model works with no internet and takes over if a service is down or out of free quota, so you always get your words.
     </td>
     <td valign="top">
       <b>Fast and cheap</b><br>
-      Groq Whisper and GPT-OSS by default. Groq's free tier covers most people; heavy use costs cents. Long dictations are sent in pieces while you talk, so they come back quickly.
+      Groq Whisper and GPT-OSS by default. Groq's free tier covers most people; heavy use costs cents. Tokalot picks the newest models by itself, and long dictations are sent in pieces while you talk.
     </td>
   </tr>
   <tr>
@@ -86,40 +126,12 @@ If a provider is down or out of free quota, Tokalot tries another one you have a
       Every dictation with playback, the original transcript and one-tap copy. A failed or cancelled recording is kept so you can transcribe it again.
     </td>
     <td valign="top">
-      <b>Private by design</b><br>
-      Everything stays on your device. Dictation goes only to the providers you pick, with your keys.
+      <b>No text box needed</b><br>
+      On Android, a Quick Settings tile or both volume keys (Android 11+) start a dictation from anywhere. Once your words are pasted, the clipboard goes back to what it held before.
     </td>
     <td valign="top">
       <b>Yours to keep</b><br>
-      One-file backup and restore, in-app updates with a changelog, light and dark themes, a usage and cost tracker, and optional sync of your dictionary, snippets, styles, voice notes, settings and (if you want) dictation history between devices, with a combined count of the words you've dictated on all of them.
-    </td>
-  </tr>
-  <tr>
-    <td valign="top">
-      <b>Fits the sentence</b><br>
-      Spell a name out ("K-O-W-A-L-S-K-I") and it's written once, then offered for your dictionary. On Android, dictating into the middle of a sentence skips the capital and the period.
-    </td>
-    <td valign="top">
-      <b>No text box needed</b><br>
-      Voice notes (beta) save each dictation as a note and copy it to the clipboard. On Android, a Quick Settings tile or both volume keys (Android 11+) start a dictation from anywhere.
-    </td>
-    <td valign="top">
-      <b>Leaves your clipboard alone</b><br>
-      Once your words are pasted, the clipboard goes back to what it held before, pictures and files included. Dictation only stays on it when it couldn't be pasted.
-    </td>
-  </tr>
-  <tr>
-    <td valign="top">
-      <b>A keyboard too (Android)</b><br>
-      Optional Tokalot Keyboard in the style of Gboard: autocorrect, next-word suggestions, swipe typing, emoji with search, a clipboard, light and dark themes, and the mic and an AI fix button on its bar.
-    </td>
-    <td valign="top">
-      <b>Learns your words</b><br>
-      Names and farm or trade words the keyboard doesn't know go into your dictionary once you've kept them twice, so dictation spells them right too, on every device.
-    </td>
-    <td valign="top">
-      <b>Fix what you typed</b><br>
-      The keyboard's ✨ button runs your AI cleanup on what you typed (or just the part you selected): spelling, typos, capitals and punctuation, with Undo.
+      One-file backup and restore, in-app updates with a changelog, light and dark themes, word stats, and optional sync of your dictionary, snippets, styles, notes, settings and (if you want) dictation history between devices.
     </td>
   </tr>
 </table>
@@ -144,8 +156,8 @@ No text box? Add the **Dictate** tile to Quick Settings: your words go into the 
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/desktop-home-dark.png">
-    <img src="docs/screenshots/desktop-home-light.png" alt="Tokalot for Windows: the Home page with this month's stats and dictation history" width="80%">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/features/desktop-dark.webp">
+    <img src="docs/features/desktop.webp" alt="Tokalot for Windows: the Home page with this month's stats and dictation history" width="80%">
   </picture>
 </p>
 
