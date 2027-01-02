@@ -6,11 +6,6 @@ import android.media.MediaRecorder
 
 /** Records 16 kHz mono PCM (what Whisper wants) only between start() and stop(). */
 class Recorder {
-    companion object {
-        /** Settings › Speech: record from the speech-recognition input (see [Prefs.micSpeechInput]). */
-        @Volatile var speechInput = true
-    }
-
     private var record: AudioRecord? = null
     private var thread: Thread? = null
     @Volatile private var running = false
@@ -18,6 +13,8 @@ class Recorder {
     @Volatile private var total = 0
 
     companion object {
+        /** Settings › Speech: record from the speech-recognition input (see [Prefs.micSpeechInput]). */
+        @Volatile var speechInput = true
         const val SAMPLE_RATE = 16000
         private const val VOICE_RMS = 0.015f // the most a sound ever has to reach to count as "someone is talking"
         private const val VOICE_MIN = 0.004f // and the least, on a very quiet microphone
