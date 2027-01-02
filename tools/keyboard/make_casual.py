@@ -24,9 +24,9 @@ API = 'https://en.wiktionary.org/w/api.php'
 FREQ_URL = 'https://raw.githubusercontent.com/hermitdave/FrequencyWords/master/content/2018/en/en_50k.txt'
 UA = 'TokalotKeyboardWordlist/1.0 (https://github.com/sidewinderzz/tokalot)'
 
-CASUAL = ['English slang', 'English Internet slang', 'English pronunciation spellings', 'English eye dialect',
+CASUAL = ['English slang', 'English Internet slang', 'English internet slang', 'English pronunciation spellings', 'English eye dialect',
           'English colloquialisms', 'English informal terms', 'English text messaging slang']
-SHORTHAND = ['English Internet slang', 'English text messaging slang']
+SHORTHAND = ['English Internet slang', 'English internet slang', 'English text messaging slang']
 BANNED = ['English vulgarities', 'English offensive terms', 'English derogatory terms', 'English ethnic slurs',
           'English swear words', 'English sexual slang', 'English disability slurs', 'English homophobic slurs',
           'English misogynistic terms', 'English racial slurs', 'English slurs']

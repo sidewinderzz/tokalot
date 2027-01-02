@@ -27,6 +27,9 @@ jobs:
       - name: Build the list
         run: python3 tools/keyboard/make_casual.py
 
+      - name: Show the list
+        run: cat app/src/main/assets/keyboard/en_US_casual.txt
+
       - uses: actions/upload-artifact@v4
         with:
           name: en_US_casual
