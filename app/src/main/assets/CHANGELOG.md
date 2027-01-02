@@ -6,6 +6,9 @@ the text of each GitHub release. Add a "## <versionName>" section, newest first,
 versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per change.
 -->
 
+## 2.06 · 2027-01-02
+- Keyboard: about 230 more slang and casual words it now knows ("chillax", "ginormous", "whaddya", "skedaddle"), from Wiktionary with how often people say them, refreshed every month. Words that look like a typo of a common word are left out, so typos still get fixed.
+
 ## 2.05 · 2027-01-02
 - Keyboard: slang and chat words stay as you typed them instead of being "fixed": "outta", "coulda", "imma", "okie dokie", "tbh", "bruh" and about 200 more. Every common -ing word with the g dropped ("goin", "nothin", "somethin") stays too.
 - Keyboard: a word stretched for emphasis stays ("yesss", "nooo", "heyyy"), and so does laughing ("hahah", "lolol"). An extra tap on a doubled letter ("boook") is still fixed.

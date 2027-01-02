@@ -34,6 +34,12 @@ Licensed under the Creative Commons Attribution-ShareAlike 4.0 International lic
 Changed for Tokalot: turned into how common each word already in the keyboard's list is in conversation. That one file (keyboard/en_US_chat.txt) is shared under the same CC BY-SA 4.0 licence; the rest of Tokalot stays under the MIT licence.
 
 
+Keyboard slang and chat words (Wiktionary, with FrequencyWords counts)
+https://en.wiktionary.org · https://github.com/hermitdave/FrequencyWords
+Licensed under the Creative Commons Attribution-ShareAlike 4.0 International licence: https://creativecommons.org/licenses/by-sa/4.0/
+Changed for Tokalot: the words Wiktionary files as English slang, internet slang and spoken spellings that people also say in films and TV, minus typo look-alikes, names and crude words, with how common each is. That one file (keyboard/en_US_casual.txt), rebuilt monthly, is shared under the same CC BY-SA 4.0 licence; the rest of Tokalot stays under the MIT licence.
+
+
 Keyboard language model (the next-word model from OpenSwipe, and the code that reads it)
 https://github.com/itsdestin/openswipe
 Models trained and released by Destin Moss via youcoded.ai, 2026.
