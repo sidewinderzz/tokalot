@@ -6,6 +6,13 @@ the text of each GitHub release. Add a "## <versionName>" section, newest first,
 versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per change.
 -->
 
+## 2.03 · 2027-01-02
+- New way to use Tokalot: "Just transcribe what I share". For people who only want the text of voice messages, recordings and WhatsApp chats. It asks for nothing: no microphone, keyboard or accessibility switch, and Home never nags about unfinished setup.
+- If the very first thing someone does with a new Tokalot is share a voice message to it, the welcome is skipped: Tokalot opens straight on that voice message turning into text, with a short card explaining how to share next time and where the other ways to use Tokalot are.
+- With no key yet, a shared voice message shows the on-device model downloading (with a percentage, only needed once) instead of sitting on "Transcribing…".
+- In "Just transcribe what I share", a Groq or OpenAI key is used for shares straight away. (Normally shares leave the service you dictate with alone, but with no dictation there's nothing to save it for.)
+- Home's empty list and Settings › Setup say how to share: long-press a voice message in WhatsApp, tap Share, pick Tokalot.
+
 ## 2.02 · 2027-01-01
 - Big WhatsApp chats and long recordings are safer. If the transcription service turns down 3 voice messages in a row, the chat stops with the reason instead of marking every message "unreadable" and calling it done. Try again picks up where it stopped.
 - OpenAI imports keep working after OpenAI shuts down whisper-1 on 26 February 2027: Tokalot moves on to gpt-transcribe by itself (those notes have no per-word times, so tapping a word jumps close to it rather than exactly).

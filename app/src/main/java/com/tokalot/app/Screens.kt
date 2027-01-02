@@ -591,6 +591,7 @@ internal fun MainActivity.waitingCard(waiting: List<NoteImport.Info>): View {
         box.addView(text(if (listen) Listen.label(w) else if (chat) w.o.optString("name").ifEmpty { "WhatsApp chat" } else "Shared voice note$length", 16f, bold = true))
         box.addView(text(when {
             going && chat -> if (w.progress.isNotEmpty()) "Transcribing ${w.progress}…" else "Reading the chat…"
+            going && w.o.optString("waitWhy") == "model" -> "Getting the on-device speech model, only needed once… ${w.o.optInt("modelPct", 0)}%"
             going -> if (listen) Listen.step(w) else "Transcribing…"
             w.status == "failed" -> if (listen) w.error else "Couldn't transcribe it: ${NoteImport.plainError(w.error)}"
             else -> "Stopped before it finished."
@@ -1102,7 +1103,8 @@ class SettingsScreen(private val a: MainActivity) {
         col.addView(text("What you use", 14f, C.SUB), lp().margins(this, b = 8, l = 4))
         modePicker(col)
         notesPicker(col)
-        col.addView(text("This decides which tabs you see and what this page asks for; nothing is switched off. Only the floating mic button needs the accessibility switch.", 13f, C.SUB), lp().margins(this, t = 8, b = 16, l = 4))
+        col.addView(text("This decides which tabs you see and what this page asks for; nothing is switched off. Only the floating mic button needs the accessibility switch." +
+            (if (mode == UseMode.SHARE) "\n\n$SHARE_HOW" else ""), 13f, C.SUB), lp().margins(this, t = 8, b = 16, l = 4))
         val setup = card()
         fun setupRow(title: String, done: Boolean, doneText: String, action: String, optional: Boolean = false, onClick: () -> Unit): TextView {
             if (setup.childCount > 0) setup.addView(divider())
@@ -1122,12 +1124,13 @@ class SettingsScreen(private val a: MainActivity) {
             ).apply { setPadding(dp(20), dp(14), dp(16), dp(14)) })
             return status
         }
-        setupRow("Microphone", micGranted(), "Allowed", "Allow") {
+        val sharing = mode == UseMode.SHARE // only shares things in: nothing is recorded, so the mic is optional
+        setupRow("Microphone", micGranted(), "Allowed", "Allow", optional = sharing) {
             askPermission(Manifest.permission.RECORD_AUDIO, 1)
         }
         if (Build.VERSION.SDK_INT >= 33) {
             val ok = checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED
-            setupRow("Notifications (recording indicator)", ok, "Allowed", "Allow") {
+            setupRow("Notifications (recording indicator)", ok, "Allowed", "Allow", optional = sharing) {
                 askPermission(Manifest.permission.POST_NOTIFICATIONS, 2)
             }
         }

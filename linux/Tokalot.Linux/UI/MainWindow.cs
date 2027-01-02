@@ -838,7 +838,7 @@ public sealed partial class MainWindow : Window
         {
             box.Children.Add(Spaced(Ui.Text(q.Length == 0 ? "TODAY" : "NO MATCHES", 12, C.Sub, bold: true), 4, 22, 0, 8));
             box.Children.Add(Ui.Card(Ui.Text(q.Length == 0
-                ? $"Nothing yet. Click into any text box, hold {Host.Shortcut} and talk."
+                ? $"Nothing yet. Click into any text box, hold {Host.Shortcut} and talk. Or drop a voice message, recording or WhatsApp chat on this window to get its text."
                 : $"Nothing matches “{q}”.", 16, C.Sub), 24));
             return;
         }

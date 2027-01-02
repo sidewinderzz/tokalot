@@ -1,5 +1,9 @@
 **Beta.** This is the first Linux build of Tokalot. It is a port of the Windows app with the same pages, settings and dictation pipeline.
 
+## New in 0.36.2
+
+- Home's empty list now says you can drop a voice message, recording or WhatsApp chat on the window to get its text, not just dictate.
+
 ## New in 0.36.0
 
 - A voice note whose key ran out of credit no longer gets stuck. OpenAI's newer "You have no credits remaining" reply was read as a short rate limit, so Tokalot waited instead of moving on; now it counts as out of credit and the recording is transcribed on this computer (the on-device model downloads first if needed).

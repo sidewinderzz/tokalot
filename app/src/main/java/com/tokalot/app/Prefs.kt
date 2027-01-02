@@ -1164,6 +1164,14 @@ class Prefs(ctx: Context) {
         get() = sp.safeBoolean("welcome_started", false)
         set(v) = sp.edit().putBoolean("welcome_started", v).apply()
 
+    /**
+     * Tokalot's first ever opening was a share (a voice message from WhatsApp, say), so the welcome was skipped and
+     * Home shows a short card saying what happened and how to share next time, until it's closed. Local, per phone.
+     */
+    var shareWelcome: Boolean
+        get() = sp.safeBoolean("share_welcome", false)
+        set(v) = sp.edit().putBoolean("share_welcome", v).apply()
+
     /** The one-time Home card that shows off Tokalot Keyboard's looks and key calibration (1.72). Local, per phone. */
     var keyboardNewsSeen: Boolean
         get() = sp.safeBoolean("kb_news_seen", false)

@@ -11,6 +11,8 @@ import android.widget.Toast
  * transcribed; shared text is saved as it is; a chat from WhatsApp's Export chat becomes one note with its voice
  * messages transcribed. Both land on Home with the dictations (Move to Notes files one), and
  * the app opens there. Sharing turns voice notes on if they were off. Shows nothing of its own.
+ * On a new install whose first contact is a share, the welcome is skipped so the text shows straight away
+ * (see [WelcomeScreen.skipForShare]).
  */
 class ShareActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -43,6 +45,7 @@ class ShareActivity : Activity() {
         val text = i.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
         if (uris.isEmpty() && text.isEmpty()) return 0
         val prefs = Prefs(this)
+        WelcomeScreen.skipForShare(this, prefs)
         if (!prefs.notesBeta) {
             prefs.notesBeta = true
             runCatching { StartTile.setNoteTile(this, true) }

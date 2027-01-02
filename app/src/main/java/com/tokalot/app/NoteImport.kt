@@ -629,6 +629,20 @@ object NoteImport {
                     return@execute
                 }
                 val file = audioFile(app, id) ?: throw IOException("The recording is missing")
+                val via = info(app, id)?.o?.optString("voiceVia")?.ifEmpty { null }
+                // No key yet (someone new who just shared a voice message): the on-device model comes down first.
+                // Say so, with how far along it is, rather than a bare "Transcribing…" for a minute.
+                if (order(app, Prefs(app), via) == listOf(SttChoice.LOCAL) && ModelManager.active(app) == null) {
+                    update(app, id) { it.put("waitWhy", "model").put("modelPct", 0) }
+                    changed()
+                    var last = -1
+                    try {
+                        LocalStt.ensureModel(app) { pct -> if (pct / 5 != last) { last = pct / 5; update(app, id) { it.put("modelPct", pct) }; changed() } }
+                    } finally {
+                        update(app, id) { it.remove("waitWhy"); it.remove("modelPct") }
+                        changed()
+                    }
+                }
                 val (segments, timed) = LocalStt.hold {
                     transcribeAudio(app, Prefs(app), file, info(app, id)?.o?.optString("mime"), (info(app, id)?.duration ?: 0.0), info(app, id)?.o?.optString("voiceVia")?.ifEmpty { null }, id)
                 }
@@ -764,9 +778,11 @@ object NoteImport {
 
     /**
      * The service the person dictates with, which imports leave alone unless it's picked for them: a big chat would
-     * use up its allowance (or credit) and leave nothing for dictation. Null when dictation runs on the phone.
+     * use up its allowance (or credit) and leave nothing for dictation. Null when dictation runs on the phone, and for
+     * someone who only shares things in ([UseMode.SHARE]), whose one key is there for exactly that.
      */
-    fun dictationService(prefs: Prefs): SttChoice? = prefs.stt.takeIf { it.service != null }
+    fun dictationService(prefs: Prefs): SttChoice? =
+        prefs.stt.takeIf { it.service != null && prefs.useMode != UseMode.SHARE.name } // share-only: no dictation to keep it for
 
     /**
      * Where a recording is transcribed: the service picked for imports first, then the other keys as backup, then the
