@@ -321,23 +321,28 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         }
 
         /**
-         * A letter held for emphasis: any letter four times ("sooooo"), a vowel three times ("nooo", "goood"), or the
-         * last letter three times ("yesss", "heyyy", "ughhh"). A consonant tripled inside a word is a double tap
-         * ("helllo"), left to the usual rules.
+         * A letter held for emphasis: any letter four times or more ("sooooo"), or the last letter three times where
+         * the word has it once ("yesss", "heyyy", "nooo"). Three where the word has two is a double tap on a doubled
+         * letter ("boook", "I'lll"), and three inside a word ("oneeels") is a slip: both left to the usual rules.
          */
         fun stretched(lower: String): Boolean {
-            var i = 2
+            var i = 0
             while (i < lower.length) {
-                val c = lower[i]
-                if (c.isLetter() && lower[i - 1] == c && lower[i - 2] == c) {
-                    if (c in "aeiouy" || i == lower.length - 1 || i >= 3 && lower[i - 3] == c) return true
-                    if ((i + 1 until lower.length).all { lower[it] == c }) return true
+                var j = i
+                while (j < lower.length && lower[j] == lower[i]) j++
+                val run = j - i
+                if (lower[i].isLetter() && run >= 4) return true
+                if (lower[i].isLetter() && run == 3 && j == lower.length) {
+                    val two = lower.substring(0, i + 2)
+                    if (known?.invoke(two) != true || two in casual) return true
                 }
-                i++
+                i = j
             }
             return false
         }
 
+        /** Whether a word is in the list (set by [KeyboardWords.load]); used by [stretched]. */
+        @Volatile var known: ((String) -> Boolean)? = null
         /** Chat words typed on purpose that the word list barely has ([KeyboardWords.casualForms]). */
         @Volatile var casual: Set<String> = emptySet()
         /** Laughing: "hahaha", "ahah", "hehe", "lolol". */

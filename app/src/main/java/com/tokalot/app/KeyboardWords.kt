@@ -97,6 +97,7 @@ class KeyboardWords private constructor() {
             for (e in extras) e?.let { w.addExtra(it, next) }
             w.addDroppedG()
             Autocorrect.casual = w.casualForms
+            Autocorrect.known = { word -> w.probOf(word) >= DROPPED_G_TAKEN }
             // The dictionary lists next words in no useful order: commonest first.
             for ((k, list) in w.nextWords) w.nextWords[k] = list.sortedByDescending { w.probOf(it) }.toTypedArray()
             // The hand-kept ones are in order already, and go in front.

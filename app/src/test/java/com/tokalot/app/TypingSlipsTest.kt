@@ -52,9 +52,10 @@ class TypingSlipsTest {
     }
 
     @Test fun theGOfIngLeftOff() {
-        assertEquals("going", fixed("i'm", "goin"))
-        assertEquals("doing", fixed("what are you", "doin"))
-        assertEquals("coming", fixed("are you", "comin"))
+        // The g dropped on purpose, the way people text ("goin", "doin", "comin"), stays: casual English (2.05).
+        assertNull(fixed("i'm", "goin"))
+        assertNull(fixed("what are you", "doin"))
+        assertNull(fixed("are you", "comin"))
         assertEquals("length", fixed("the", "lenth"))
         // Only after an n that was typed: "kub" is no "kung".
         assertNull(fixed("i use the", "kub"))
