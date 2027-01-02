@@ -283,6 +283,8 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         const val APOS_EASE = 2f
         /** A word rarer than this, typed, can still be a slip for a word with one letter more ("py" is "pay"). */
         const val RARE_WORD = 70
+        /** How common a typed word the list won't suggest ("dang", offensive or not) counts as when deciding to change it. */
+        const val FLAGGED_KEPT = 100
         /**
          * An abbreviation or a short name typed in lower case ("fp", "bea") is only put in as one ("FP", "Bea") when
          * the sentence makes it at least this likely (natural log): otherwise it is more likely a slip.
@@ -312,8 +314,39 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
          * Typed that way on purpose: a short form ("tf", "alr") or a letter held down ("wayyyy"). The one test the
          * space bar, the tap decoder and the sentence check all ask, so none of them changes what another left.
          */
-        fun deliberate(typed: String) = typed.lowercase() in SHORTHAND ||
-            (3 until typed.length).any { typed[it].isLetter() && (1..3).all { back -> typed[it - back] == typed[it] } }
+        fun deliberate(typed: String): Boolean {
+            val lower = typed.lowercase()
+            return lower in SHORTHAND || lower in casual || lower.replace("'", "").replace("’", "") in casual ||
+                stretched(lower) || LAUGH.matches(lower)
+        }
+
+        /**
+         * A letter held for emphasis: any letter four times or more ("sooooo"), or the last letter three times where
+         * the word has it once ("yesss", "heyyy", "nooo"). Three where the word has two is a double tap on a doubled
+         * letter ("boook", "I'lll"), and three inside a word ("oneeels") is a slip: both left to the usual rules.
+         */
+        fun stretched(lower: String): Boolean {
+            var i = 0
+            while (i < lower.length) {
+                var j = i
+                while (j < lower.length && lower[j] == lower[i]) j++
+                val run = j - i
+                if (lower[i].isLetter() && run >= 4) return true
+                if (lower[i].isLetter() && run == 3 && j == lower.length) {
+                    val two = lower.substring(0, i + 2)
+                    if (known?.invoke(two) != true || two in casual) return true
+                }
+                i = j
+            }
+            return false
+        }
+
+        /** Whether a word is in the list (set by [KeyboardWords.load]); used by [stretched]. */
+        @Volatile var known: ((String) -> Boolean)? = null
+        /** Chat words typed on purpose that the word list barely has ([KeyboardWords.casualForms]). */
+        @Volatile var casual: Set<String> = emptySet()
+        /** Laughing: "hahaha", "ahah", "hehe", "lolol". */
+        private val LAUGH = Regex("a?(ha){2,}h?|(ah){2,}a?|(he){2,}h?|lo(lo)+l?")
 
         /** All in capitals ("STOP", "NASA"). */
         fun shouted(typed: String) = typed.length > 1 && typed.all { !it.isLetter() || it.isUpperCase() } && typed.any { it.isLetter() }
@@ -752,7 +785,8 @@ class Autocorrect(private val words: KeyboardWords, private val history: TypingH
         if (typedForm != null) {
             // Already a word. Only the same word written properly ("i" -> "I", "toyota" -> "Toyota" when only the
             // capitalised one exists is handled below), or a rare word where context strongly wants a near miss.
-            val typedProb = words.prob(typedForm)
+            // A word the list only hides from suggestions ("dang") is still a word when typed: as common as [FLAGGED_KEPT].
+            val typedProb = if (words.offensive(typedForm)) max(words.prob(typedForm), FLAGGED_KEPT) else words.prob(typedForm)
             // An apostrophe that was typed was meant ("time's" isn't "times").
             if (typed.contains('\'')) { guarded = true; return null }
             // "Ill", "Id" and "Lets" don't start a message: "I'll", "I'd" and "Let's" do.

@@ -6,6 +6,17 @@ the text of each GitHub release. Add a "## <versionName>" section, newest first,
 versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per change.
 -->
 
+## 2.06 · 2027-01-02
+- Keyboard: about 230 more slang and casual words it now knows ("chillax", "ginormous", "whaddya", "skedaddle"), from Wiktionary with how often people say them, refreshed every month. Words that look like a typo of a common word are left out, so typos still get fixed.
+
+## 2.05 · 2027-01-02
+- Keyboard: slang and chat words stay as you typed them instead of being "fixed": "outta", "coulda", "imma", "okie dokie", "tbh", "bruh" and about 200 more. Every common -ing word with the g dropped ("goin", "nothin", "somethin") stays too.
+- Keyboard: a word stretched for emphasis stays ("yesss", "nooo", "heyyy"), and so does laughing ("hahah", "lolol"). An extra tap on a doubled letter ("boook") is still fixed.
+- Keyboard: a word the list only hides from suggestions ("dang") is no longer swapped for another word when you type it.
+
+## 2.04 · 2027-01-02
+- Long dictations (30 seconds or more), dictations on a slow connection and retries are brought up to a normal speaking level before they go to the speech service, like short ones always were. Quiet speech in those was often missed since 2.01 switched to the quieter speech-recognition microphone input.
+
 ## 2.03 · 2027-01-02
 - New way to use Tokalot: "Just transcribe what I share". For people who only want the text of voice messages, recordings and WhatsApp chats. It asks for nothing: no microphone, keyboard or accessibility switch, and Home never nags about unfinished setup.
 - If the very first thing someone does with a new Tokalot is share a voice message to it, the welcome is skipped: Tokalot opens straight on that voice message turning into text, with a short card explaining how to share next time and where the other ways to use Tokalot are.

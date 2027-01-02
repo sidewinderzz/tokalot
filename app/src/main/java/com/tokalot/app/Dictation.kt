@@ -467,8 +467,12 @@ class Dictation(context: Context) {
             english = !prefs.autoLanguage, audioMs = audioMs, call = call
         )
         if (m4a != null) {
+            // The saved AAC holds the recording as it was. A quiet one (the speech-recognition mic input is often
+            // quieter) goes up raised to a normal level, the same as FLAC and WAV do.
+            val upload = if (Loudness.gain(samples) == 1f) Upload.m4a(m4a)
+                else AudioStore.aac(app, Loudness.forSpeech(samples))?.let { Upload.m4a(it) } ?: Upload.m4a(m4a)
             try {
-                return send(Upload.m4a(m4a))
+                return send(upload)
             } catch (e: HttpException) {
                 if (e.code != 400 && e.code != 415) throw e
             }
@@ -488,7 +492,7 @@ class Dictation(context: Context) {
             english = !prefs.autoLanguage, audioMs = audioMs, call = call
         )
         if (small) {
-            AudioStore.aac(app, samples)?.let { bytes ->
+            AudioStore.aac(app, Loudness.forSpeech(samples))?.let { bytes ->
                 try {
                     return send(Upload.m4a(bytes))
                 } catch (e: HttpException) {

@@ -1,0 +1,192 @@
+# Informal words, slang, chat abbreviations, stretched words, names of apps and tech words that a phone keyboard
+# should leave alone when they are typed cleanly. Typed with `real <file> clean`: every word should come out as typed.
+# Written for this bench (2027-01-02). slang_holdout.txt is the never-searched twin.
+I'm gonna be late lol
+wanna grab food later
+i gotta go soon
+kinda tired tbh
+idk what he meant
+lemme know when ur here
+gimme a sec
+dunno if it's open
+nah I'm good
+yep sounds good
+yup on my way
+nope not yet
+omg that's hilarious
+lmao no way
+btw the meeting moved
+ngl that was fire
+fr that's crazy
+ok bet
+no cap it was huge
+bruh what happened
+thx for the ride
+ty so much
+np anytime
+pls call me back
+plz don't forget
+brb getting coffee
+gtg talk later
+ttyl
+smh he forgot again
+ikr so annoying
+wyd tonight
+hbu
+nvm i found it
+lmk if u need anything
+hmu this weekend
+fyi the door is locked
+dm me the pic
+haha that's so true
+hahaha stop
+ugh mondays
+meh it's fine
+hmm not sure
+aww that's sweet
+yay finally
+dang that's expensive
+sooo tired
+yesss we won
+nooo i missed it
+heyyy what's up
+okie dokie
+kk see ya
+ya i know
+yall coming
+y'all ready
+finna head out
+tryna get there early
+imma call u later
+ain't nobody got time
+coulda been worse
+shoulda told me
+outta milk again
+lotta people there
+whatcha doing
+gotcha thanks
+c'mon lets go
+nothin much
+goin to bed
+til next time
+luv ya
+prolly tomorrow
+def coming
+legit the best
+that's sus
+lowkey hungry
+vibes were good
+salty about it
+she slayed
+bro chill
+fam dinner tonight
+that movie was mid
+sent u the link on insta
+check ur snap
+post it on tiktok
+send it on whatsapp
+it's on github
+the wifi is down
+charge ur airpods
+open the pdf
+restart the router
+my iphone died
+text me on signal
+just venmo me
+zoom call at noon
+google it
+I'll facetime u
+the app crashed
+he's such a goof
+what a dork
+so extra
+that's a vibe
+omw
+otw now
+rn I'm busy
+cuz i said so
+bc it's late
+tho it's cold
+thru the window
+tmrw works
+2nite
+b4 noon
+ur the best
+u up
+k
+lol ok
+gonna be there soon
+i wanna see it
+kinda want pizza
+tbh i forgot
+idk maybe
+lol same
+lmao stop
+omg yes
+ngl I'm tired
+fr fr
+bet see u then
+no cap
+bruh
+thx again
+ty ty
+np
+pls hurry
+brb
+gtg
+ttyl babe
+smh
+ikr
+wyd
+nvm
+lmk
+hmu
+haha nice
+ugh traffic
+meh
+hmm ok
+aww
+yay
+sooo good
+yesss
+nooo
+heyyy
+kk
+ya
+yall hungry
+finna sleep
+tryna help
+imma go
+coulda
+shoulda
+outta gas
+whatcha want
+gotcha
+nothin
+goin now
+luv it
+prolly not
+def
+legit
+sus
+lowkey
+vibes
+bro
+fam
+mid
+insta
+snap
+tiktok
+whatsapp
+wifi
+airpods
+venmo
+facetime
+omw
+rn
+cuz
+bc
+tho
+tmrw
+ur cute
+u coming

@@ -128,7 +128,7 @@ class KeyboardTest {
     }
 
     @Test fun contextHelps() {
-        assertEquals("going", fixed("goin", prev = "I'm"))
+        assertNull(fixed("goin", prev = "I'm"))  // dropped g typed on purpose stays (casual English)
     }
 
     @Test fun capitalsAreKept() {

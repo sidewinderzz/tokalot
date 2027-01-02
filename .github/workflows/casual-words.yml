@@ -1,0 +1,53 @@
+name: Casual words
+
+# Refreshes the keyboard's slang and chat words (app/src/main/assets/keyboard/en_US_casual.txt) from Wiktionary and
+# FrequencyWords once a month, and opens a pull request when the list changed. A push that changes the script only
+# builds the list and attaches it to the run, to check it.
+on:
+  schedule:
+    - cron: '17 9 3 * *'
+  workflow_dispatch:
+  push:
+    paths: ['tools/keyboard/make_casual.py', 'tools/keyboard/casual_block.txt', '.github/workflows/casual-words.yml']
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Build the list
+        run: python3 tools/keyboard/make_casual.py
+
+      - name: Show the list
+        run: cat app/src/main/assets/keyboard/en_US_casual.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: en_US_casual
+          path: app/src/main/assets/keyboard/en_US_casual.txt
+
+      - name: Open a pull request if it changed
+        if: github.event_name != 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git diff --quiet -- app/src/main/assets/keyboard/en_US_casual.txt && { echo "No change"; exit 0; }
+          b=casual-words/$(date +%Y-%m)
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$b"
+          git add app/src/main/assets/keyboard/en_US_casual.txt
+          git commit -m "Keyboard: monthly casual words refresh"
+          git push -f origin "$b"
+          gh api repos/${{ github.repository }}/pulls -f title="Keyboard: monthly casual words refresh" \
+            -f head="$b" -f base=main -f body="New and dropped slang and chat words from Wiktionary and FrequencyWords (tools/keyboard/make_casual.py)." \
+            || echo "Could not open the pull request (Actions may not be allowed to); the branch $b is pushed."

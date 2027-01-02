@@ -84,3 +84,8 @@ its history on one file and tests on the other. Text typed by people on a phone 
 `real` bench's slips are a model of how thumbs go wrong, not a recording of them.
 
 When an app merge adds a drawable or view id the bench doesn't know ("Unresolved reference: ic_…"), add it to gen/com/tokalot/app/R.java.
+
+Slang: `BOPTS="-Ddecoder=1 -Dshow=40" ./bench.sh retro real data/slang.txt clean 1 1`: slang, chat words, stretched
+words and app names typed cleanly should all stay. `data/slang_holdout.txt` is its never-searched twin (report only,
+no `-Dshow`). First numbers (2027-01-02): 2.03 changed 5.62% / 12.70% of them; the casual-English layer 0.73% / 2.65%.
+`-Dnocasual` leaves out `en_US_casual.txt` (the generated slang list, tools/keyboard/make_casual.py).
