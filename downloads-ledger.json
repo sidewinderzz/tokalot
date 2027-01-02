@@ -4186,31 +4186,106 @@
    "release": "linux-v0.35.1"
   },
   "987129610": {
-   "count": 0,
+   "count": 1,
    "name": "Tokalot-linux-arm64-0.36.2.tar.gz",
    "release": "linux-v0.36.2"
   },
   "987129613": {
-   "count": 0,
+   "count": 2,
    "name": "Tokalot-linux-x64-0.36.2.tar.gz",
    "release": "linux-v0.36.2"
   },
   "987129614": {
-   "count": 0,
+   "count": 1,
    "name": "Tokalot-linux-mobile-arm64-0.36.2.tar.gz",
    "release": "linux-v0.36.2"
   },
   "987133635": {
-   "count": 0,
+   "count": 1,
    "name": "TokalotSetup.exe",
    "release": "desktop-v1.38.3"
   },
   "987133638": {
-   "count": 0,
+   "count": 1,
    "name": "TokalotSetup-arm64.exe",
    "release": "desktop-v1.38.3"
+  },
+  "987134485": {
+   "count": 3,
+   "name": "Tokalot-1.38.3-full.nupkg",
+   "release": "desktop"
+  },
+  "987135667": {
+   "count": 1,
+   "name": "Tokalot-1.38.3-win-arm64-full.nupkg",
+   "release": "desktop"
+  },
+  "987136702": {
+   "count": 1,
+   "name": "Tokalot-win-Portable.zip",
+   "release": "desktop"
+  },
+  "987137213": {
+   "count": 1,
+   "name": "Tokalot-win-arm64-Portable.zip",
+   "release": "desktop"
+  },
+  "987137705": {
+   "count": 0,
+   "name": "TokalotSetup-arm64.exe",
+   "release": "desktop"
+  },
+  "987138216": {
+   "count": 1,
+   "name": "TokalotSetup.exe",
+   "release": "desktop"
+  },
+  "987138711": {
+   "count": 1,
+   "name": "assets.win-arm64.json",
+   "release": "desktop"
+  },
+  "987138952": {
+   "count": 1,
+   "name": "assets.win.json",
+   "release": "desktop"
+  },
+  "987139194": {
+   "count": 7,
+   "name": "releases.win.json",
+   "release": "desktop"
+  },
+  "987139413": {
+   "count": 1,
+   "name": "RELEASES",
+   "release": "desktop"
+  },
+  "987139693": {
+   "count": 1,
+   "name": "releases.win-arm64.json",
+   "release": "desktop"
+  },
+  "987139834": {
+   "count": 4,
+   "name": "Tokalot-v2.03.apk",
+   "release": "v2.03"
+  },
+  "987139963": {
+   "count": 1,
+   "name": "RELEASES-win-arm64",
+   "release": "desktop"
+  },
+  "987141222": {
+   "count": 2,
+   "name": "Tokalot-mac-arm64-0.30.3.zip",
+   "release": "mac-v0.30.3"
+  },
+  "987455463": {
+   "count": 2,
+   "name": "Tokalot-beta.apk",
+   "release": "android-beta"
   }
  },
- "total": 3242,
- "updated": "2027-01-02T02:19:54Z"
+ "total": 3275,
+ "updated": "2027-01-02T06:18:49Z"
 }
