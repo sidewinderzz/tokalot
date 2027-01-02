@@ -58,13 +58,14 @@
   .shots figure.wide { width: 440px; }
   .shots img { display: block; width: 100%; height: auto; border-radius: 16px; border: 1px solid var(--line); background: var(--card); }
   .shots figcaption { font-size: 13px; color: var(--muted); margin-top: 6px; }
-  .feats { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
+  .feats { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); gap: 12px; }
   .feat { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px 16px 14px; }
   .feat h3 { font-size: 16px; margin: 0 0 6px; }
   .feat ul { margin: 0; padding-left: 18px; font-size: 14.5px; }
   .feat li + li { margin-top: 4px; }
   .on { display: inline-block; font-size: 11.5px; font-weight: 600; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 0 7px; margin-left: 2px; vertical-align: 1px; white-space: nowrap; }
   .more { margin-top: 12px; font-size: 15px; }
+  code { overflow-wrap: anywhere; }
   @media (max-width: 520px) { .shots figure { width: 62vw; } .shots figure.wide { width: 86vw; } }
 
   details { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 4px 16px; margin-top: 10px; }
