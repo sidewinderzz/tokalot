@@ -6,6 +6,11 @@ the text of each GitHub release. Add a "## <versionName>" section, newest first,
 versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per change.
 -->
 
+## 2.05 · 2027-01-02
+- Keyboard: slang and chat words stay as you typed them instead of being "fixed": "outta", "coulda", "imma", "okie dokie", "tbh", "bruh" and about 200 more. Every common -ing word with the g dropped ("goin", "nothin", "somethin") stays too.
+- Keyboard: a word stretched for emphasis stays ("yesss", "nooo", "heyyy"), and so does laughing ("hahah", "lolol"). An extra tap on a doubled letter ("boook") is still fixed.
+- Keyboard: a word the list only hides from suggestions ("dang") is no longer swapped for another word when you type it.
+
 ## 2.04 · 2027-01-02
 - Long dictations (30 seconds or more), dictations on a slow connection and retries are brought up to a normal speaking level before they go to the speech service, like short ones always were. Quiet speech in those was often missed since 2.01 switched to the quieter speech-recognition microphone input.
 
