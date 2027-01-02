@@ -95,9 +95,15 @@ object NoteImport {
 
     /** Shared voice notes that aren't notes yet: being transcribed, or failed. Newest first. */
     fun waiting(ctx: Context): List<Info> =
-        ids(ctx).mapNotNull { info(ctx, it) }.filter { it.status == "pending" || it.status == "failed" }.sortedByDescending { it.id }
+        ids(ctx).mapNotNull { info(ctx, it) }.filter { it.status == "pending" || it.status == "failed" || it.status == "ask" }.sortedByDescending { it.id }
 
     fun isRunning(id: Long) = id in running || Listen.isRunning(id)
+
+    /** Whether any import is being transcribed right now (the progress notification stays up while one is). */
+    fun anyRunning() = running.isNotEmpty()
+
+    /** The first import being transcribed, for the progress notification. */
+    fun firstRunning(ctx: Context): Info? = running.toList().firstNotNullOfOrNull { info(ctx, it) }
 
     private fun ids(ctx: Context) = dir(ctx).listFiles()?.mapNotNull { it.name.toLongOrNull() } ?: emptyList()
 
@@ -106,7 +112,7 @@ object NoteImport {
         for (id in ids(ctx)) {
             if (id in noteIds || isRunning(id)) continue
             val s = info(ctx, id)?.status
-            if (s == "pending" || s == "failed") continue
+            if (s == "pending" || s == "failed" || s == "ask") continue
             deleteMedia(ctx, id)
         }
     }
@@ -160,8 +166,14 @@ object NoteImport {
         return true
     }
 
-    /** Voice audio above this (2 hours) asks first: a free Groq key allows only so much an hour and a day. */
-    const val ASK_ABOVE_SECONDS = 2 * 3600.0
+    /** This many voice messages turned down in a row stops a chat (see [runVoice]). */
+    const val TURNED_DOWN_STOP = 3
+
+    /**
+     * Voice audio above this (10 minutes, in a chat or one recording) asks first, in the pop-up that shows every way to
+     * do it with its cost and time (Shelby's pick, January 2027; it was 2 hours and chats only).
+     */
+    const val ASK_ABOVE_SECONDS = 10 * 60.0
     private const val LATER = "(voice message, transcribing…)"
     private const val NOT_YET = "(voice message, not transcribed)"
 
@@ -217,7 +229,7 @@ object NoteImport {
      * and single recordings still being transcribed or that failed. Newest first.
      */
     fun imports(ctx: Context): List<Info> = ids(ctx).mapNotNull { info(ctx, it) }.filter {
-        (it.chat != null && it.o.optInt("voiceCount", 0) > 0) || (it.chat == null && it.audio != null && it.status in setOf("pending", "failed") && !Listen.isListen(it))
+        (it.chat != null && it.o.optInt("voiceCount", 0) > 0) || (it.chat == null && it.audio != null && it.status in setOf("pending", "failed", "ask") && !Listen.isListen(it))
     }.sortedByDescending { it.id }
 
     /** When the app opens: carries on with every chat that was transcribing when it was closed. */
@@ -251,6 +263,7 @@ object NoteImport {
     fun runVoice(ctx: Context, id: Long) {
         val app = ctx.applicationContext
         if (!running.add(id)) return
+        ImportService.kick(app)
         changed()
         Thread {
             try {
@@ -260,6 +273,9 @@ object NoteImport {
                 val prefs = Prefs(app)
                 var flushed = System.currentTimeMillis()
                 var sinceFlush = 0
+                // Voice messages the service just turned down one after another. Three in a row means the trouble is the
+                // service (a retired model, say), not the recordings, so it stops instead of skipping the whole chat.
+                val turnedDown = ArrayList<String>()
                 val finished = LocalStt.hold { for (f in voiceFiles(chat)) {
                     while (true) {
                         cur = info(app, id) ?: return@hold false
@@ -276,6 +292,14 @@ object NoteImport {
                             LocalStt.ensureModel(app) { pct -> if (pct / 5 != last) { last = pct / 5; update(app, id) { it.put("modelPct", pct) }; changed() } }
                             update(app, id) { it.remove("waitWhy"); it.remove("modelPct") }
                         }
+                        // On the phone's own model with the battery low and no charger: wait, and say why.
+                        if (local && Battery.low(app)) {
+                            if (cur.o.optString("waitWhy") != "battery") { update(app, id) { it.put("waitWhy", "battery") }; changed() }
+                            if (sinceFlush > 0) { flushChat(app, id); sinceFlush = 0; flushed = System.currentTimeMillis() }
+                            Thread.sleep(30_000)
+                            continue
+                        }
+                        if (cur.o.optString("waitWhy") == "battery") { update(app, id) { it.remove("waitWhy") }; changed() }
                         val at = cur.o.optLong("resumeAt", 0)
                         if (at > System.currentTimeMillis()) {
                             if (sinceFlush > 0) { flushChat(app, id); sinceFlush = 0; flushed = System.currentTimeMillis() }
@@ -288,12 +312,12 @@ object NoteImport {
                         try {
                             if (!WhatsAppChat.extract(export, f, tmp)) said = WhatsAppChat.MISSING // exported without media
                             else if (local) {
-                                said = try { LocalStt.transcribe(app, tmp) } catch (e: IllegalStateException) {
+                                said = try { timedLocal(app, prefs, durationOf(tmp)) { LocalStt.transcribe(app, tmp) } } catch (e: IllegalStateException) {
                                     update(app, id) { it.put("voiceState", "failed").put("error", e.message ?: "The on-device model stopped") }
                                     return@hold false
                                 } catch (e: Exception) { WhatsAppChat.UNREADABLE } // this one recording can't be decoded; go on
                             } else {
-                                val (segments, timed) = transcribeAudio(app, prefs, tmp, null, durationOf(tmp), via)
+                                val (segments, timed) = transcribeAudio(app, prefs, tmp, null, durationOf(tmp), via, id)
                                 said = NoteMedia.text(NoteMedia.align(segments, timed)).trim()
                                 update(app, id) { it.remove("resumeAt"); it.remove("waitWhy") }
                             }
@@ -305,8 +329,17 @@ object NoteImport {
                                 update(app, id) { it.put("voiceState", "failed").put("error", "The transcription service refused your key: ${e.message}") }
                                 return@hold false
                             }
-                            if (e.code in 400..499) said = WhatsAppChat.UNREADABLE // this one recording can't be read; go on
-                            else update(app, id) { it.put("resumeAt", System.currentTimeMillis() + 60_000).put("waitWhy", "offline") }
+                            if (e.code in 400..499) {
+                                turnedDown.add(f)
+                                if (turnedDown.size >= TURNED_DOWN_STOP || modelGone(e)) {
+                                    update(app, id) { o ->
+                                        o.optJSONObject("voice")?.let { v -> turnedDown.forEach { v.remove(it) } }
+                                        o.put("voiceState", "failed").put("error", "The service turned down ${if (turnedDown.size > 1) "${turnedDown.size} voice messages in a row" else "a voice message"} (${e.message}). Stopped so it doesn't skip the rest of the chat.")
+                                    }
+                                    return@hold false
+                                }
+                                said = WhatsAppChat.UNREADABLE // this one recording can't be read; go on
+                            } else update(app, id) { it.put("resumeAt", System.currentTimeMillis() + 60_000).put("waitWhy", "offline") }
                         } catch (e: Exception) {
                             if (e.message.orEmpty().startsWith("Add a ")) {
                                 update(app, id) { it.put("voiceState", "failed").put("error", e.message) }
@@ -317,6 +350,7 @@ object NoteImport {
                         } finally { tmp.delete() }
                         changed()
                         val got = said ?: continue
+                        if (got != WhatsAppChat.UNREADABLE && got != WhatsAppChat.MISSING) turnedDown.clear()
                         update(app, id) { o -> (o.optJSONObject("voice") ?: JSONObject().also { o.put("voice", it) }).put(f, got) }
                         sinceFlush++
                         break
@@ -339,25 +373,26 @@ object NoteImport {
 
     /**
      * What a big chat's voice messages would take, for the card that asks before starting: how much audio, roughly how
-     * long on a free Groq key, and what a paid key would cost (prices checked December 2026: Groq whisper-large-v3
-     * $0.111 an hour of audio with 10 s billed at least per recording, OpenAI whisper-1 $0.006 a minute).
+     * long on a free Groq key, and what a paid key would cost (see [groqPerHour], [openAiPerMinute]).
      */
     fun advice(app: Context, prefs: Prefs, i: Info): String {
         val secs = i.o.optDouble("voiceSeconds", 0.0)
         val billed = i.o.optDouble("voiceBilled", 0.0)
         val count = i.o.optInt("voiceCount", 0)
         val (groq, openai) = cloudKeys(prefs)
-        val groqCost = money(billed / 3600 * 0.111)
-        val openaiCost = money(secs / 60 * 0.006)
-        val days = maxOf(1, Math.ceil(secs / 3600 / 2).toInt())
+        val groqCost = money(billed / 3600 * groqPerHour(groqModel(prefs)))
+        val openaiCost = money(secs / 60 * openAiPerMinute())
+        val days = groqDays(billed, count)
         val sb = StringBuilder("${"%,d".format(count)} voice messages, about ${hours(secs)} of audio. ")
         when {
-            !groq && !openai -> sb.append(if (prefs.key(SttChoice.GROQ.service).isNotEmpty())
-                "Your Groq key is kept for dictation (pick Groq in Settings › Speech & AI to use it here). An OpenAI API key does them in minutes for about $openaiCost. "
-                else "An OpenAI API key does them in minutes for about $openaiCost. ")
+            !groq && !openai -> {
+                val kept = dictationService(prefs)?.takeIf { prefs.key(it.service!!).isNotEmpty() }
+                if (kept != null) sb.append("Your ${kept.label} key is kept for dictation (pick it under Voice notes and WhatsApp chats in Settings › Speech & AI to use it here). ")
+                if (kept != SttChoice.OPENAI) sb.append("An OpenAI API key does them in minutes for about $openaiCost. ")
+            }
             openai && (!groq || (prefs.importStt ?: prefs.stt) == SttChoice.OPENAI) -> sb.append("With your OpenAI key that's done in minutes and costs about $openaiCost. ")
             else -> {
-                sb.append("A free Groq key only allows so much audio an hour and a day (about 2 hours a day), so with it Tokalot works through them a bit at a time, every hour or two, for about $days day${if (days == 1) "" else "s"}. ")
+                sb.append("A free Groq key only allows so much audio an hour and a day, so with it Tokalot works through them a bit at a time, for about $days day${if (days == 1) "" else "s"} (longer if your account's caps are lower). ")
                 sb.append(if (openai) "When Groq says stop, your OpenAI key takes over, so it's done in minutes for at most about $openaiCost. "
                     else "To have it all in minutes: Groq's paid Developer plan (about $groqCost for this chat), or an OpenAI API key (about $openaiCost). A ChatGPT subscription doesn't include the API: it's set up and billed separately at platform.openai.com. ")
             }
@@ -367,10 +402,27 @@ object NoteImport {
         return sb.toString()
     }
 
-    /** Whether a Groq and an OpenAI key can be used for imports (Groq only when it's picked for them in Settings). */
+    /**
+     * Prices checked 1 January 2027. Groq bills at least 10 s per recording: whisper-large-v3-turbo $0.04 an hour,
+     * whisper-large-v3 $0.111. OpenAI: whisper-1 $0.006 a minute until it shuts down on 26 February 2027, then
+     * gpt-transcribe at $0.0045.
+     */
+    fun groqPerHour(model: String) = if ("turbo" in model) 0.04 else 0.111
+    fun openAiPerMinute() = if (OPENAI_TIMED in gone) 0.0045 else 0.006
+
+    /**
+     * Days a free Groq key takes, from its published free caps (28,800 s of audio and 2,000 recordings a day). Some
+     * accounts are given less, so the card says it could take longer.
+     */
+    fun groqDays(billedSeconds: Double, count: Int) = maxOf(1, Math.ceil(maxOf(billedSeconds / 28_800, count / 2000.0)).toInt())
+
+    private fun groqModel(prefs: Prefs) = prefs.sttModel(SttChoice.GROQ).takeIf { it.startsWith("whisper") } ?: SttChoice.GROQ.model
+
+    /** Whether a Groq and an OpenAI key can be used for imports (the dictation service only when it's picked for them). */
     fun cloudKeys(prefs: Prefs): Pair<Boolean, Boolean> {
-        val spareGroq = prefs.importStt != SttChoice.GROQ
-        return Pair(!spareGroq && prefs.key(SttChoice.GROQ.service).isNotEmpty(), prefs.key(SttChoice.OPENAI.service).isNotEmpty())
+        val spare = dictationService(prefs).takeIf { it != prefs.importStt }
+        fun ok(c: SttChoice) = prefs.key(c.service!!).isNotEmpty() && c != spare
+        return Pair(ok(SttChoice.GROQ), ok(SttChoice.OPENAI))
     }
 
     fun hours(seconds: Double) = when {
@@ -379,7 +431,7 @@ object NoteImport {
         else -> "${maxOf(1, Math.round(seconds / 60))} minutes"
     }
 
-    private fun money(d: Double) = when { d < 0.01 -> "$0.01"; d < 10 -> "$" + "%.2f".format(d); else -> "$" + "%,d".format(Math.round(d)) }
+    fun money(d: Double) = when { d < 0.01 -> "$0.01"; d < 10 -> "$" + "%.2f".format(d); else -> "$" + "%,d".format(Math.round(d)) }
 
     /** The line under a chat that's transcribing: how far it got, and why it's paused if it is. */
     fun voiceStatus(i: Info): String {
@@ -387,6 +439,8 @@ object NoteImport {
         var line = "${"%,d".format(done)} of ${"%,d".format(i.o.optInt("voiceCount", 0))} voice messages transcribed"
         if (i.voiceState == "paused") line += " · paused"
         if (i.o.optString("waitWhy") == "model") return "$line · downloading the on-device model, ${i.o.optInt("modelPct", 0)}%"
+        if (i.o.optString("waitWhy") == "battery") return "$line · waiting: battery below ${Battery.LOW}% and not charging"
+        spentText(i)?.let { line += " · $it" }
         keyTrouble?.let { line += " · $it" }
         val at = i.o.optLong("resumeAt", 0)
         if (at > System.currentTimeMillis())
@@ -394,6 +448,124 @@ object NoteImport {
                 " · paused at Groq's limit, carries on at " + java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(at))
             else " · waiting for the internet"
         return line
+    }
+
+    // ---------- the pop-up before a big import ----------
+
+    /**
+     * One way to do a big import, as a row in the pop-up: [via] "local", "GROQ", "OPENAI" or "off" (leave the voice
+     * out), what it costs in dollars (null when it's free or not known) and roughly how many minutes it takes.
+     */
+    class Way(val via: String, val title: String, val detail: String, val cost: Double?, val minutes: Double?, val note: String? = null)
+
+    /**
+     * Every way to do import [i] that can be used right now, with cost and time: this phone, then each service with a
+     * key that imports may use (the dictation service only when it's picked for imports), then leaving it out.
+     */
+    fun ways(app: Context, prefs: Prefs, i: Info): List<Way> {
+        val secs = i.o.optDouble("voiceSeconds", i.duration)
+        val billed = i.o.optDouble("voiceBilled", maxOf(10.0, secs))
+        val count = maxOf(1, i.o.optInt("voiceCount", 1))
+        val chat = i.chat != null
+        val (groq, openai) = cloudKeys(prefs)
+        val out = ArrayList<Way>()
+        val localMin = secs * localMsPerSecond(prefs) / 60_000
+        val learned = prefs.rate(localKey(prefs), -1f) > 0
+        val model = if (ModelManager.isReady(app)) "" else ", after a ${prefs.localModel.label} download"
+        out.add(Way("local", "On this phone", "Free and private · ${if (learned) "about" else "roughly"} ${duration(localMin)}$model", null, localMin,
+            if (secs >= 3600) "Best while charging. A computer with Tokalot is usually much faster for this much." else null))
+        if (groq) {
+            val days = groqDays(billed, count)
+            val cost = billed / 3600 * groqPerHour(groqModel(prefs))
+            val free = if (days > 1) "Free key: about $days days, a bit at a time" else "Free key: about ${duration(cloudMinutes(secs, count))}"
+            out.add(Way("GROQ", "Groq", "$free · paid plan ${money(cost)} · a time for every word", cost, cloudMinutes(secs, count)))
+        }
+        if (openai) {
+            val cost = secs / 60 * openAiPerMinute()
+            out.add(Way("OPENAI", "OpenAI", "About ${duration(cloudMinutes(secs, count))}", cost, cloudMinutes(secs, count)))
+        }
+        if (!groq && !openai) dictationService(prefs)?.takeIf { prefs.key(it.service!!).isNotEmpty() }?.let {
+            out.add(Way("keys", "${it.label} is kept for dictation", "Pick it under Voice notes and WhatsApp chats in Settings › Speech & AI to use it here, or add another key", null, null))
+        }
+        out.add(Way("off", if (chat) "Leave the voice out" else "Not now", if (chat) "Text only. Transcribe them later from Imports." else "It waits on the Imports page.", null, null))
+        return out
+    }
+
+    /** The row the pop-up starts on: the last pick if it's still there, else this phone. */
+    fun startWay(prefs: Prefs, ways: List<Way>): String = prefs.importLastPick?.takeIf { p -> ways.any { it.via == p } } ?: "local"
+
+    /** Whether picking [w] needs a second yes: a paid way estimated above the limit in Settings › Imports. */
+    fun overCap(prefs: Prefs, w: Way) = prefs.importCap > 0 && (w.cost ?: 0.0) > prefs.importCap
+
+    /** The person's pick in the pop-up for import [id]. Chats and single recordings alike. */
+    fun choose(ctx: Context, id: Long, via: String) {
+        val app = ctx.applicationContext
+        val i = info(app, id) ?: return
+        if (via != "off") Prefs(app).importLastPick = via
+        if (i.chat != null) { chooseVoice(app, id, via != "off", via.takeIf { it != "off" }); return }
+        if (via == "off") return // stays on the Imports page, waiting
+        update(app, id) { it.put("voiceVia", via) }
+        transcribe(app, id)
+    }
+
+    /** Rough cloud time: a second or two per upload plus the service working through the audio. */
+    private fun cloudMinutes(secs: Double, count: Int) = (count * 1.5 + secs / 60) / 60
+
+    fun duration(minutes: Double) = when {
+        minutes < 1.5 -> "a minute"
+        minutes < 90 -> "${Math.round(minutes)} minutes"
+        minutes < 36 * 60 -> "${"%.1f".format(minutes / 60).removeSuffix(".0")} hours"
+        else -> "${Math.round(minutes / 60 / 24)} days"
+    }
+
+    /** How long this phone's own model takes per second of audio, learned from past jobs (see [timedLocal]). */
+    fun localMsPerSecond(prefs: Prefs) = prefs.rate(localKey(prefs), 700f).toDouble()
+    private fun localKey(prefs: Prefs) = "local_${prefs.localModel.id}"
+
+    /** Runs an on-device transcription of [seconds] of audio and learns this phone's speed from it. */
+    private fun <T> timedLocal(app: Context, prefs: Prefs, seconds: Double, block: () -> T): T {
+        val t0 = System.currentTimeMillis()
+        val r = block()
+        // Short messages are mostly start-up time, so only recordings of 20 s or more teach the speed.
+        if (seconds >= 20) prefs.learnRate(localKey(prefs), ((System.currentTimeMillis() - t0) / seconds).toFloat())
+        return r
+    }
+
+    // ---------- what's been spent ----------
+
+    /** Adds what a cloud upload of [seconds] cost (an estimate from the prices above) to import [id] and the month. */
+    private fun spent(app: Context, prefs: Prefs, id: Long?, c: SttChoice, model: String, seconds: Double) {
+        val cost = when (c) {
+            SttChoice.GROQ -> maxOf(10.0, seconds) / 3600 * groqPerHour(model)
+            SttChoice.OPENAI -> seconds / 60 * (if (model == OPENAI_TIMED) 0.006 else 0.0045)
+            else -> return
+        }
+        if (id != null) update(app, id) { o ->
+            o.put("spent", o.optDouble("spent", 0.0) + cost)
+            o.put("spentOn", (o.optString("spentOn").split(',').filter { it.isNotEmpty() } + c.name).distinct().joinToString(","))
+        }
+        synchronized(this) {
+            val all = runCatching { JSONObject(prefs.importSpend) }.getOrDefault(JSONObject())
+            val month = java.text.SimpleDateFormat("yyyy-MM", java.util.Locale.US).format(java.util.Date())
+            val m = all.optJSONObject(month) ?: JSONObject().also { all.put(month, it) }
+            m.put(c.name, m.optDouble(c.name, 0.0) + cost)
+            prefs.importSpend = all.toString()
+        }
+    }
+
+    /** "spent about $1.68 of about $7.56" for an import's status line, or null when nothing paid was used. */
+    fun spentText(i: Info): String? {
+        val s = i.o.optDouble("spent", 0.0).takeIf { it >= 0.005 } ?: return null
+        val groqOnly = i.o.optString("spentOn") == "GROQ"
+        return "about ${money(s)} used" + if (groqOnly) " (free on a free Groq key)" else ""
+    }
+
+    /** This month's estimated import spend by service, for Settings › Imports: "OpenAI about $2.31 · Groq about $0.12". */
+    fun monthSpend(prefs: Prefs): String? {
+        val month = java.text.SimpleDateFormat("yyyy-MM", java.util.Locale.US).format(java.util.Date())
+        val m = runCatching { JSONObject(prefs.importSpend).optJSONObject(month) }.getOrNull() ?: return null
+        val parts = listOf(SttChoice.OPENAI, SttChoice.GROQ).mapNotNull { c -> m.optDouble(c.name, 0.0).takeIf { it >= 0.005 }?.let { "${c.label} about ${money(it)}" } }
+        return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
     }
 
     /** A service said to slow down (HTTP 429), and how long to wait if it said. */
@@ -417,12 +589,16 @@ object NoteImport {
             folder.deleteRecursively()
             return false
         }
+        val length = durationOf(file)
+        val ask = length > ASK_ABOVE_SECONDS
         update(app, id) {
-            it.put("status", "pending").put("audio", file.name).put("mime", mime ?: "").put("duration", durationOf(file)).put("home", true)
+            it.put("status", if (ask) "ask" else "pending").put("audio", file.name).put("mime", mime ?: "").put("duration", length).put("home", true)
+            // The same fields a chat has, so the pop-up works out cost and time the same way.
+            it.put("voiceCount", 1).put("voiceSeconds", Math.round(length).toDouble()).put("voiceBilled", Math.round(maxOf(10.0, length)).toDouble())
             if (source != null) it.put("source", source)
             if (caption != null) it.put("caption", caption)
         }
-        transcribe(app, id)
+        if (ask) changed() else transcribe(app, id)
         return true
     }
 
@@ -439,6 +615,7 @@ object NoteImport {
     fun transcribe(ctx: Context, id: Long) {
         val app = ctx.applicationContext
         if (!running.add(id)) return
+        ImportService.kick(app)
         update(app, id) { it.put("status", "pending").remove("error") }
         changed()
         worker.execute {
@@ -452,8 +629,22 @@ object NoteImport {
                     return@execute
                 }
                 val file = audioFile(app, id) ?: throw IOException("The recording is missing")
+                val via = info(app, id)?.o?.optString("voiceVia")?.ifEmpty { null }
+                // No key yet (someone new who just shared a voice message): the on-device model comes down first.
+                // Say so, with how far along it is, rather than a bare "Transcribing…" for a minute.
+                if (order(app, Prefs(app), via) == listOf(SttChoice.LOCAL) && ModelManager.active(app) == null) {
+                    update(app, id) { it.put("waitWhy", "model").put("modelPct", 0) }
+                    changed()
+                    var last = -1
+                    try {
+                        LocalStt.ensureModel(app) { pct -> if (pct / 5 != last) { last = pct / 5; update(app, id) { it.put("modelPct", pct) }; changed() } }
+                    } finally {
+                        update(app, id) { it.remove("waitWhy"); it.remove("modelPct") }
+                        changed()
+                    }
+                }
                 val (segments, timed) = LocalStt.hold {
-                    transcribeAudio(app, Prefs(app), file, info(app, id)?.o?.optString("mime"), (info(app, id)?.duration ?: 0.0), info(app, id)?.o?.optString("voiceVia")?.ifEmpty { null })
+                    transcribeAudio(app, Prefs(app), file, info(app, id)?.o?.optString("mime"), (info(app, id)?.duration ?: 0.0), info(app, id)?.o?.optString("voiceVia")?.ifEmpty { null }, id)
                 }
                 val words = NoteMedia.align(segments, timed)
                 val text = NoteMedia.text(words).ifBlank { throw IOException("No speech in this recording") }
@@ -586,21 +777,34 @@ object NoteImport {
     // ---------- the cloud calls ----------
 
     /**
-     * Where a recording is transcribed: the service picked for imports in Settings first, then the other keys as
-     * backup. Groq is used only when it's picked (for imports, or for this one), never by default or as a backup, so
-     * its free allowance stays for dictation. [via] is one import's own pick (Imports page): "GROQ", "OPENAI" or
-     * "local", which counts like a pick in Settings. On-device (picked, or "local") uses
-     * only the phone, never the cloud. With no key at all, the on-device model if it's on the phone.
+     * The service the person dictates with, which imports leave alone unless it's picked for them: a big chat would
+     * use up its allowance (or credit) and leave nothing for dictation. Null when dictation runs on the phone, and for
+     * someone who only shares things in ([UseMode.SHARE]), whose one key is there for exactly that.
      */
+    fun dictationService(prefs: Prefs): SttChoice? =
+        prefs.stt.takeIf { it.service != null && prefs.useMode != UseMode.SHARE.name } // share-only: no dictation to keep it for
+
+    /**
+     * Where a recording is transcribed: the service picked for imports first, then the other keys as backup, then the
+     * phone. The service used for dictation is never used unless it's the one picked (for imports, or for this one),
+     * so it stays free for dictation. Automatic (nothing picked): the first other key, Groq before OpenAI, otherwise
+     * this phone. [via] is one import's own pick (Imports page): "GROQ", "OPENAI" or "local", which counts like a pick
+     * in Settings. On-device (picked, or "local") uses only the phone, never the cloud.
+     */
+    /** Automatic's order: Groq first (about 7 times cheaper, and a time for every word), then OpenAI. Shelby's pick, January 2027. */
+    val AUTO_ORDER = listOf(SttChoice.GROQ, SttChoice.OPENAI)
+
     fun order(app: Context, prefs: Prefs, via: String? = null): List<SttChoice> {
         val explicit = when (via) { "local" -> SttChoice.LOCAL; "GROQ" -> SttChoice.GROQ; "OPENAI" -> SttChoice.OPENAI; else -> null }
-        // Automatic (nothing picked): OpenAI if there's a key, otherwise this phone. Never Groq: a big chat would use
-        // up its free allowance and leave nothing for dictation until it resets.
-        val first = explicit ?: prefs.importStt ?: if (prefs.key(SttChoice.OPENAI.service).isNotEmpty()) SttChoice.OPENAI else SttChoice.LOCAL
+        val picked = explicit ?: prefs.importStt
+        val spare = dictationService(prefs).takeIf { it != picked }
+        fun usable(c: SttChoice) = c.service != null && prefs.key(c.service).isNotEmpty() && c != spare
+        val first = picked ?: AUTO_ORDER.firstOrNull { usable(it) } ?: SttChoice.LOCAL
         if (first == SttChoice.LOCAL) return listOf(SttChoice.LOCAL)
-        val spareGroq = first != SttChoice.GROQ
-        val cloud = (listOf(first) + listOf(SttChoice.GROQ, SttChoice.OPENAI))
-            .distinct().filter { it.service != null && prefs.key(it.service).isNotEmpty() && !(spareGroq && it == SttChoice.GROQ) }
+        // Picked in the pop-up or on the Imports page: only that service, so nothing is spent on one that wasn't chosen.
+        // Automatic (and Settings' pick) keeps the other key as backup.
+        if (explicit != null) return listOf(first).filter { usable(it) }.ifEmpty { listOf(SttChoice.LOCAL) }
+        val cloud = (listOf(first) + AUTO_ORDER).distinct().filter { usable(it) }
         return cloud.ifEmpty { listOf(SttChoice.LOCAL) }
     }
 
@@ -610,28 +814,92 @@ object NoteImport {
      * (the same Whisper model, with word times in its reply) or OpenAI's whisper-1 (its newer models don't give word
      * times), in the order of [order].
      */
-    private fun transcribeAudio(app: Context, prefs: Prefs, file: File, mime: String?, duration: Double, via: String? = null): Pair<List<NoteMedia.Segment>, List<NoteMedia.Word>> {
+    private fun transcribeAudio(app: Context, prefs: Prefs, file: File, mime: String?, duration: Double, via: String? = null, id: Long? = null): Pair<List<NoteMedia.Segment>, List<NoteMedia.Word>> {
         val choices = order(app, prefs, via)
         if (choices == listOf(SttChoice.LOCAL)) {
             LocalStt.ensureModel(app) {} // the picked model, downloaded once (60 MB for Standard)
-            val text = LocalStt.transcribe(app, file)
+            val text = timedLocal(app, prefs, duration.takeIf { it > 0 } ?: durationOf(file)) { LocalStt.transcribe(app, file) }
             val length = duration.takeIf { it > 0 } ?: durationOf(file)
             return Pair(if (text.isEmpty()) emptyList() else listOf(NoteMedia.Segment(0.0, length, text)), emptyList())
         }
-        val order = choices.map { c -> c to if (c == SttChoice.GROQ) prefs.sttModel(SttChoice.GROQ).takeIf { it.startsWith("whisper") }.orEmpty().ifEmpty { SttChoice.GROQ.model } else "whisper-1" }
+        val length = duration.takeIf { it > 0 } ?: durationOf(file)
+        // Groq and OpenAI take at most 25 MB at a time: a longer recording goes up in pieces.
+        if (file.length() > CLOUD_MAX_BYTES) return inPieces(app, file, length) { piece, secs -> cloud(app, prefs, choices, piece, "audio/mp4", secs, id) }
+        return cloud(app, prefs, choices, file, mime, length, id)
+    }
+
+    /** What Groq and OpenAI take in one upload is 25 MB; a little under, for the form around it. */
+    const val CLOUD_MAX_BYTES = 24L shl 20
+
+    /**
+     * Transcribes a recording too big to upload at once: decoded [LocalStt.PIECE_SECONDS] at a time (cut at a quiet
+     * moment), each piece packed small (AAC, 48 kbit/s mono: 10 minutes is about 3.6 MB) and sent by [send1], with its
+     * times moved along by where it starts.
+     */
+    private fun inPieces(app: Context, file: File, length: Double, send1: (File, Double) -> Pair<List<NoteMedia.Segment>, List<NoteMedia.Word>>): Pair<List<NoteMedia.Segment>, List<NoteMedia.Word>> {
+        val segments = ArrayList<NoteMedia.Segment>()
+        val words = ArrayList<NoteMedia.Word>()
+        var at = 0.0
+        val dir = file.parentFile ?: app.cacheDir
+        LocalStt.decode16k(file, LocalStt.PIECE_SECONDS * 16_000) { samples ->
+            val pcm = File(dir, "piece.pcm")
+            val m4a = File(dir, "piece.m4a")
+            try {
+                pcm.outputStream().buffered().use { out ->
+                    for (v in samples) { val x = (v * 32767f).toInt().coerceIn(-32768, 32767); out.write(x and 0xff); out.write(x shr 8 and 0xff) }
+                }
+                Listen.encodeAac(pcm, 16_000, m4a)
+                val secs = samples.size / 16_000.0
+                val (s1, w1) = send1(m4a, secs)
+                s1.forEach { segments.add(NoteMedia.Segment(it.start + at, it.end + at, it.text)) }
+                w1.forEach { words.add(NoteMedia.Word(it.text, it.start + at, it.end + at)) }
+                at += secs
+            } finally { pcm.delete(); m4a.delete() }
+        }
+        return segments to words
+    }
+
+    /** Models a service has said are gone (retired or unknown), so they aren't tried again until the app restarts. */
+    private val gone = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    /** OpenAI's model with a time for every word. Retired 26 February 2027; after that, [openAiModels] goes on. */
+    const val OPENAI_TIMED = "whisper-1"
+
+    /** The models to try for OpenAI: whisper-1 (word times) while it's there, then the one dictation uses. */
+    private fun openAiModels(prefs: Prefs) = listOf(OPENAI_TIMED, prefs.sttModel(SttChoice.OPENAI).ifEmpty { SttChoice.OPENAI.model }, SttChoice.OPENAI.model).distinct()
+    private fun groqModels(prefs: Prefs) = listOf(groqModel(prefs), SttChoice.GROQ.model, "whisper-large-v3").distinct()
+
+    /**
+     * Whether a reply means the model itself is retired or unknown, not that the recording was bad. Services word it
+     * several ways ("model_not_found", "does not exist", "has been deprecated", "decommissioned").
+     */
+    fun modelGone(e: HttpException): Boolean {
+        if (e.code != 400 && e.code != 404) return false
+        val m = e.message.orEmpty().lowercase()
+        return "model" in m && listOf("not found", "not_found", "does not exist", "deprecat", "decommission", "retired", "no longer", "not supported", "unknown", "invalid model").any { it in m }
+    }
+
+    private fun cloud(app: Context, prefs: Prefs, choices: List<SttChoice>, file: File, mime: String?, duration: Double, id: Long? = null): Pair<List<NoteMedia.Segment>, List<NoteMedia.Word>> {
+        val order = choices.filter { it.service != null }
         if (order.isEmpty()) throw IOException(prefs.importStt?.takeIf { it.service != null }?.let { "Add a key for ${it.label} in Settings, or pick another service for voice notes and chats" }
             ?: "Add a Groq key in Settings to transcribe voice notes")
         var last: Exception? = null
         var limit: LimitException? = null
         val refused = ArrayList<String>()
-        for ((c, model) in order) {
-            try {
-                val got = parseTimed(send(c.baseUrl, prefs.key(c.service), model, file, mime, prefs.autoLanguage, duration))
-                keyTrouble = if (refused.isEmpty()) null else "${refused.joinToString(" and ")} key refused, used ${c.label}"
-                return got
-            } catch (e: LimitException) { if (limit == null) limit = e else last = e } catch (e: Exception) {
-                last = e
-                if (e is HttpException && e.code in setOf(401, 402, 403)) refused.add(c.label)
+        for (c in order) {
+            // A retired model moves on to the service's next one, so an OpenAI import keeps working after whisper-1 goes.
+            for (model in (if (c == SttChoice.GROQ) groqModels(prefs) else openAiModels(prefs)).filter { "${c.name}/$it" !in gone }) {
+                try {
+                    val got = parseTimed(send(c.baseUrl, prefs.key(c.service!!), model, file, mime, prefs.autoLanguage, duration), duration)
+                    spent(app, prefs, id, c, model, duration)
+                    keyTrouble = if (refused.isEmpty()) null else "${refused.joinToString(" and ")} key refused, used ${c.label}"
+                    return got
+                } catch (e: LimitException) { if (limit == null) limit = e else last = e; break } catch (e: Exception) {
+                    last = e
+                    if (e is HttpException && modelGone(e)) { gone.add("${c.name}/$model"); continue }
+                    if (e is HttpException && e.code in setOf(401, 402, 403)) refused.add(c.label)
+                    break
+                }
             }
         }
         // Groq's limit counts for more than why the other service failed: waiting it out will work. The card still
@@ -645,12 +913,14 @@ object NoteImport {
             }
             throw limit
         }
-        // Every key failed (refused, out of credit, no internet, service down): the on-device model, if it's on the phone.
-        if (ModelManager.isReady(app)) {
-            val text = try { LocalStt.hold { LocalStt.transcribe(app, file) } } catch (e: Exception) { throw last ?: e }
+        // Every key failed (refused, out of credit, no internet, service down): the on-device model. When the keys were
+        // refused or out of credit, waiting won't help, so the model is downloaded if it isn't on the phone yet rather
+        // than leaving the recording stuck; for other failures only a model already here is used.
+        val allRefused = refused.size == order.size
+        if (ModelManager.isReady(app) || allRefused) {
+            val text = try { LocalStt.hold { LocalStt.ensureModel(app) {}; LocalStt.transcribe(app, file) } } catch (e: Exception) { throw last ?: e }
             keyTrouble = if (refused.isNotEmpty()) "${refused.joinToString(" and ")} key refused, used the on-device model" else null
-            val length = duration.takeIf { it > 0 } ?: durationOf(file)
-            return Pair(if (text.isEmpty()) emptyList() else listOf(NoteMedia.Segment(0.0, length, text)), emptyList())
+            return Pair(if (text.isEmpty()) emptyList() else listOf(NoteMedia.Segment(0.0, duration, text)), emptyList())
         }
         if (refused.size == order.size) keyTrouble = "${refused.joinToString(" and ")} key refused"
         throw last ?: limit ?: IOException("Couldn't transcribe it")
@@ -664,10 +934,16 @@ object NoteImport {
         fun field(name: String, value: String) = "--$boundary\r\nContent-Disposition: form-data; name=\"$name\"\r\n\r\n$value\r\n"
         val head = buildString {
             append(field("model", model))
-            if (!autoLanguage) append(field("language", "en"))
-            append(field("response_format", "verbose_json"))
-            append(field("timestamp_granularities[]", "word"))
-            append(field("timestamp_granularities[]", "segment"))
+            if (model.startsWith("whisper")) {
+                if (!autoLanguage) append(field("language", "en"))
+                append(field("response_format", "verbose_json"))
+                append(field("timestamp_granularities[]", "word"))
+                append(field("timestamp_granularities[]", "segment"))
+            } else {
+                // gpt-transcribe and the like: text only, no word times (the player shares the time out over the words),
+                // and the language left to the model, since they take it as a list rather than one code.
+                append(field("response_format", "json"))
+            }
             append("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"${file.name}\"\r\n")
             append("Content-Type: ${mime?.takeIf { it.startsWith("audio/") } ?: "audio/ogg"}\r\n\r\n")
         }.toByteArray()
@@ -690,19 +966,41 @@ object NoteImport {
         } catch (e: HttpException) {
             // OpenAI says 429 for an account out of credit too; waiting won't fix that, so it's treated like a refused key.
             val msg = e.message.orEmpty()
-            if (e.code == 429 && ("insufficient_quota" in msg || "exceeded your current quota" in msg)) throw HttpException(402, "Out of credit: $msg")
+            if (e.code == 429 && outOfCredit(msg)) throw HttpException(402, "Out of credit: $msg")
             if (e.code == 429) throw LimitException(e.message ?: "HTTP 429", conn.getHeaderField("Retry-After")?.trim()?.toDoubleOrNull())
             throw e
         }
     }
 
-    /** The segments and timed words of a verbose_json reply. With no segments, the whole text is one. */
-    fun parseTimed(reply: JSONObject): Pair<List<NoteMedia.Segment>, List<NoteMedia.Word>> {
+    /**
+     * Whether a 429 means the account is out of credit rather than busy for a moment. OpenAI has worded it several
+     * ways ("insufficient_quota", "exceeded your current quota", "You have no credits remaining"), so any mention of
+     * credit, quota or billing counts. Waiting never fixes these, so they fall through to the next service.
+     */
+    fun outOfCredit(msg: String): Boolean {
+        val m = msg.lowercase()
+        return listOf("insufficient_quota", "quota", "credit", "billing").any { it in m }
+    }
+
+    /** A stored error in plain words for a card: an out-of-credit reply says so, not the raw HTTP text. */
+    fun plainError(error: String): String = when {
+        error.isEmpty() -> "unknown error"
+        (error.startsWith("Out of credit") || error.contains("HTTP 429") || error.contains("HTTP 402")) && outOfCredit(error) ->
+            "the OpenAI key is out of credit. Add credit at platform.openai.com, or transcribe it on this phone."
+        error.contains("HTTP 401") || error.contains("HTTP 403") -> "the key was refused. Check it in Settings, or transcribe it on this phone."
+        else -> error
+    }
+
+    /**
+     * The segments and timed words of a verbose_json reply. With no segments (a plain json reply), the whole text is
+     * one, lasting the reply's duration or, when it gives none, [length].
+     */
+    fun parseTimed(reply: JSONObject, length: Double = 0.0): Pair<List<NoteMedia.Segment>, List<NoteMedia.Word>> {
         val segs = reply.optJSONArray("segments")
         val segments = if (segs != null && segs.length() > 0) List(segs.length()) {
             val s = segs.getJSONObject(it)
             NoteMedia.Segment(s.optDouble("start", 0.0), s.optDouble("end", 0.0), s.optString("text"))
-        } else listOf(NoteMedia.Segment(0.0, reply.optDouble("duration", 0.0), reply.optString("text")))
+        } else listOf(NoteMedia.Segment(0.0, reply.optDouble("duration", 0.0).takeIf { it > 0 } ?: length, reply.optString("text")))
         val ws = reply.optJSONArray("words")
         val words = if (ws == null) emptyList() else List(ws.length()) {
             val w = ws.getJSONObject(it)

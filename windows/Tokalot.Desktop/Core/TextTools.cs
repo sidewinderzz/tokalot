@@ -7,6 +7,29 @@ namespace Tokalot.Desktop.Core;
 /** Plain-code text handling: noise stripping, the no-AI fallback cleanup, and snippets. Mirrors Android's TextTools. */
 public static class TextTools
 {
+    /**
+     * Two words run together by a missed space ("did.We", "page.Also", "verticalAlso", "sideOf"): a lower-case word
+     * of 2+ letters, maybe a full stop, then a capitalised word. Never a real name (iPhone, eBay, GitHub, McKay, macOS
+     * all fail it). Kept out of the speech model's hint and the cleanup's spelling list, and never learned. Same as Android.
+     */
+    private static readonly System.Text.RegularExpressions.Regex GluedRx = new(@"^\p{Ll}{2,}[.!?]?\p{Lu}\p{Ll}+$");
+    /**
+     * What to tell the user when a speech service turned a dictation down. A used-up daily limit or an account with no
+     * credit is said plainly: otherwise the dictation quietly falls back to the weaker local model. Same as Android.
+     */
+    public static string SttTrouble(string label, string? message, string shortMessage)
+    {
+        var m = message ?? "";
+        if (m.Contains("429") && Regex.IsMatch(m, "(?i)per day|RPD")) return $"{label}'s daily limit is used up (it resets within a day)";
+        if (Regex.IsMatch(m, "(?i)no credits|insufficient_quota|exceeded your current quota")) return $"{label} has no credit left on its account";
+        return $"{label} failed: {shortMessage}";
+    }
+
+    public static bool Glued(string word) => GluedRx.IsMatch(word);
+
+    /** The dictionary as the speech model and the cleanup are given it: without Glued entries. */
+    public static List<string> SpeechWords(IEnumerable<string> words) => words.Where(w => !Glued(w)).ToList();
+
     private static readonly Regex Noise = new(@"\[[^\]]*]|\((?:music|laughs?|applause|silence|inaudible|blank_audio|noise)[^)]*\)|\*[^*]*\*", RegexOptions.IgnoreCase);
     private static readonly Regex Fillers = new(@"(?i)\b(?:um+|uh+|erm|hmm+)\b[,.]?\s*"); // not "er"/"mm": those are real words (the ER, 5 mm)
     private static readonly Regex Spaces = new(@"\s+");

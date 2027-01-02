@@ -14,10 +14,13 @@ import kotlin.math.sin
  * Angles are in screen terms: 0 points right, -90° points up (y grows downward), in radians.
  */
 object FlickLayout {
-    enum class Choice(val label: String) { NOTE("Note"), REMINDER("Reminder"), LIST("List") }
+    enum class Choice(val label: String) { NOTE("Note"), REMINDER("Reminder"), LIST("List"), FLOAT("Float") }
 
     /** The order the three are laid out in: left to right, or top to bottom. Always the same, so it can be learned. */
     val ORDER = listOf(Choice.NOTE, Choice.REMINDER, Choice.LIST)
+
+    /** What the floating mic's menu offers: the three recordings, then Float (a note over the screen, see NoteFloat). */
+    val MENU = ORDER + Choice.FLOAT
 
     /** Degrees between neighbouring choices. */
     const val SPREAD = 50.0
@@ -32,7 +35,7 @@ object FlickLayout {
      * first to the diagonal toward the middle of the screen, then sideways, then down. So a button parked against the
      * right edge fans out up and to the left, and nothing ever sits off screen.
      */
-    fun layout(cx: Float, cy: Float, w: Float, h: Float, reach: Float, itemR: Float, margin: Float): List<Item> {
+    fun layout(cx: Float, cy: Float, w: Float, h: Float, reach: Float, itemR: Float, margin: Float, order: List<Choice> = ORDER): List<Item> {
         val towardMiddle = if (cx <= w / 2) 1.0 else -1.0 // +1: the middle is to the right
         val up = -90.0
         val bases = listOf(
@@ -44,12 +47,12 @@ object FlickLayout {
             90.0 - 45 * towardMiddle, // diagonal down, toward the middle
         )
         fun items(baseDeg: Double, spread: Double = SPREAD): List<Item> {
-            val angles = listOf(baseDeg - spread, baseDeg, baseDeg + spread).map { it * PI / 180 }
+            val angles = order.indices.map { (baseDeg + (it - (order.size - 1) / 2.0) * spread) * PI / 180 }
             val placed = angles.map { a -> Triple(a, cx + reach * cos(a).toFloat(), cy + reach * sin(a).toFloat()) }
             // Left to right when the fan is roughly vertical; top to bottom when it's sideways.
             val sideways = abs(cos(baseDeg * PI / 180)) > 0.75
             val sorted = if (sideways) placed.sortedBy { it.third } else placed.sortedBy { it.second }
-            return sorted.mapIndexed { i, (a, x, y) -> Item(ORDER[i], a, x, y) }
+            return sorted.mapIndexed { i, (a, x, y) -> Item(order[i], a, x, y) }
         }
         fun fits(list: List<Item>) = list.all {
             it.x - itemR >= margin && it.x + itemR <= w - margin && it.y - itemR >= margin && it.y + itemR <= h - margin

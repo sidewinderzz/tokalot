@@ -15,7 +15,26 @@ object B {
         KeyboardWords.load(it, File("$A/en_US_extra.txt").bufferedReader(), File("$A/en_US_chat.txt").bufferedReader()) }
         .also { w -> if (System.getProperty("nopairs") == null) GZIPInputStream(File("$A/en_US_pairs.txt.gz").inputStream()).bufferedReader().use { w.addPairs(it) } }
     var model: SentenceModel? = null
-    val ac = Autocorrect(words).also { a -> if (System.getProperty("actrace") != null) a.trace = { println("        " + it) } }
+    val ac = Autocorrect(words).also { a ->
+        if (System.getProperty("actrace") != null) a.trace = { println("        " + it) }
+        System.getProperty("picker")?.let { a.picker = Picker.load(File(it).readText()) ?: error("bad picker file") }
+        System.getProperty("preal")?.let { Autocorrect.PICK_REAL = it.toFloat() }
+        System.getProperty("pharvest")?.let { path ->
+            val out = java.io.PrintWriter(java.io.FileWriter(path, true), true)
+            a.observe = { _, forms, items ->
+                val m = meantNow
+                // The meant word as written ("I", not "i"); failing that, in any case.
+                val at = m?.let { forms.indexOf(it).takeIf { i -> i >= 0 } ?: forms.indexOfFirst { f -> f.equals(it, ignoreCase = true) } } ?: -1
+                if (at >= 0) {
+                    groups++
+                    for ((i, x) in items.withIndex()) out.println(x.joinToString(",") + ",${if (i == at) 1 else 0},$groups")
+                }
+            }
+        }
+    }
+    /** The word meant where the bench is typing now, for labelling the picker's shortlists (-Dpharvest). */
+    var meantNow: String? = null
+    private var groups = 0
     var retro = false
     val decoder by lazy { TapDecoder(words, model!!, ac).also { d -> if (System.getProperty("trace") != null) d.trace = { println("        " + it) }; System.getProperty("dsure")?.let { d.sure = it.toFloat() } } }
     val useDecoder get() = System.getProperty("decoder") != null
@@ -36,6 +55,24 @@ object B {
         }
         return Triple(sb.toString(), xs.toFloatArray(), ys.toFloatArray())
     }
+    /** The neural judge (-Djudge=<weights file>), and where proposals are collected for training (-Dharvest=<csv>). */
+    val judge: Judge? by lazy { System.getProperty("judge")?.let { Judge.load(words, model, File(it).readText()) ?: error("bad judge file") }
+        .also { j -> System.getProperty("jbias")?.let { j?.bias = it.toFloat() } } }
+    val harvest: java.io.PrintWriter? by lazy { System.getProperty("harvest")?.let { java.io.PrintWriter(java.io.FileWriter(it, true), true) } }
+    /** Records a proposal for training, labelled by what was meant (see the label below). */
+    fun record(src: Judge.Source, left: List<String>, from: String, to: String, right: List<String>, ended: Boolean, xs: FloatArray?, ys: FloatArray?, meant: String?) {
+        val h = harvest ?: return
+        val m = meant?.lowercase() ?: return
+        // 1: the change was meant; 0: the typed word was meant; 2: neither (a slip changed into the wrong word).
+        val label = when { to.lowercase() == m -> 1; from.lowercase() == m -> 0; else -> 2 }
+        val j = judgeFeatures ?: return
+        h.println(j.features(src, left, from, to, right, ended, xs, ys).joinToString(",") + ",$label,${src.ordinal}")
+    }
+    private val judgeFeatures: Judge? by lazy { Judge(words, model, Judge.Weights(Array(1) { FloatArray(Judge.IN) }, FloatArray(1), FloatArray(1), 0f, FloatArray(Judge.IN), FloatArray(Judge.IN) { 1f })) }
+    /** Whether the judge (if any) lets a change through. */
+    fun allowed(src: Judge.Source, left: List<String>, from: String, to: String, right: List<String>, ended: Boolean, xs: FloatArray?, ys: FloatArray?): Boolean =
+        judge?.ok(src, left, from, to, right, ended, xs, ys) ?: true
+
     fun suggest(typed: String, ctx: List<String>, xs: FloatArray?, ys: FloatArray?, autoCap: Boolean): Autocorrect.Result {
         val prev = ctx.lastOrNull(); val prev2 = if (ctx.size >= 2) ctx[ctx.size - 2] else null
         return ac.suggest(typed, prev, xs, ys, true, autoCap, false, prev2, model?.after(ctx))
@@ -53,6 +90,7 @@ fun main(args: Array<String>) {
             "sent" -> { sent(args[i + 1], args[i + 2].toFloat(), args[i + 3].toInt(), args[i + 4].toInt()); i += 5 }
             "list" -> { list(args[i + 1]); i += 2 }
             "expect" -> { expect(args[i + 1]); i += 2 }
+            "sounds" -> { for ((k, v) in B.ac.soundSpellings.entries.sortedBy { it.value }) println("$k $v"); i += 1 }
             "next" -> { next(args[i + 1]); i += 2 }
             "swap" -> { swap(args[i + 1]); i += 2 }
             "msent" -> { msent(args[i + 1], args[i + 2].toFloat(), args[i + 3].toFloat(), args[i + 4].toInt(), args[i + 5].toInt()); i += 6 }
@@ -65,12 +103,14 @@ fun main(args: Array<String>) {
                 var e = 0f; var c = left; for (x in exp) { e += m.after(c).logProb(x) ?: 0f; c = c + x }
                 println(String.format("%-40s own %.1f exp %.1f | rest after merged %.1f, after expanded %.1f  d=%.1f", args[i + 1], own, e, fol(left + ws[at]), fol(left + exp), fol(left + exp) - fol(left + ws[at]))); i += 4 }
             "realswipe" -> { realSwipe(args[i + 1]); i += 2 }
+            "gen" -> { Real.gen(args[i + 1].toInt(), args[i + 2].toInt(), args[i + 3]); i += 4 }
             "real" -> { Real.run(args[i + 1], args[i + 2], args[i + 3].toInt(), args[i + 4].toInt()); i += 5 }
             "swipe" -> { swipe(args[i + 1], args[i + 2].toFloat(), args[i + 3].toFloat(), args[i + 4].toInt(), args[i + 5].toInt()); i += 6 }
             "lp" -> { val c = args[i + 1].split(' ').filter { it.isNotEmpty() }; val n = B.model!!.after(c)
                 println(args[i + 1] + " | " + args[i + 2].split(',').joinToString { "$it ${n.logProb(it)}" } + " | top " + n.top(8)); i += 3 }
             "eos" -> { for (c in args[i + 1].split('|')) { val n = B.model!!.after(c.trim().split(' ').filter { it.isNotEmpty() }); println("${c.trim()} . ${n.endLogProb()}") }; i += 2 }
             "twins" -> { twins(args[i + 1]); i += 2 }
+            "dictated" -> { dictated(args[i + 1]); i += 2 }
             "live" -> { live(args[i + 1], args[i + 2].toFloat(), args[i + 3].toInt()); i += 4 }
             "dec" -> { dec(args[i + 1]); i += 2 }
             "c" -> { val ws = args[i + 1].split(' ').map { SentenceCheck.Typed(it) }; println(args[i + 1] + " => " + B.check.check(ws, 0, true).joinToString { "${it.from}->${it.to} (${"%.1f".format(it.gain)}${if (it.sure) " sure" else ""})" }); i += 2 }
@@ -448,4 +488,31 @@ fun twins(file: String) {
     }
     println("twins ${File(file).name}: $n words. Written right: left alone $kept, wrongly changed $brokeSure, wrongly offered $brokeHint. Written wrong: fixed $fixed, offered $offered, missed $missed")
     println("  wrongly touched: $bad"); println("  missed: $miss")
+}
+
+/**
+ * dictated <file>: each line is text that dictation typed (no taps). The keyboard's proofread reads the sentence
+ * before the cursor once typing pauses and changes a word it is sure about; this counts how many dictated words
+ * it would change. Every one is the keyboard undoing the dictation's cleanup. -Dshow=N lists them.
+ */
+fun dictated(file: String) {
+    val show = System.getProperty("show")?.toInt() ?: 0
+    var words = 0; var changed = 0; var lines = 0; var shown = 0
+    for (line in File(file).readLines().map { it.trim() }.filter { it.isNotEmpty() }) {
+        lines++
+        // proofread reads one sentence at a time (the one before the cursor), so each sentence is read on its own.
+        for (s in line.split(Regex("(?<=[.!?])\\s+"))) {
+            val before = s.trimEnd(' ', '.', '!', '?')
+            val ended = before.length < s.trimEnd(' ').length
+            val spans = SentenceModel.spans(before)
+            if (spans.size < 3) continue
+            words += spans.size
+            val sentence = spans.map { SentenceCheck.Typed(it.word) }
+            val fixes = spans.indices.mapNotNull { B.check.checkAt(sentence, it, ended) }
+            val sure = fixes.filter { it.sure && (it.index < spans.size - 1 || ended) }.maxByOrNull { it.gain } ?: continue
+            changed++
+            if (shown < show) { shown++; println("  ${sure.from} -> ${sure.to}  (${sure.why}): $s") }
+        }
+    }
+    println("dictated: $lines lines, $words words, proofread would change $changed words (%.2f%% of words)".format(100.0 * changed / maxOf(1, words)))
 }

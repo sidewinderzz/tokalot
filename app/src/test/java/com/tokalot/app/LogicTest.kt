@@ -29,6 +29,15 @@ class LogicTest {
         val answered = said + "\n\nWe have three options:\n1. A minimalist N with a single continuous line that loops into a subtle arrow pointing upward.\n" +
             "2. A bold, blocky N that looks like a stylized mountain range, with sharp peaks and a shadow effect.\n3. A playful, handwritten N that curls into a spiral, giving a whimsical, tech-friendly vibe."
         assertTrue(TextTools.addedText(said, answered))
+        // Cut or reworded is caught; fillers, numbers, spoken punctuation and taking something back are not.
+        val long = "so I was thinking we could drive out to the lake on Saturday and bring the old canoe with us"
+        assertTrue(TextTools.lostText(long, "Let's take the canoe to the lake Saturday."))
+        assertTrue(TextTools.lostText(long, "I propose an excursion to the lake this weekend, transporting our vintage canoe."))
+        assertFalse(TextTools.lostText("um " + long + " period", "So I was thinking we could drive out to the lake on Saturday and bring the old canoe with us."))
+        assertFalse(TextTools.lostText("the total came to twenty five percent of one thousand two hundred dollars for the whole job", "The total came to 25% of \$1,200 for the whole job."))
+        // Very casual drops apostrophes on purpose: not a lost word.
+        assertFalse(TextTools.lostText("I'll tell you what I don't get, I can't find the one you're on about and it's late", "ill tell you what i dont get, i cant find the one youre on about and its late"))
+        assertFalse(TextTools.lostText("let's meet at the north gate on Tuesday no wait make that Wednesday at the usual time", "Let's meet at the north gate Wednesday at the usual time."))
         assertFalse(TextTools.addedText(said, said))
         assertFalse(TextTools.addedText(said, "Could you create me a demo SVG logo for this app, maybe just the letter N? Give me three radically different designs."))
         // A real list only adds numbers, which don't count as words.

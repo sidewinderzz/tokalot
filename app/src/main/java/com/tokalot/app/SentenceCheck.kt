@@ -138,10 +138,12 @@ class SentenceCheck(private val words: KeyboardWords, private val model: Sentenc
         if (w.length > 24 || w.any { it.isDigit() } || w.drop(1).any { it.isUpperCase() } || (i > 0 && w[0].isUpperCase() && w != "I")) return null
         if (held { keep(lower) }) return null
         // A texting short form was typed on purpose: nothing earns swapping it.
-        if (lower in Autocorrect.SHORTHAND) return null
+        if (Autocorrect.deliberate(w)) return null
         val net = model.net
         if (!net.knows(lower)) return null
         val left = held { model.after(plain.subList(0, i)) }
+        // A word spelled the way it sounds, where the word it spells fits ([Autocorrect.soundFits]), was typed so on purpose.
+        if (held { ac.soundFits(lower, left) } != null) return null
         val rest = plain.subList(i + 1, minOf(plain.size, i + 1 + AFTER))
         // The end of the sentence is within what is read: how likely it is to end there counts like a word.
         val end = ended && i + 1 + AFTER >= plain.size

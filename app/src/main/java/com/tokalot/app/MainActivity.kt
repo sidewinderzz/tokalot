@@ -121,6 +121,7 @@ class MainActivity : Activity() {
         }
         if (savedInstanceState == null) openTab(intent)
         ServiceGuard.schedule(this) // the periodic "is the mic button still running?" check
+        FloatActivity.addShortcut(this) // "Float a note" on the app icon's long-press menu
         buildRoot()
         // A fresh launch can itself be the installer reporting back (the old task was gone).
         // Not when reopened from Recents, which replays the old intent.
@@ -917,13 +918,14 @@ class MainActivity : Activity() {
      * accessibility switch for the floating button or the keyboard switched on for the keyboard. The plain app
      * needs neither.
      */
-    fun setupSteps(): List<Boolean> = listOfNotNull(
+    fun setupSteps(): List<Boolean> = if (useMode() == UseMode.SHARE) emptyList() // shares work with nothing set up (on-device if no key)
+    else listOfNotNull(
         micGranted(),
-        prefs.cloudSttReady || ModelManager.isReady(this),
+        prefs.cloudSttReady || ModelManager.forDictation(this),
         when (useMode()) {
             UseMode.FLOATING -> serviceEnabled()
             UseMode.KEYBOARD -> TokalotKeyboard.isEnabled(this)
-            UseMode.APP -> null
+            UseMode.APP, UseMode.SHARE -> null
         },
     )
 
@@ -934,6 +936,7 @@ class MainActivity : Activity() {
         UseMode.FLOATING -> "the mic button appears"
         UseMode.KEYBOARD -> "the keyboard's mic works"
         UseMode.APP -> "you can record"
+        UseMode.SHARE -> "shares are turned into text"
     }
 
     // ---------- Home ----------
@@ -1005,6 +1008,7 @@ class MainActivity : Activity() {
         val firstTry = History.all(this).isEmpty()
         if (AppMic.state == AppMic.State.IDLE) col.addView(actionRow(firstTry), lp().margins(this, b = 12))
         else col.addView(recordCard(), lp().margins(this, b = 16))
+        if (prefs.shareWelcome) col.addView(shareWelcomeCard(), lp().margins(this, b = 16))
         needsYouCard()?.let { col.addView(it, lp().margins(this, b = 16)) }
         if (!prefs.keyboardNewsSeen && setupComplete()) col.addView(keyboardNewsCard(), lp().margins(this, b = 16))
 
@@ -1073,9 +1077,36 @@ class MainActivity : Activity() {
             buttons.addView(pill("Reminder", R.drawable.ic_bell) { AppMic.toggle(this, AppMic.Mode.REMINDER) })
         }
         box.addView(buttons, lp())
-        if (firstTry) box.addView(text("Tap Record and say a sentence. It shows up below, ready to copy." +
+        if (firstTry && useMode() == UseMode.SHARE && !prefs.shareWelcome) box.addView(text(SHARE_HOW, 14f, C.SUB), lp().margins(this, t = 4, l = 4))
+        else if (firstTry && useMode() != UseMode.SHARE) box.addView(text("Tap Record and say a sentence. It shows up below, ready to copy." +
             (if (setupComplete()) "" else " The mic in other apps comes once setup is done."), 14f, C.SUB), lp().margins(this, t = 4, l = 4))
         return box
+    }
+
+    /**
+     * Home's card for someone whose first contact with Tokalot was a share (see [WelcomeScreen.skipForShare]): what
+     * just happened, how to share next time, how it's transcribed, and the way to the rest of the app. Closed for good
+     * with its X or Got it.
+     */
+    private fun shareWelcomeCard(): View {
+        val c = card(20)
+        c.addView(row(
+            heading("Welcome to Tokalot", 22f).apply { layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) },
+            iconButton(R.drawable.ic_close, "Close", 20, C.SUB) { prefs.shareWelcome = false; render() },
+        ).apply { gravity = Gravity.CENTER_VERTICAL })
+        c.addView(text("What you shared is below, being turned into text. Tap it when it's done to read, copy or play it back.", 15f), lp().margins(this, t = 4))
+        c.addView(text(SHARE_HOW, 14f, C.SUB), lp().margins(this, t = 8))
+        val (groq, openai) = NoteImport.cloudKeys(prefs)
+        c.addView(text(
+            if (groq || openai) "It's transcribed with your ${if (openai) "OpenAI" else "Groq"} key."
+            else "It's transcribed on this phone: free, private, no account. The first time, Tokalot downloads the speech model (about a minute on Wi-Fi). A free Groq key in Settings › Speech makes it take seconds instead.",
+            14f, C.SUB), lp().margins(this, t = 8))
+        c.addView(text("Tokalot can also type what you say into any app, or be your keyboard. Pick that in Settings › Setup whenever you like.", 14f, C.SUB), lp().margins(this, t = 8))
+        val buttons = FlowRow(this, dp(8))
+        buttons.addView(pill("Got it", filled = true) { prefs.shareWelcome = false; render() })
+        buttons.addView(pill("Settings") { prefs.shareWelcome = false; openSettings(SettingsScreen.SETUP) })
+        c.addView(buttons, lp().margins(this, t = 12))
+        return c
     }
 
     private fun recordCard(firstTry: Boolean = false): View {
@@ -1247,6 +1278,11 @@ class MainActivity : Activity() {
         // WhatsApp chats whose voice messages are waiting for a choice, transcribing or stopped.
         val jobs = NoteImport.voiceJobs(this)
         if (jobs.isNotEmpty() && q.isEmpty()) box.addView(voiceCard(jobs), lp().margins(this, t = 16))
+        // A big import that just came in opens its pop-up by itself, once; its card's "Choose how…" opens it again.
+        (jobs.filter { it.voiceState == "ask" } + waiting.filter { it.status == "ask" }).firstOrNull { it.id !in importPopupShown }?.let { j ->
+            importPopupShown.add(j.id)
+            box.post { importPopup(j) }
+        }
         val shared = Notes.all(this).filter { it.home && it.id != pendingDelete }.map { HomeItem(it.time, note = it, info = NoteImport.info(this, it.id)) }
         val all = (History.all(this).map { HomeItem(it.time, entry = it) } + shared).sortedByDescending { it.time }
         val list = if (q.isEmpty()) all else all.filter { item ->
@@ -1261,7 +1297,9 @@ class MainActivity : Activity() {
             val c = card(24)
             c.addView(text(
                 // The Record card sits above whenever nothing has been dictated yet, so point there rather than at a mic button that may not be set up.
-                if (q.isNotEmpty()) "Nothing matches “$query”." else "Nothing yet. Tap Record above to try it.",
+                if (q.isNotEmpty()) "Nothing matches “$query”."
+                else if (useMode() == UseMode.SHARE) "Nothing yet. Share a voice message, recording or WhatsApp chat to Tokalot and its text shows up here."
+                else "Nothing yet. Tap Record above to try it, or share a voice message to Tokalot.",
                 17f, C.SUB
             ))
             box.addView(c)

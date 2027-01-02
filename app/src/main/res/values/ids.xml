@@ -4,4 +4,5 @@
     <item name="flick_note" type="id" />
     <item name="flick_reminder" type="id" />
     <item name="flick_list" type="id" />
+    <item name="flick_float" type="id" />
 </resources>

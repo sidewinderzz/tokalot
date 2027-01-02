@@ -79,6 +79,8 @@ public static class Learn
         if (fresh.Length < 2 || fresh.Length > 40 || old.Length == 0 || fresh == old) return false;
         if (!fresh.Any(char.IsLetter) || fresh.Any(c => !(char.IsLetterOrDigit(c) || "'’-.".Contains(c)))) return false;
         if (known.Any(k => string.Equals(k, fresh, StringComparison.OrdinalIgnoreCase))) return false;
+        // Two words a missed space ran together ("page.Also"), not a name.
+        if (TextTools.Glued(fresh)) return false;
 
         var rest = fresh[1..];
         bool mixed = rest.Any(char.IsUpper) && fresh.Any(char.IsLower);              // iPhone, GitHub, McKay

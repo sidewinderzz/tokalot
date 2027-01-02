@@ -67,6 +67,9 @@ object ModelManager {
 
     fun isReady(ctx: Context): Boolean = active(ctx) != null
 
+    /** Downloaded, and dictation may use it (see [Prefs.onDeviceAllowed]). */
+    fun forDictation(ctx: Context): Boolean = isReady(ctx) && Prefs(ctx).onDeviceAllowed
+
     fun delete(ctx: Context, m: LocalModel) { modelFile(ctx, m).delete() }
 
     fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }

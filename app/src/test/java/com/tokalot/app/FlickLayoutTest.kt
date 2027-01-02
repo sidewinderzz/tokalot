@@ -66,4 +66,16 @@ class FlickLayoutTest {
         assertNull(FlickLayout.pick(5f, -20f, items, 30f)) // inside the dead zone
         assertNull(FlickLayout.pick(0f, 100f, items, 30f)) // straight down, away from all three
     }
+
+    /** The floating mic's menu with Float added: four choices, in order, on screen in the middle and at either edge. */
+    @Test fun withFloatAddedAllFourFitInOrder() {
+        for ((cx, cy) in listOf(540f to 1400f, 970f to 1500f, 110f to 1500f, 540f to 176f)) {
+            val items = FlickLayout.layout(cx, cy, w, h, 236f, 107f, 22f, FlickLayout.MENU)
+            assertEquals(4, items.size)
+            assertEquals(FlickLayout.MENU.toSet(), items.map { it.choice }.toSet())
+            assertTrue("on screen at $cx,$cy", onScreen(items))
+        }
+        val middle = FlickLayout.layout(540f, 1400f, w, h, 236f, 107f, 22f, FlickLayout.MENU)
+        assertEquals(FlickLayout.MENU, middle.map { it.choice })
+    }
 }

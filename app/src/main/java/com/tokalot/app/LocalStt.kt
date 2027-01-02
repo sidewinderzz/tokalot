@@ -29,9 +29,25 @@ object LocalStt {
         return ModelManager.active(app) ?: throw IOException("Couldn't download the on-device model")
     }
 
-    /** Blocking. The words said in [file] (any format the phone can play), from the on-device model. */
+    /**
+     * Blocking. The words said in [file] (any format the phone can play), from the on-device model. A long recording is
+     * decoded and transcribed [PIECE_SECONDS] at a time, cut at a quiet moment, so an hour-long meeting never has to
+     * sit in memory whole (an hour of 16 kHz audio is 230 MB, more than many phones give an app).
+     */
     fun transcribe(app: Context, file: File): String {
-        val samples = decode16k(file)
+        val parts = ArrayList<String>()
+        try {
+            decode16k(file, PIECE_SECONDS * 16_000) { samples -> transcribeSamples(app, samples).takeIf { it.isNotEmpty() }?.let { parts.add(it) } }
+        } catch (e: OutOfMemoryError) {
+            throw IllegalStateException("Not enough memory on this phone for that recording. Close some apps and try again, or pick a smaller on-device model in Settings.")
+        }
+        return parts.joinToString(" ").trim()
+    }
+
+    /** Ten minutes: small enough to hold in memory on any phone, long enough that cuts are rare. */
+    const val PIECE_SECONDS = 600
+
+    private fun transcribeSamples(app: Context, samples: FloatArray): String {
         if (samples.isEmpty()) return ""
         synchronized(lock) {
             val model = ModelManager.active(app) ?: throw IllegalStateException("The on-device model isn't downloaded")
@@ -84,6 +100,16 @@ object LocalStt {
      * high pitches from folding down into the speech range. Throws if the file can't be decoded.
      */
     fun decode16k(file: File): FloatArray {
+        val all = FloatList()
+        decode16k(file, Int.MAX_VALUE) { w -> for (v in w) all.add(v) }
+        return all.toArray()
+    }
+
+    /**
+     * Like [decode16k], but hands the audio over [window] samples at a time (the last piece shorter), each cut at the
+     * quietest tenth of a second in its last 3 seconds so a word isn't split in two.
+     */
+    fun decode16k(file: File, window: Int, onWindow: (FloatArray) -> Unit) {
         val ex = MediaExtractor()
         var codec: MediaCodec? = null
         try {
@@ -98,7 +124,7 @@ object LocalStt {
             codec = c
             c.configure(format, null, null, 0)
             c.start()
-            val out = FloatList()
+            val out = Windows(window, onWindow)
             // Running state of the averaging resampler: input samples read so far, and the sum/count of the bucket being filled.
             var pos = 0L
             var sum = 0.0
@@ -144,18 +170,54 @@ object LocalStt {
                 }
             }
             if (n > 0) out.add((sum / n).toFloat())
-            return out.toArray()
+            out.finish()
         } finally {
             codec?.let { runCatching { it.stop() }; runCatching { it.release() } }
             ex.release()
         }
     }
 
+    /** Collects decoded samples and hands them on a window at a time, cut at a quiet moment near the window's end. */
+    class Windows(private val window: Int, private val onWindow: (FloatArray) -> Unit) {
+        private val buf = FloatList()
+        fun add(v: Float) {
+            buf.add(v)
+            if (buf.size >= window) {
+                val cut = quietCut(buf.raw(), buf.size)
+                onWindow(buf.raw().copyOf(cut))
+                buf.keepFrom(cut)
+            }
+        }
+        fun finish() { if (buf.size > 0) onWindow(buf.toArray()); buf.keepFrom(buf.size) }
+
+        companion object {
+            /** Where to cut [a] (first [size] samples): the start of its quietest 0.1 s frame in the last 3 s. */
+            fun quietCut(a: FloatArray, size: Int): Int {
+                val frame = 1600
+                val from = maxOf(0, size - 48_000)
+                var best = size
+                var bestE = Double.MAX_VALUE
+                var i = from
+                while (i + frame <= size) {
+                    var e = 0.0
+                    for (k in i until i + frame) e += a[k] * a[k]
+                    if (e < bestE) { bestE = e; best = i + frame / 2 }
+                    i += frame / 2
+                }
+                return best.coerceIn(1, size)
+            }
+        }
+    }
+
     /** A growable float array, so a long recording isn't held as boxed Floats. */
-    private class FloatList {
+    class FloatList {
         private var a = FloatArray(16_000 * 60)
-        private var size = 0
+        var size = 0
+            private set
         fun add(v: Float) { if (size == a.size) a = a.copyOf(a.size * 2); a[size++] = v }
         fun toArray(): FloatArray = a.copyOf(size)
+        fun raw(): FloatArray = a
+        /** Drops everything before [from], keeping the rest at the start. */
+        fun keepFrom(from: Int) { System.arraycopy(a, from, a, 0, size - from); size -= from }
     }
 }

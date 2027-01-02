@@ -58,8 +58,8 @@ class OfflineFlowService : AccessibilityService() {
         private const val IDLE_ALPHA = 0.76f // resting opacity: just enough to recede; colour (not transparency) does most of the quieting
         private val IDLE_BAR = Color.parseColor("#AEAEB2") // soft grey bars while resting
         private val BUBBLE_TEXT = Color.parseColor("#E2E2E6") // undo / copied hint text, a touch softer than white
-        /** Screen-reader actions for the flick menu's choices, in [FlickLayout.ORDER]. */
-        private val FLICK_IDS = listOf(R.id.flick_note, R.id.flick_reminder, R.id.flick_list)
+        /** Screen-reader actions for the flick menu's choices, in [FlickLayout.MENU]. */
+        private val FLICK_IDS = listOf(R.id.flick_note, R.id.flick_reminder, R.id.flick_list, R.id.flick_float)
         private const val PAD_DP = 8        // margin inside the window around the square, for its shadow
         private const val MIN_SAMPLES = Recorder.SAMPLE_RATE / 2 // half a second
         private const val SIDE_ARM_DP = 64 // how far sideways the button is slid to switch a recording to on-device
@@ -167,6 +167,14 @@ class OfflineFlowService : AccessibilityService() {
         val type = event.eventType
         // The cursor moves on every letter typed: once the button is up there's nothing to look at.
         if (type == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED && attached) return
+        // With Tokalot's own keyboard in use the button never shows, so there is nothing to look for. Looking still asked
+        // the other app about its text box on every tap, focus and letter typed, and waited for the answer on the main
+        // thread, which the keyboard shares: a busy app (one just opening) held the keyboard up with it.
+        if (state == State.IDLE && TokalotKeyboard.instance != null) {
+            lookForUpdate()
+            if (attached) { handler.removeCallbacks(recheck); handler.post(recheck) }
+            return
+        }
         countEvent(type)
         // Remember the text box the event came from. Some apps (web pages, newer-style screens) never say
         // which box has the keyboard when asked afterwards, which kept the button hidden until the keyboard
@@ -218,6 +226,7 @@ class OfflineFlowService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        NoteFloat.hostGone(this)
         if (instance != null) log("service destroyed")
         instance = null
         runCatching { accessibilityButtonController.unregisterAccessibilityButtonCallback(shortcut) }
@@ -332,13 +341,14 @@ class OfflineFlowService : AccessibilityService() {
         frame.accessibilityDelegate = object : View.AccessibilityDelegate() {
             override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
                 super.onInitializeAccessibilityNodeInfo(host, info)
-                if (state == State.IDLE && flickOn()) FlickLayout.ORDER.forEachIndexed { i, c ->
-                    info.addAction(AccessibilityNodeInfo.AccessibilityAction(FLICK_IDS[i], "New ${c.label.lowercase()}"))
+                if (state == State.IDLE && flickOn()) FlickLayout.MENU.forEachIndexed { i, c ->
+                    info.addAction(AccessibilityNodeInfo.AccessibilityAction(FLICK_IDS[i],
+                        if (c == FlickLayout.Choice.FLOAT) "Float a note" else "New ${c.label.lowercase()}"))
                 }
             }
             override fun performAccessibilityAction(host: View, action: Int, args: android.os.Bundle?): Boolean {
                 val i = FLICK_IDS.indexOf(action)
-                if (i in FlickLayout.ORDER.indices && state == State.IDLE && flickOn()) { startFromMenu(FlickLayout.ORDER[i]); return true }
+                if (i in FlickLayout.MENU.indices && state == State.IDLE && flickOn()) { startFromMenu(FlickLayout.MENU[i]); return true }
                 return super.performAccessibilityAction(host, action, args)
             }
         }
@@ -608,8 +618,11 @@ class OfflineFlowService : AccessibilityService() {
 
         /** Slid far enough sideways: this dictation skips the cloud speech service. */
         private fun armOnDevice() {
-            if (!ModelManager.isReady(this@OfflineFlowService)) {
-                if (!sideNoted) { sideNoted = true; toast("Download an on-device model in Tokalot's settings first") }
+            if (!ModelManager.forDictation(this@OfflineFlowService)) {
+                if (!sideNoted) {
+                    sideNoted = true
+                    toast(if (Prefs(this@OfflineFlowService).onDeviceAllowed) "Download an on-device model in Tokalot's settings first" else "The on-device model is turned off in Tokalot's settings")
+                }
                 return
             }
             onDevice = true
@@ -647,6 +660,7 @@ class OfflineFlowService : AccessibilityService() {
         v.items = FlickLayout.layout(
             (p.x + winW / 2).toFloat(), (p.y + winH / 2).toFloat(), dm.widthPixels.toFloat(), dm.heightPixels.toFloat(),
             v.reach, v.itemR * 1.5f, dp(8).toFloat(), // the 1.5 leaves room for the label beyond each circle
+            FlickLayout.MENU,
         )
         v.selected = null
         v.pulse = 0f
@@ -719,10 +733,13 @@ class OfflineFlowService : AccessibilityService() {
     /** Picked in the flick menu (or a screen reader's action): record that kind of note now, as the tile does. */
     private fun startFromMenu(c: FlickLayout.Choice) {
         if (state != State.IDLE) return
+        // Float isn't a recording: it puts a note over the screen to read while recording elsewhere.
+        if (c == FlickLayout.Choice.FLOAT) { NoteFloat.toggle(this); return }
         val mode = when (c) {
             FlickLayout.Choice.NOTE -> Manual.NOTE
             FlickLayout.Choice.REMINDER -> Manual.REMINDER
             FlickLayout.Choice.LIST -> Manual.LIST
+            FlickLayout.Choice.FLOAT -> return
         }
         manual = mode
         startRecording()
@@ -733,6 +750,7 @@ class OfflineFlowService : AccessibilityService() {
             FlickLayout.Choice.NOTE -> "Voice note · tap to finish"
             FlickLayout.Choice.REMINDER -> "Reminder · say what and when, tap to finish"
             FlickLayout.Choice.LIST -> "Checklist · say the items, tap to finish"
+            FlickLayout.Choice.FLOAT -> ""
         })
     }
 
@@ -839,7 +857,7 @@ class OfflineFlowService : AccessibilityService() {
         // Recording/transcribing: stay visible even if the field or keyboard closed.
         if (state == State.IDLE) {
             // Tokalot's own keyboard has the mic on its bar: the button would only be in the way.
-            if (TokalotKeyboard.shown) { detach(); return }
+            if (TokalotKeyboard.shown || TokalotKeyboard.instance != null) { detach(); return }
             val keyboard = keyboardTop() != null
             if (keyboard) lastKeyboardAt = SystemClock.elapsedRealtime()
             if (!keyboard) dismissed = false // keyboard closed: forget
@@ -1290,7 +1308,7 @@ class OfflineFlowService : AccessibilityService() {
     private fun startRecording() {
         val prefs = Prefs(this)
         val micOk = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        val sttOk = prefs.cloudSttReady || ModelManager.isReady(this)
+        val sttOk = prefs.cloudSttReady || ModelManager.forDictation(this)
         if (!micOk || !sttOk) {
             Haptics.play(this, Haptics.Kind.ERROR)
             toast("Finish setup in the Tokalot app first")

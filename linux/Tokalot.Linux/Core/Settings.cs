@@ -75,6 +75,14 @@ public sealed class Settings
      * Groq keeps Groq's free allowance for dictation: Groq is then never used for them. Kept on this computer.
      */
     public string ImportStt { get; set; } = "";
+    /** Big imports: the way picked last time in the pop-up ("local", "GROQ", "OPENAI"). This computer only. */
+    public string ImportLastPick { get; set; } = "";
+    /** Big imports: a paid way estimated above this many dollars asks once more (0 = never). This computer only. */
+    public double ImportCap { get; set; } = 1;
+    /** Estimated import spend by month ("2027-01") and service ("OPENAI"). This computer only. */
+    public Dictionary<string, Dictionary<string, double>> ImportSpend { get; set; } = new();
+    /** How long the on-device model takes per second of audio (ms), by model id, learned from big imports. */
+    public Dictionary<string, double> LocalRates { get; set; } = new();
     public string Cleanup { get; set; } = "GROQ";
     public Dictionary<string, string> SttModels { get; set; } = new();
     public Dictionary<string, string> CleanupModels { get; set; } = new();

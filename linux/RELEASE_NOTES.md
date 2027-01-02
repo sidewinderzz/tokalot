@@ -1,5 +1,16 @@
 **Beta.** This is the first Linux build of Tokalot. It is a port of the Windows app with the same pages, settings and dictation pipeline.
 
+## New in 0.36.2
+
+- Home's empty list now says you can drop a voice message, recording or WhatsApp chat on the window to get its text, not just dictate.
+
+## New in 0.36.0
+
+- A voice note whose key ran out of credit no longer gets stuck. OpenAI's newer "You have no credits remaining" reply was read as a short rate limit, so Tokalot waited instead of moving on; now it counts as out of credit and the recording is transcribed on this computer (the on-device model downloads first if needed).
+- Failed voice notes and chats have an "On this computer" button, so you can always transcribe them with the on-device model yourself.
+- Card errors are in plain words ("the OpenAI key is out of credit") instead of the raw HTTP reply.
+- Automatic for voice notes and chats now leaves alone whichever service you dictate with, not just Groq: it uses another key if you have one, otherwise this computer. Pick your dictation service for them yourself if you want it used.
+
 ## New in 0.35.1
 
 - Linux phone build (experimental, thanks to tester flyboy-byte): the keyboard's Mic button no longer drops its command when the app is busy, terminals are detected reliably (and apps whose names merely contain a terminal's name are no longer taken for one), and the level meter stays smooth.

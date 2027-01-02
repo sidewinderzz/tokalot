@@ -716,7 +716,7 @@ public sealed class MainWindow : Window
         {
             box.Children.Add(Spaced(Ui.Text(q.Length == 0 ? "TODAY" : "NO MATCHES", 12, C.Sub, bold: true), 4, 22, 0, 8));
             box.Children.Add(Ui.Card(Ui.Text(q.Length == 0
-                ? "Nothing yet. Click into any text box, hold Ctrl+Win and talk."
+                ? "Nothing yet. Click into any text box, hold Ctrl+Win and talk. Or drop a voice message, recording or WhatsApp chat on this window to get its text."
                 : $"Nothing matches “{q}”.", 16, C.Sub), 24));
             return;
         }
@@ -1119,14 +1119,36 @@ public sealed class MainWindow : Window
     {
         foreach (var w in NoteImport.Waiting().Where(w => w.Home == home))
         {
+            if (w.Status == "ask")
+            {
+                // A long recording waits for the person to pick how (see ImportPopup).
+                var wid = w.Id;
+                var choose = Ui.Button("Choose how…", () => ImportPopup(wid), filled: true);
+                choose.Margin = new Thickness(0, 0, 8, 0);
+                col.Children.Add(Spaced(Ui.Card(Ui.Stack(
+                    Ui.Text("Transcribe " + (w.Name.Length > 0 ? w.Name : "this recording") + "?", 15.5, bold: true),
+                    Spaced(Ui.Text($"About {NoteImport.Hours(w.Duration)} of audio.", 13.5, C.Sub), 0, 2, 0, 10),
+                    Ui.Row(choose, Ui.Button("Remove", () => { if (Ui.Dialog(this, "Remove this recording? It can't be brought back.", "Remove")) { NoteImport.DeleteMedia(wid); Render(); } }))), 20), 0, 0, 0, 16));
+                AutoPopup(w.Id);
+                continue;
+            }
             var running = NoteImport.IsRunning(w.Id);
             var status = running ? (w.Progress.Length > 0 ? "Transcribing " + w.Progress + "…" : w.ChatFile != null ? "Reading the chat…" : "Transcribing…")
                 : w.Status == "pending" ? "Tokalot closed before this was transcribed."
-                : "Couldn't transcribe it: " + (w.Error.Length > 0 ? w.Error : "unknown error");
+                : "Couldn't transcribe it: " + NoteImport.PlainError(w.Error);
             var actions = new List<UIElement>();
             if (!running)
             {
-                var again = Ui.Button("Try again", () => { _ = NoteImport.Transcribe(S, w.Id); Render(); }, filled: true);
+                // Never stuck on a key that stopped working: transcribe it with the on-device model instead (downloaded
+                // first if it isn't here yet). The main button when the cloud was what failed.
+                var phone = w.ChatFile == null && w.Status == "failed";
+                if (phone)
+                {
+                    var local = Ui.Button("On this computer", () => { NoteImport.SetVia(S, w.Id, "local"); _ = NoteImport.Transcribe(S, w.Id); Render(); }, filled: true);
+                    local.Margin = new Thickness(0, 0, 8, 0);
+                    actions.Add(local);
+                }
+                var again = Ui.Button("Try again", () => { if (phone) NoteImport.SetVia(S, w.Id, null); _ = NoteImport.Transcribe(S, w.Id); Render(); }, filled: !phone);
                 again.Margin = new Thickness(0, 0, 8, 0);
                 actions.Add(again);
             }
@@ -1163,6 +1185,22 @@ public sealed class MainWindow : Window
     private void ImportsSection(StackPanel col)
     {
         col.Children.Add(Spaced(Ui.Text("WhatsApp chats and recordings brought into Tokalot. Pause one, switch what transcribes it, or finish the voice messages one was stopped before.", 13.5, C.Sub), 0, 0, 0, 10));
+        // Spending: the limit that asks once more, and this month's estimate.
+        var caps = new[] { 0.0, 0.5, 1, 2, 5, 10 };
+        string CapLabel(double v) => v <= 0 ? "Never ask again" : "Above " + NoteImport.Money(v);
+        var capRow = new WrapPanel();
+        foreach (var v in caps)
+        {
+            var cv = v;
+            var b = Ui.Button(CapLabel(v), () => { S.ImportCap = cv; S.Save(); Render(); }, filled: Math.Abs(S.ImportCap - v) < 0.001);
+            b.Margin = new Thickness(0, 0, 8, 6);
+            capRow.Children.Add(b);
+        }
+        col.Children.Add(Spaced(Ui.Card(Ui.Stack(
+            Ui.Text("Ask again before spending", 15.5, bold: true),
+            Spaced(Ui.Text($"{CapLabel(S.ImportCap)} for one import. Big imports always show the cost first.", 13.5, C.Sub), 0, 2, 0, 8),
+            capRow,
+            Spaced(Ui.Text("This month: " + (NoteImport.MonthSpend(S) ?? "nothing paid yet") + ". An estimate from the audio sent, not your bill; Groq is free on a free key.", 12.5, C.Sub), 0, 4, 0, 0)), 20), 0, 0, 0, 12));
         var all = NoteImport.Imports();
         if (all.Count == 0)
         {
@@ -1177,7 +1215,7 @@ public sealed class MainWindow : Window
             var name = j.Name.Length > 0 ? j.Name : chat ? "WhatsApp chat" : j.Title ?? "Recording";
             var left = chat ? NoteImport.Remaining(j) : 0;
             var failed = j.VoiceState == "failed" || j.Status == "failed";
-            var state = !chat ? (j.Status == "failed" ? "Stopped: " + (j.Error.Length > 0 ? j.Error : "unknown error") : "Transcribing…")
+            var state = !chat ? (j.Status == "failed" ? "Stopped: " + NoteImport.PlainError(j.Error) : j.Status == "ask" ? "Waiting for you to choose how" : "Transcribing…")
                 : j.VoiceState == "run" ? NoteImport.VoiceStatus(j) + (NoteImport.IsRunning(j.Id) ? "" : " · starting…")
                 : j.VoiceState == "paused" ? NoteImport.VoiceStatus(j)
                 : j.VoiceState == "failed" ? NoteImport.VoiceStatus(j) + ". Stopped: " + (j.Error.Length > 0 ? j.Error : "unknown error")
@@ -1219,11 +1257,14 @@ public sealed class MainWindow : Window
                 if (j.VoiceState == "run") Add("Pause", () => NoteImport.PauseVoice(j.Id));
                 else if (j.VoiceState == "paused") Add("Resume", () => NoteImport.ChooseVoice(S, j.Id, true), filled: true);
                 else if (j.VoiceState == "failed") Add("Try again", () => NoteImport.ChooseVoice(S, j.Id, true), filled: true);
-                else if (j.VoiceState == "ask") Add("Start", () => NoteImport.ChooseVoice(S, j.Id, true), filled: true);
+                else if (j.VoiceState == "ask") { var aid = j.Id; Add("Choose how…", () => ImportPopup(aid), filled: true); }
                 else if (left > 0) Add("Finish the rest", () => NoteImport.ChooseVoice(S, j.Id, true), filled: true);
                 if (left > 0 && j.VoiceState is "run" or "paused" or "failed" or "ask") Add("Leave the rest out", () => NoteImport.ChooseVoice(S, j.Id, false));
             }
+            else if (j.Status == "ask") { var rid = j.Id; Add("Choose how…", () => ImportPopup(rid), filled: true); }
             else if (j.Status == "failed") Add("Try again", () => _ = NoteImport.Transcribe(S, j.Id), filled: true);
+            if (j.VoiceState == "failed") Add("On this computer", () => NoteImport.ChooseVoice(S, j.Id, true, "local"));
+            else if (!chat && j.Status == "failed") Add("On this computer", () => { NoteImport.SetVia(S, j.Id, "local"); _ = NoteImport.Transcribe(S, j.Id); });
             if (Notes.Has(j.Id)) buttons.Add(Ui.Button("Open note", () => { Go(Page.Notes); OpenNote(j.Id); }));
             if (buttons.Count > 0) parts.Add(Spaced(Wrap(buttons), 0, 10, 0, 0));
             col.Children.Add(Spaced(Ui.Card(Ui.Stack(parts.ToArray()), 20), 0, 0, 0, 12));
@@ -1234,11 +1275,58 @@ public sealed class MainWindow : Window
      * WhatsApp chats whose voice messages need something: a big one (over 2 hours of audio) asks first, with what it
      * would take on the person's keys; one being transcribed shows how far it got and any pause; one that stopped says why.
      */
+    /** Imports whose pop-up already opened by itself, so it opens once; "Choose how…" opens it again. */
+    private readonly HashSet<long> importPopupShown = new();
+
+    /**
+     * The pop-up before a big import (over 10 minutes of audio, a chat or one recording): every way to do it with its
+     * cost and time, starting on the last pick. A paid way above the limit on the Imports page asks once more.
+     * Same choices as Android's importPopup.
+     */
+    private void ImportPopup(long id)
+    {
+        importPopupShown.Add(id);
+        if (NoteImport.Get(id) is not { } i) return;
+        var ways = NoteImport.Ways(S, i);
+        var picked = NoteImport.StartWay(S, ways);
+        var chat = i.ChatFile != null;
+        var secs = i.VoiceSeconds > 0 ? i.VoiceSeconds : i.Duration;
+        var panel = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
+        foreach (var w in ways)
+        {
+            var price = w.Via == "local" ? "$0" : w.Via == "GROQ" ? "free key" : w.Cost is { } c ? NoteImport.Money(c) : "";
+            var rb = new RadioButton
+            {
+                GroupName = "way" + id, IsChecked = w.Via == picked, Margin = new Thickness(0, 5, 0, 5), VerticalContentAlignment = VerticalAlignment.Top,
+                Content = Ui.Stack(Ui.Text(w.Title + (price.Length > 0 ? "  ·  " + price : ""), 14.5, bold: true), Ui.Text(w.Detail, 12.5, C.Sub)),
+            };
+            var via = w.Via;
+            rb.Checked += (_, _) => picked = via;
+            panel.Children.Add(rb);
+        }
+        var summary = chat ? $"{i.VoiceCount:N0} voice messages, about {NoteImport.Hours(secs)} of audio · {i.Name}" : $"About {NoteImport.Hours(secs)} of audio · {i.Name}";
+        if (!Ui.Dialog(this, summary, "Start", "Later", chat ? "Transcribe the voice messages?" : "Transcribe this recording?", extra: panel)) return;
+        if (picked == "keys") { OpenSettingsAt(KeysPage); return; }
+        var way = ways.First(w => w.Via == picked);
+        if (NoteImport.OverCap(S, way) && !Ui.Dialog(this,
+                $"That's more than your {NoteImport.Money(S.ImportCap)} limit for one import (Settings › Imports)." + (way.Via == "GROQ" ? " On a free Groq key it costs nothing but takes longer." : ""),
+                "Go ahead this time", "Cancel", $"This could cost about {NoteImport.Money(way.Cost ?? 0)}")) return;
+        NoteImport.Choose(S, id, picked);
+        Render();
+    }
+
+    /** Opens a big import's pop-up by itself the first time its card shows. */
+    private void AutoPopup(long id)
+    {
+        if (importPopupShown.Contains(id)) return;
+        importPopupShown.Add(id);
+        Dispatcher.BeginInvoke(() => ImportPopup(id));
+    }
+
     private void VoiceCards(StackPanel col)
     {
         foreach (var j in NoteImport.VoiceJobs())
         {
-            var (groq, openai) = NoteImport.CloudKeys(S);
             var buttons = new List<UIElement>();
             void Add(string label, Action a, bool filled = false)
             {
@@ -1251,21 +1339,19 @@ public sealed class MainWindow : Window
             if (j.VoiceState == "ask")
             {
                 head = "Transcribe the voice messages in " + j.Name + "?";
-                body = NoteImport.Advice(S, j);
-                // The service picked in Settings decides which way is the main (filled) button.
-                var computerFirst = S.ImportStt == "LOCAL" || (!groq && !openai);
-                if (!groq && !openai) Add("Add an OpenAI key", () => OpenSettingsAt(KeysPage));
-                else Add(groq && !openai ? "Use my free key" : "Use my key", () => NoteImport.ChooseVoice(S, j.Id, true, "cloud"), filled: !computerFirst);
-                Add("On this computer", () => NoteImport.ChooseVoice(S, j.Id, true, "local"), filled: computerFirst);
-                if (groq && !openai) Add("Add a paid key", () => OpenSettingsAt(KeysPage));
+                body = $"{j.VoiceCount:N0} voice messages, about {NoteImport.Hours(j.VoiceSeconds)} of audio.";
+                var id = j.Id;
+                Add("Choose how…", () => ImportPopup(id), filled: true);
                 Add("Leave them out", () => NoteImport.ChooseVoice(S, j.Id, false));
+                AutoPopup(j.Id);
             }
             else if (j.VoiceState == "failed")
             {
                 head = j.Name;
                 body = NoteImport.VoiceStatus(j) + ". Stopped: " + (j.Error.Length > 0 ? j.Error : "unknown error");
                 color = C.Amber;
-                Add("Try again", () => NoteImport.ChooseVoice(S, j.Id, true), filled: true);
+                Add("On this computer", () => NoteImport.ChooseVoice(S, j.Id, true, "local"), filled: true);
+                Add("Try again", () => NoteImport.ChooseVoice(S, j.Id, true));
                 Add("Imports", () => OpenSettingsAt(ImportsPage));
             }
             else if (j.VoiceState == "paused")
@@ -3350,14 +3436,22 @@ public sealed class MainWindow : Window
         }).ToArray()));
         if (S.Stt != "LOCAL") col.Children.Add(ModelField(S.SttModelPinned(S.SttOption), S.SttModel(S.SttOption), v => { S.SttModels[S.Stt] = v.Trim(); SaveSoon(); }));
 
-        // --- Voice notes and chats: their own service, so a long chat can't use up Groq's free allowance for dictation.
+        // --- Voice notes and chats: their own service, so a long chat can't use up the service you dictate with.
         Section(col, "Voice notes and WhatsApp chats");
+        var dict = NoteImport.DictationService(S);
+        var keep = dict != null ? $" Never {Catalog.SttById(dict).Label}, the service you dictate with, so a big chat can't use it up." : "";
+        string PickNote(string id)
+        {
+            var others = new[] { "OPENAI", "GROQ" }.Where(o => o != id && o != dict).Select(o => "then " + Catalog.SttById(o).Label);
+            var order = string.Join(", ", new[] { $"Your {Catalog.SttById(id).Label} key first" }.Concat(others).Append("then this computer")) + ".";
+            return order + (id == dict ? " This is also your dictation service, so a big chat can use up its allowance or credit." : keep);
+        }
         col.Children.Add(Ui.List(new (string Id, string Label, string Note)[]
         {
-            ("", "Automatic", "OpenAI if you have a key, otherwise this computer. Never Groq, so a big chat can't use up the free allowance you dictate with."),
-            ("OPENAI", "OpenAI", "Your OpenAI key, with this computer as backup. Never Groq."),
-            ("LOCAL", "On-device", "On this PC only. Free, private, no limits, slower."),
-            ("GROQ", "Groq Whisper", "Groq first, then OpenAI, then this computer. A big chat can use up Groq's free allowance for the day."),
+            ("", "Automatic", "Another key if you have one, otherwise this computer." + keep),
+            ("OPENAI", "OpenAI", PickNote("OPENAI")),
+            ("LOCAL", "On-device", "On this computer only. Free, private, no limits, slower."),
+            ("GROQ", "Groq Whisper", PickNote("GROQ")),
         }.Select(o =>
         {
             var service = o.Id is "" or "LOCAL" ? null : Catalog.SttById(o.Id).Service;

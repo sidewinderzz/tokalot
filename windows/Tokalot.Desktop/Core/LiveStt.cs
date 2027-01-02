@@ -63,7 +63,8 @@ public sealed class LiveStt
     public int LastVoice { get; set; } = -1;
 
     /** Needs a cloud speech service, and AI cleanup to smooth the joins between pieces. */
-    public static bool Usable(Settings s) => s.LiveStt && s.CloudSttReady && s.CleanupReady;
+    /** Few requests left today (see SttAllowance): the whole recording goes up as one instead. */
+    public static bool Usable(Settings s) => s.LiveStt && s.CloudSttReady && s.CleanupReady && !SttAllowance.IsLow(s.SttOption.BaseUrl);
 
     private readonly Func<float[], CancellationToken, Task<string>> transcribe;
 

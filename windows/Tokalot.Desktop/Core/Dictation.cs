@@ -61,7 +61,7 @@ public sealed class Dictation : IDisposable
     {
         var hint = new StringBuilder();
         var typed = new HashSet<string>(s.KeyboardLearned);
-        var newest = Enumerable.Reverse(s.Words).ToList();
+        var newest = Enumerable.Reverse(TextTools.SpeechWords(s.Words)).ToList();
         foreach (var w in newest.Where(w => !typed.Contains(w)).Concat(newest.Where(typed.Contains)))
         {
             if (hint.Length + w.Length + 2 > 600) break;
@@ -151,7 +151,7 @@ public sealed class Dictation : IDisposable
             catch (Exception e)
             {
                 Reports.DictationFailed("speech to text", c.Id, e, seconds);
-                if (warnings.Count == 0) warnings.Add($"{c.Label} failed: {Short(e.Message)}");
+                if (warnings.Count == 0) warnings.Add(TextTools.SttTrouble(c.Label, e.Message, Short(e.Message)));
             }
         }
         if (raw == null)

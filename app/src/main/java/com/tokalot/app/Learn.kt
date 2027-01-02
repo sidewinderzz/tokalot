@@ -68,6 +68,8 @@ object Learn {
         if (new.length !in 2..40 || old.isEmpty() || new == old) return false
         if (new.none { it.isLetter() } || new.any { !(it.isLetterOrDigit() || it in "'’-.") }) return false
         if (known.any { it.equals(new, ignoreCase = true) }) return false
+        // Two words a missed space ran together ("page.Also"), not a name.
+        if (TextTools.glued(new)) return false
 
         val rest = new.drop(1)
         val mixed = rest.any { it.isUpperCase() } && new.any { it.isLowerCase() } // iPhone, GitHub, McKay

@@ -16,5 +16,11 @@ class UseModeTest {
         assertEquals(true, UseMode.FLOATING.blurb.contains("Needs the accessibility switch"))
         assertEquals(false, UseMode.KEYBOARD.blurb.contains("Needs"))
         assertEquals(false, UseMode.APP.blurb.contains("Needs"))
+        assertEquals(false, UseMode.SHARE.blurb.contains("Needs"))
+    }
+
+    @Test fun sharingIsNeverGuessed() {
+        // Only picked (or set by a first share on a new install): someone who updated never lands in it.
+        for (a in listOf(true, false)) for (k in listOf(true, false)) assertEquals(false, UseMode.guess(a, k) == UseMode.SHARE)
     }
 }

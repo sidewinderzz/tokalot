@@ -13,6 +13,8 @@ class Recorder {
     @Volatile private var total = 0
 
     companion object {
+        /** Settings › Speech: record from the speech-recognition input (see [Prefs.micSpeechInput]). */
+        @Volatile var speechInput = true
         const val SAMPLE_RATE = 16000
         private const val VOICE_RMS = 0.015f // the most a sound ever has to reach to count as "someone is talking"
         private const val VOICE_MIN = 0.004f // and the least, on a very quiet microphone
@@ -74,7 +76,9 @@ class Recorder {
         // A headset is reached through the "call" input, pointed at it.
         val viaHeadset = headset?.let { h -> open(MediaRecorder.AudioSource.VOICE_COMMUNICATION)?.also { it.preferredDevice = h } }
         if (headset != null && viaHeadset == null) closed()
-        val rec = viaHeadset ?: open(MediaRecorder.AudioSource.MIC) ?: run { closed(); return false }
+        // Android's input meant for speech recognition: no gain control or effects meant for calls or video, which
+        // recognizers hear worse. The plain mic where a phone won't open it.
+        val rec = viaHeadset ?: (if (speechInput) open(MediaRecorder.AudioSource.VOICE_RECOGNITION) else null) ?: open(MediaRecorder.AudioSource.MIC) ?: run { closed(); return false }
         chunks.clear()
         total = 0
         lastVoiceAt = System.currentTimeMillis()

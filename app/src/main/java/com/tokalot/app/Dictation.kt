@@ -154,6 +154,8 @@ class Dictation(context: Context) {
         val prefs = Prefs(app)
         if (!prefs.liveStt || !prefs.cloudSttReady || !prefs.cleanupReady) return null
         val c = prefs.stt
+        // Few requests left today: the whole recording goes up as one, so the rest of the day's dictations still get them.
+        if (SttAllowance.low(c.baseUrl)) return null
         val hint = hint(prefs)
         return LiveStt { piece, call ->
             sendPcm(prefs, c, piece, hint, piece.size * 1000L / Recorder.SAMPLE_RATE, call, small = Link.slow(app))
@@ -161,7 +163,7 @@ class Dictation(context: Context) {
     }
 
     /** The dictionary as a hint for the speech model (see [hintWords]). */
-    private fun hint(prefs: Prefs) = hintWords(prefs.words, prefs.kbLearned)
+    private fun hint(prefs: Prefs) = hintWords(TextTools.speechWords(prefs.words), prefs.kbLearned)
 
     /** Main thread. Aborts the dictation in progress, if any; its onDone gets [CANCELLED]. */
     fun cancel() { current?.halt(CANCELLED) }
@@ -193,7 +195,7 @@ class Dictation(context: Context) {
             } catch (t: Throwable) {
                 failure = t.message ?: "Transcription failed"
                 // Setup problems (no model, no key) are told to the user, not reported.
-                val setup = t is IllegalStateException && (t.message.orEmpty().startsWith("No speech model") || "isn't downloaded" in t.message.orEmpty())
+                val setup = t is IllegalStateException && (t.message.orEmpty().startsWith("No speech model") || "isn't downloaded" in t.message.orEmpty() || "is turned off" in t.message.orEmpty())
                 if (!setup && job.halted == null) Reports.dictationFailed("dictation", null, t, audioMs)
             }
             // A cancel or timeout wins, unless the transcript was already saved when it came.
@@ -253,8 +255,9 @@ class Dictation(context: Context) {
         // 1. Speech to text: the pieces sent while talking, if there are any; otherwise the chosen cloud
         // provider, then any other cloud provider with a key, then on-device.
         // Asked for on-device (or, in weak-signal mode, the link looks too poor to wait on): straight to the phone.
-        val weak = prefs.weakSignal && ModelManager.isReady(app)
-        val skipCloud = ModelManager.isReady(app) && sttOrder(prefs).isNotEmpty() && (job.onDevice || (weak && poorLink()))
+        val localReady = ModelManager.forDictation(app)
+        val weak = prefs.weakSignal && localReady
+        val skipCloud = localReady && sttOrder(prefs).isNotEmpty() && (job.onDevice || (weak && poorLink()))
         var raw: String? = null
         val live = job.live
         if (skipCloud) live?.cancel()
@@ -308,16 +311,17 @@ class Dictation(context: Context) {
                 call.check()
                 if (!outOfTime.get()) Reports.dictationFailed("speech to text", c.name, e, audioMs)
                 if (outOfTime.get()) weakSwitch = true
-                else if (warnings.isEmpty()) warnings += "${c.label} failed: ${e.message?.take(80)}"
+                else if (warnings.isEmpty()) warnings += TextTools.sttTrouble(c.label, e.message)
                 // No answer at all (rather than an error from the service): the connection is the problem, and the
                 // next provider would only wait out the same timeout. Use the phone's own model if it's there.
-                if (e !is HttpException && ModelManager.isReady(app)) { offline = true; break }
+                if (e !is HttpException && localReady) { offline = true; break }
             }
         }
         if (raw == null) {
-            if (!ModelManager.isReady(app)) {
+            if (!localReady) {
                 throw IllegalStateException(
-                    if (warnings.isEmpty()) "No speech model: add a Groq key or download the on-device model"
+                    if (!prefs.onDeviceAllowed) (warnings.firstOrNull() ?: "No speech model: add a Groq key") + ". The on-device model is turned off"
+                    else if (warnings.isEmpty()) "No speech model: add a Groq key or download the on-device model"
                     else warnings.first() + ", but the on-device model isn't downloaded"
                 )
             }

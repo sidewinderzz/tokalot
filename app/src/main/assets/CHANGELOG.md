@@ -6,6 +6,53 @@ the text of each GitHub release. Add a "## <versionName>" section, newest first,
 versionName in app/build.gradle.kts goes up. Plain sentences, one "- " line per change.
 -->
 
+## 2.03 · 2027-01-02
+- New way to use Tokalot: "Just transcribe what I share". For people who only want the text of voice messages, recordings and WhatsApp chats. It asks for nothing: no microphone, keyboard or accessibility switch, and Home never nags about unfinished setup.
+- If the very first thing someone does with a new Tokalot is share a voice message to it, the welcome is skipped: Tokalot opens straight on that voice message turning into text, with a short card explaining how to share next time and where the other ways to use Tokalot are.
+- With no key yet, a shared voice message shows the on-device model downloading (with a percentage, only needed once) instead of sitting on "Transcribing…".
+- In "Just transcribe what I share", a Groq or OpenAI key is used for shares straight away. (Normally shares leave the service you dictate with alone, but with no dictation there's nothing to save it for.)
+- Home's empty list and Settings › Setup say how to share: long-press a voice message in WhatsApp, tap Share, pick Tokalot.
+
+## 2.02 · 2027-01-01
+- Big WhatsApp chats and long recordings are safer. If the transcription service turns down 3 voice messages in a row, the chat stops with the reason instead of marking every message "unreadable" and calling it done. Try again picks up where it stopped.
+- OpenAI imports keep working after OpenAI shuts down whisper-1 on 26 February 2027: Tokalot moves on to gpt-transcribe by itself (those notes have no per-word times, so tapping a word jumps close to it rather than exactly).
+- Recordings over 25 MB (about half an hour of normal phone audio) used to fail in the cloud. They're now sent in 10-minute pieces, cut at a quiet moment.
+- On this phone, long recordings are transcribed 10 minutes at a time, so an hour-long recording no longer runs out of memory.
+- Cost estimates on the big-chat card use today's prices: Groq's turbo model costs $0.04 an hour (the card said $0.111, which is the bigger model's price).
+- Before a WhatsApp chat or a recording with more than 10 minutes of audio is transcribed, a new pop-up lists every way to do it (your Groq key, your OpenAI key, or this phone) with what each would cost and how long it should take. It starts on the one you picked last time. Automatic now tries Groq first and OpenAI second.
+- A paid way above $1 for one import asks once more before it starts. Change the limit in Settings › Imports, which also shows what imports cost this month. Each import shows what it cost too. These are estimates from the audio sent, not your bill.
+- Time estimates for this phone learn from the jobs it has done, so they get closer after the first long one.
+- A big import keeps going when you leave the app, with a progress notification you can pause from. When it's running on this phone, it waits while the battery is under 30% and not charging.
+- New switches for the 2.01 features: "Offer it again after . or ," (keyboard clipboard after a stop), "Keep my words if the AI rewrites them" and "Speech mic input".
+
+## 2.01 · 2027-01-01
+- Dictation no longer uses up Groq's daily allowance as fast: long dictations stop being sent in pieces when few requests are left for the day, and a warning says so in plain words when a key is out.
+- If the AI cleanup drops or rewords too many of the words you said, your own words are typed instead. Fillers, numbers and "scratch that" don't count.
+- New switch in Settings › Speech & AI: "Use the on-device model". Off, a dictation the cloud can't do fails and its recording stays in History to try again, instead of using the less accurate phone model. Each downloaded model can now be deleted, the one in use too.
+- Dictation records from Android's speech-recognition input, without the volume boosting and effects meant for calls (the plain mic where a phone won't open it).
+- Keyboard: words you dictated are left as dictated; the keyboard no longer learns words it hasn't checked.
+- Keyboard: something you copied comes back on the bar right after a full stop or comma, for 5 minutes after the copy.
+- Keyboard: opens faster while Tokalot's keyboard is in use, because the floating mic no longer looks through the other app's screen.
+- Keyboard: short forms (tf, alr) and held letters ("wayyyy") stay as typed, and the neural test switch no longer turns names into other words.
+- A voice note whose key ran out of credit no longer gets stuck. OpenAI's newer "You have no credits remaining" reply was read as a short rate limit, so Tokalot waited instead of moving on; now it counts as out of credit and the recording is transcribed on this phone (the on-device model downloads first if needed).
+- Failed voice notes and chats have an "On this phone" button, so you can always transcribe them with the on-device model yourself.
+- Card errors are in plain words ("the OpenAI key is out of credit") instead of the raw HTTP reply.
+- Automatic for voice notes and chats now leaves alone whichever service you dictate with, not just Groq: it uses another key if you have one, otherwise this phone. Pick your dictation service for them yourself if you want it used.
+- Thanks to tester flyboy-byte for most of these.
+
+## 2.00 · 2026-12-22
+- Keyboard: words spelled the way they sound, texting style, stay as you typed them: "cud", "wud", "shud", "luv", "wat", "nite", "neva", "thanx" and about a hundred more. They were being swapped for a different word ("cud" became "did"), often a moment later. Where the word they stand for makes no sense ("on my wat") it's still fixed.
+- Keyboard: a dot typed after a space for a file type or web address stays put: "save it as .tap" no longer turns into "as. Tap". The dot still moves onto the word before when a space or nothing follows it, as at the end of a sentence.
+- Keyboard: < and > are on the second symbols page (tap =\<), next to %. Long-press ( or ) on the ?123 page for < > [ ] { } too. © and ® moved into a long press on ™.
+- Keyboard: a new test switch, "Neural autocorrect (test)" in Settings › Keyboard, off by default. On, two small neural networks on the phone help autocorrect: one picks the word at each space from the ones that fit your taps and the sentence (in our typing tests about 7% fewer wrong words, and up to a fifth fewer on messages it never saw), the other stops changes it is fairly sure are wrong. Words you put back, texting short forms and words typed on purpose stay protected. Trained on simulated typing; nothing leaves the phone.
+- Keyboard: letters of an abbreviation typed in lower case stay as you typed them: "ai" isn't turned into "air" and "ttf" isn't swapped for another word, either as you type or by the keyboard's second look a few words later. Only a slip the sentence plainly wants fixed ("the ai is cold") still becomes the word.
+- Keyboard: a word you put back stays put back. Undoing a fix (backspace straight after it, Undo on the bar, or deleting the fix and typing your word again) now holds in that app for 3 hours. Before, many chat apps reset their text box now and then, and the keyboard forgot, so the same fix came back a few words later.
+
+## 1.99 · 2026-12-22
+- Float a note (beta): a small panel that floats over any app, so you can read a note or a shared voice message while you record your reply in WhatsApp. Pick from "Shared & imported" (voice messages and chats shared into Tokalot) or "My notes", then switch between the Full text, its Summary and its Points. Making a summary or the points saves them with the note.
+- The panel never takes the keyboard or the touches beside it. It sizes itself to what it shows, drags by its top bar, resizes from its corner, shrinks to a small button with –, and A− / A+ change the text size. ▶ scrolls it by itself like a teleprompter (hold ▶ to change the speed; touching the text stops it).
+- Open it from the keyboard (its menu, or add "Float a note" to the top bar), the floating mic's hold menu (the new Float choice), a "Float a note" Quick Settings tile, a long-press on the Tokalot icon, or Float on screen in a note's ⋮ menu. With the accessibility switch on it needs nothing else; without it, Android asks once for "Display over other apps".
+
 ## 1.98 · 2026-12-21
 - Imports page (Settings › Imports, or the Imports button on a chat's card): every WhatsApp chat and recording you brought in, how many voice messages are done, and what's left.
 - Pause and Resume a chat. A chat you stopped earlier has "Finish the rest", which transcribes only the voice messages it hadn't got to.

@@ -45,6 +45,23 @@ class WelcomeScreen(private val a: MainActivity) {
             return true
         }
 
+        /**
+         * Someone who installs Tokalot and whose first move is sharing a voice message to it wants the text, not a
+         * three-step welcome. On a new install that never reached the welcome, this picks [UseMode.SHARE], starts on
+         * the level the welcome would have preselected, marks the welcome done and has Home show a short card instead
+         * (what happened, how to share next time, and where the other ways to use Tokalot are).
+         */
+        fun skipForShare(ctx: android.content.Context, p: Prefs) {
+            if (p.welcomeDone || p.welcomeStarted || p.useMode.isNotEmpty()) return
+            val info = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0) }.getOrNull() ?: return
+            if (info.firstInstallTime != info.lastUpdateTime) return // an update: their setup stays as it is
+            p.welcomeStarted = true
+            Privacy.apply(ctx, p, Privacy.Level.FULL)
+            p.useMode = UseMode.SHARE.name
+            p.shareWelcome = true
+            p.welcomeDone = true
+        }
+
         fun done(a: MainActivity) {
             a.prefs.welcomeDone = true
             a.prefs.privacyCardSeen = true // they've just picked a level; no need to introduce levels again
@@ -85,7 +102,7 @@ class WelcomeScreen(private val a: MainActivity) {
     private fun modes(col: LinearLayout) = with(a) {
         col.addView(heading("Welcome to Tokalot", 34f), lp().margins(this, t = 8, b = 6))
         col.addView(text("What will you use? This decides which tabs you see. You can change it any time in Settings › Setup.", 16f, C.SUB), lp().margins(this, b = 16))
-        col.addView(text("Talking into other apps", 14f, C.SUB), lp().margins(this, b = 8, l = 4))
+        col.addView(text("How you'll use it", 14f, C.SUB), lp().margins(this, b = 8, l = 4))
         modePicker(col)
         notesPicker(col)
         col.addView(text("Whichever you pick, everything you say lands on Home, where you can copy, share or play it back.", 13f, C.SUB), lp().margins(this, t = 8, l = 4))
@@ -158,6 +175,7 @@ class WelcomeScreen(private val a: MainActivity) {
             UseMode.FLOATING -> "A few things Tokalot needs before the mic button can appear."
             UseMode.KEYBOARD -> "A few things Tokalot needs before you can talk with the keyboard's mic key."
             UseMode.APP -> "Just the mic and a way to turn speech into text. Nothing else to switch on."
+            UseMode.SHARE -> "Nothing you have to do. Whatever you share is turned into text on this phone for free, or faster with a free key below."
         }, 16f, C.SUB), lp().margins(this, b = 16))
         val c = card()
         fun item(title: String, sub: String, done: Boolean, doneText: String, action: String?, onClick: () -> Unit): android.widget.TextView {
@@ -174,10 +192,11 @@ class WelcomeScreen(private val a: MainActivity) {
             })
             return status
         }
-        item("Microphone", "So Tokalot can hear you.", micGranted(), "Allowed", "Allow") {
+        // Sharing needs neither: nothing is recorded, and no recording indicator shows.
+        if (mode != UseMode.SHARE) item("Microphone", "So Tokalot can hear you.", micGranted(), "Allowed", "Allow") {
             askPermission(Manifest.permission.RECORD_AUDIO, 1)
         }
-        if (Build.VERSION.SDK_INT >= 33) {
+        if (mode != UseMode.SHARE && Build.VERSION.SDK_INT >= 33) {
             val ok = checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
             item("Notifications", "Shows that Tokalot is recording.", ok, "Allowed", "Allow") {
                 askPermission(Manifest.permission.POST_NOTIFICATIONS, 2)
@@ -197,29 +216,32 @@ class WelcomeScreen(private val a: MainActivity) {
                     else getSystemService(android.view.inputmethod.InputMethodManager::class.java)?.showInputMethodPicker()
                 }
             }
-            UseMode.APP -> {}
+            UseMode.APP, UseMode.SHARE -> {}
         }
-        if (prefs.stt == SttChoice.LOCAL) {
+        if (prefs.stt == SttChoice.LOCAL || mode == UseMode.SHARE) {
             val pct = SettingsScreen.downloadPct
             val ready = ModelManager.active(this)
             val m = prefs.localModel
             SettingsScreen.modelStatusView = item(
                 "On-device model",
-                SettingsScreen.downloadError?.let { "Failed: $it" } ?: if (pct != null) "Downloading $pct%" else "${m.label}. Speech to text runs on the phone.",
+                SettingsScreen.downloadError?.let { "Failed: $it" } ?: if (pct != null) "Downloading $pct%"
+                    else if (mode == UseMode.SHARE) "Free and private. Download it now (${m.label}) so your first voice message doesn't wait for it."
+                    else "${m.label}. Speech to text runs on the phone.",
                 ready != null, "${ready?.label} downloaded", if (pct != null) null else "Download",
             ) { SettingsScreen(this).startDownload(m) }
         }
-        col.addView(c)
+        if (c.childCount > 0) col.addView(c)
 
-        // The keys the chosen services need, pasted right here.
-        val services = listOfNotNull(prefs.stt.service, prefs.cleanup.service).distinct()
+        // The keys the chosen services need, pasted right here. For sharing, just the free Groq key, as the fast option.
+        val services = if (mode == UseMode.SHARE) listOf("groq") else listOfNotNull(prefs.stt.service, prefs.cleanup.service).distinct()
         for (id in services) {
             val name = Services.all.firstOrNull { it.first == id }?.second ?: id
             val page = Services.keyPages[id]
             val k = card(18)
             k.addView(text("$name key", 17f))
             k.addView(text(
-                if (id == "groq") "Free, and covers most people. Make one at $page, then copy it and tap Paste."
+                if (id == "groq" && mode == UseMode.SHARE) "Optional. Free, and transcribes in seconds instead of on the phone. Make one at $page, then copy it and tap Paste."
+                else if (id == "groq") "Free, and covers most people. Make one at $page, then copy it and tap Paste."
                 else "Make one at $page, then copy it and tap Paste.", 14f, C.SUB
             ), lp().margins(this, t = 2))
             if (page != null) k.addView(link("Open $page") {
@@ -245,7 +267,8 @@ class WelcomeScreen(private val a: MainActivity) {
             col.addView(k, lp().margins(this, t = 12))
         }
         if (mode == UseMode.APP) col.addView(text("To record, tap Record at the top of Home. To transcribe a voice message or audio file, share it from any app and pick Tokalot.", 13f, C.SUB), lp().margins(this, t = 12, l = 4))
-        col.addView(text("Anything you skip stays on Home under Finish setup.", 13f, C.SUB), lp().margins(this, t = 12, l = 4))
+        if (mode == UseMode.SHARE) col.addView(text(SHARE_HOW, 13f, C.SUB), lp().margins(this, t = 12, l = 4))
+        else col.addView(text("Anything you skip stays on Home under Finish setup.", 13f, C.SUB), lp().margins(this, t = 12, l = 4))
         bar = row(
             link("Back", 15f) { step = 1; render() },
             weightSpacer(),
@@ -254,8 +277,12 @@ class WelcomeScreen(private val a: MainActivity) {
     }
 }
 
+/** How to share something to Tokalot, for the welcome and Home. */
+internal const val SHARE_HOW = "To get the text of a voice message, long-press it in WhatsApp (or any app), tap Share and pick Tokalot. " +
+    "Recordings and exported WhatsApp chats work the same way. The text shows up on Home."
+
 /**
- * The three ways to use Tokalot as choice rows in a card (see [UseMode]), on the welcome and in Settings › Setup.
+ * The ways to use Tokalot as choice rows in a card (see [UseMode]), on the welcome and in Settings › Setup.
  * Picking one only changes what setup asks for; nothing already switched on is turned off.
  */
 /**

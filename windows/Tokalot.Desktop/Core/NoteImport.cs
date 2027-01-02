@@ -114,8 +114,11 @@ public static class NoteImport
         Directory.EnumerateDirectories(Root).Select(d => long.TryParse(Path.GetFileName(d), out var v) ? v : 0).Where(v => v > 0);
 
     /** Recordings that aren't notes yet: being transcribed, or failed. Newest first. */
+    /** Whether any import is being transcribed right now. */
+    public static bool AnyRunning() { lock (Running) return Running.Count > 0; }
+
     public static List<Info> Waiting() =>
-        Ids().Select(Get).Where(i => i is { Status: "pending" or "failed" }).Select(i => i!).OrderByDescending(i => i.Id).ToList();
+        Ids().Select(Get).Where(i => i is { Status: "pending" or "failed" or "ask" }).Select(i => i!).OrderByDescending(i => i.Id).ToList();
 
     public static bool IsRunning(long id) { lock (Running) return Running.Contains(id); }
 
@@ -125,7 +128,7 @@ public static class NoteImport
         foreach (var id in Ids().ToList())
         {
             if (noteIds.Contains(id) || IsRunning(id)) continue;
-            if (Get(id)?.Status is "pending" or "failed") continue;
+            if (Get(id)?.Status is "pending" or "failed" or "ask") continue;
             DeleteMedia(id);
         }
     }
@@ -168,9 +171,40 @@ public static class NoteImport
             if (new FileInfo(Path.Combine(folder, file)).Length == 0) throw new IOException("empty");
         }
         catch { DeleteMedia(id); return false; }
-        Update(id, o => { o["status"] = "pending"; o["audio"] = file; o["name"] = Path.GetFileName(path); if (home) o["home"] = true; });
-        _ = Transcribe(s, id);
+        var length = GuessSeconds(Path.Combine(folder, file));
+        var ask = length > AskAboveSeconds;
+        Update(id, o =>
+        {
+            o["status"] = ask ? "ask" : "pending"; o["audio"] = file; o["name"] = Path.GetFileName(path); if (home) o["home"] = true;
+            // The same fields a chat has, so the pop-up works out cost and time the same way.
+            o["duration"] = Math.Round(length); o["voiceCount"] = 1; o["voiceSeconds"] = Math.Round(length); o["voiceBilled"] = Math.Round(Math.Max(10, length));
+        });
+        if (ask) Changed?.Invoke(); else _ = Transcribe(s, id);
         return true;
+    }
+
+    /**
+     * A recording's length without decoding it: from the last Ogg page (Opus counts at 48 kHz), a WAV header, or else
+     * its size at 128 kbit/s, which guesses long rather than short. Good enough to decide whether to ask first.
+     */
+    public static double GuessSeconds(string path)
+    {
+        try
+        {
+            var b = File.ReadAllBytes(path);
+            var ext = Path.GetExtension(path).ToLowerInvariant();
+            if (ext is ".ogg" or ".opus" or ".oga")
+                for (var k = b.Length - 27; k >= 0 && k >= b.Length - 70000; k--)
+                {
+                    if (b[k] != 'O' || b[k + 1] != 'g' || b[k + 2] != 'g' || b[k + 3] != 'S') continue;
+                    var granule = BitConverter.ToInt64(b, k + 6);
+                    if (granule > 0) return granule / 48000.0;
+                    break;
+                }
+            if (ext == ".wav" && b.Length > 44 && BitConverter.ToInt32(b, 28) is var rate and > 0) return (b.Length - 44) / (double)rate;
+            return b.Length * 8 / 128000.0;
+        }
+        catch { return 0; }
     }
 
     /**
@@ -211,8 +245,14 @@ public static class NoteImport
         return true;
     }
 
-    /** Voice audio above this (2 hours) asks first: a free Groq key allows only so much an hour and a day. */
-    public const double AskAboveSeconds = 2 * 3600;
+    /**
+     * Voice audio above this (10 minutes, in a chat or one recording) asks first, with every way to do it and its cost
+     * and time (Shelby's pick, January 2027; it was 2 hours and chats only). Same as Android's ASK_ABOVE_SECONDS.
+     */
+    public const double AskAboveSeconds = 10 * 60;
+
+    /** This many voice messages turned down in a row stops a chat (see [RunVoice]). */
+    public const int TurnedDownStop = 3;
     private const string Later = "(voice message, transcribing…)";
     private const string NotYet = "(voice message, not transcribed)";
 
@@ -250,7 +290,7 @@ public static class NoteImport
      * and single recordings still being transcribed or that failed. Newest first.
      */
     public static List<Info> Imports() =>
-        Ids().Select(Get).Where(i => i is { ChatFile: not null, VoiceCount: > 0 } || i is { ChatFile: null, Audio: not null, Status: "pending" or "failed" })
+        Ids().Select(Get).Where(i => i is { ChatFile: not null, VoiceCount: > 0 } || i is { ChatFile: null, Audio: not null, Status: "pending" or "failed" or "ask" })
             .Select(i => i!).OrderByDescending(i => i.Id).ToList();
 
     /** The person's choice on a big chat: transcribe the voice messages ([go]) or leave them out, and how ([via]). */
@@ -312,6 +352,9 @@ public static class NoteImport
             var chat = WhatsAppChat.Read(path, info.Name);
             var flushed = DateTime.UtcNow;
             var sinceFlush = 0;
+            // Voice messages the service just turned down one after another. Three in a row means the trouble is the
+            // service (a retired model, say), not the recordings, so it stops instead of skipping the whole chat.
+            var turnedDown = new List<string>();
             foreach (var f in VoiceFiles(chat))
             {
                 while (true)
@@ -361,7 +404,7 @@ public static class NoteImport
                         }
                         else
                         {
-                            var (segments, timed, _) = await CloudTranscribe(s, tmp, via);
+                            var (segments, timed, _) = await CloudTranscribe(s, tmp, via, id);
                             said = NoteMedia.Text(NoteMedia.Align(segments, timed)).Trim();
                             Update(id, o => { o.Remove("resumeAt"); o.Remove("waitWhy"); });
                         }
@@ -378,6 +421,17 @@ public static class NoteImport
                     }
                     catch (HttpFail e) when (e.Code is >= 400 and < 500)
                     {
+                        turnedDown.Add(f);
+                        if (turnedDown.Count >= TurnedDownStop || ModelGone(e))
+                        {
+                            Update(id, o =>
+                            {
+                                if (o["voice"] is JsonObject v) foreach (var t in turnedDown) v.Remove(t);
+                                o["voiceState"] = "failed";
+                                o["error"] = $"The service turned down {(turnedDown.Count > 1 ? $"{turnedDown.Count} voice messages in a row" : "a voice message")} ({e.Message}). Stopped so it doesn't skip the rest of the chat.";
+                            });
+                            return;
+                        }
                         said = WhatsAppChat.Unreadable; // this one recording can't be read; go on to the next
                     }
                     catch (Exception e) when (e.Message.StartsWith("Add a "))
@@ -393,6 +447,7 @@ public static class NoteImport
                     finally { try { File.Delete(tmp); } catch { } }
                     Changed?.Invoke();
                     if (said == null) continue;
+                    if (said != WhatsAppChat.Unreadable && said != WhatsAppChat.Missing) turnedDown.Clear();
                     Update(id, o =>
                     {
                         if (o["voice"] is not JsonObject v) o["voice"] = v = new JsonObject();
@@ -421,26 +476,26 @@ public static class NoteImport
 
     /**
      * What a big chat's voice messages would take, for the card that asks before starting: how much audio, roughly how
-     * long on a free Groq key, and what a paid key would cost (prices checked December 2026: Groq whisper-large-v3
-     * $0.111 an hour of audio with 10 s billed at least per recording, OpenAI whisper-1 $0.006 a minute).
+     * long on a free Groq key, and what a paid key would cost (see [GroqPerHour], [OpenAiPerMinute]).
      */
     public static string Advice(Settings s, Info i)
     {
-        var hours = i.VoiceSeconds / 3600;
         var sb = new StringBuilder($"{i.VoiceCount:N0} voice messages, about {Hours(i.VoiceSeconds)} of audio. ");
         var (groq, openai) = CloudKeys(s);
-        var groqCost = Money(i.VoiceBilled / 3600 * 0.111);
-        var openaiCost = Money(i.VoiceSeconds / 60 * 0.006);
-        var days = Math.Max(1, (int)Math.Ceiling(hours / 2));
+        var groqCost = Money(i.VoiceBilled / 3600 * GroqPerHour(GroqModel(s)));
+        var openaiCost = Money(i.VoiceSeconds / 60 * OpenAiPerMinute());
+        var days = GroqDays(i.VoiceBilled, i.VoiceCount);
         if (!groq && !openai)
-            sb.Append(s.Key(Catalog.Stt.First(o => o.Id == "GROQ").Service).Length > 0
-                ? $"Your Groq key is kept for dictation (pick Groq in Settings › Speech & AI to use it here). An OpenAI API key does them in minutes for about {openaiCost}. "
-                : $"An OpenAI API key does them in minutes for about {openaiCost}. ");
+        {
+            var kept = DictationService(s) is { } d && Catalog.SttById(d).Service is { } svc && s.Key(svc).Length > 0 ? d : null;
+            if (kept != null) sb.Append($"Your {Catalog.SttById(kept).Label} key is kept for dictation (pick it under Voice notes and WhatsApp chats in Settings › Speech & AI to use it here). ");
+            if (kept != "OPENAI") sb.Append($"An OpenAI API key does them in minutes for about {openaiCost}. ");
+        }
         else if (openai && (!groq || First(s) == "OPENAI"))
             sb.Append($"With your OpenAI key that's done in minutes and costs about {openaiCost}. ");
         else
         {
-            sb.Append($"A free Groq key only allows so much audio an hour and a day (about 2 hours a day), so with it Tokalot works through them a bit at a time, every hour or two, for about {days} day{(days == 1 ? "" : "s")}. ");
+            sb.Append($"A free Groq key only allows so much audio an hour and a day, so with it Tokalot works through them a bit at a time, for about {days} day{(days == 1 ? "" : "s")} (longer if your account's caps are lower). ");
             sb.Append(openai
                 ? $"When Groq says stop, your OpenAI key takes over, so it's done in minutes for at most about {openaiCost}. "
                 : $"To have it all in minutes: Groq's paid Developer plan (about {groqCost} for this chat), or an OpenAI API key (about {openaiCost}). A ChatGPT subscription doesn't include the API: it's set up and billed separately at platform.openai.com. ");
@@ -450,10 +505,27 @@ public static class NoteImport
         return sb.ToString();
     }
 
+    /**
+     * Prices checked 1 January 2027. Groq bills at least 10 s per recording: whisper-large-v3-turbo $0.04 an hour,
+     * whisper-large-v3 $0.111. OpenAI: whisper-1 $0.006 a minute until it shuts down on 26 February 2027, then
+     * gpt-transcribe at $0.0045. Same as Android's NoteImport.groqPerHour / openAiPerMinute.
+     */
+    public static double GroqPerHour(string model) => model.Contains("turbo") ? 0.04 : 0.111;
+    public static double OpenAiPerMinute() => Gone.ContainsKey("OPENAI/" + OpenAiTimed) ? 0.0045 : 0.006;
+
+    /** Days a free Groq key takes, from its published free caps (28,800 s of audio and 2,000 recordings a day). */
+    public static int GroqDays(double billedSeconds, int count) => Math.Max(1, (int)Math.Ceiling(Math.Max(billedSeconds / 28_800, count / 2000.0)));
+
+    private static string GroqModel(Settings s)
+    {
+        var groq = Catalog.Stt.First(o => o.Id == "GROQ");
+        return s.SttModel(groq).StartsWith("whisper") ? s.SttModel(groq) : groq.Model;
+    }
+
     public static string Hours(double seconds) =>
         seconds >= 5400 ? $"{seconds / 3600:0.#} hours" : seconds >= 3600 ? "an hour" : $"{Math.Max(1, Math.Round(seconds / 60))} minutes";
 
-    private static string Money(double dollars) => dollars < 0.01 ? "$0.01" : dollars < 10 ? $"${dollars:0.00}" : $"${dollars:N0}";
+    public static string Money(double dollars) => dollars < 0.01 ? "$0.01" : dollars < 10 ? $"${dollars:0.00}" : $"${dollars:N0}";
 
     /** The line under a chat that's transcribing: how far it got, and why it's paused if it is. */
     public static string VoiceStatus(Info i)
@@ -462,12 +534,134 @@ public static class NoteImport
         var line = $"{done:N0} of {i.VoiceCount:N0} voice messages transcribed";
         if (i.VoiceState == "paused") line += " · paused";
         if (i.WaitWhy == "model") return $"{line} · downloading the on-device model, {(int?)i.O["modelPct"] ?? 0}%";
+        if (SpentText(i) is { } spent) line += " · " + spent;
         if (KeyTrouble is { } trouble) line += " · " + trouble;
         if (i.ResumeAt is { } at && at > DateTimeOffset.Now)
             line += i.WaitWhy == "limit"
                 ? $" · paused at Groq's limit, carries on at {at.ToLocalTime():h:mm tt}"
                 : " · waiting for the internet";
         return line;
+    }
+
+    // ---------- the pop-up before a big import ----------
+
+    /**
+     * One way to do a big import, as a row in the pop-up: [Via] "local", "GROQ", "OPENAI", "keys" (open Settings) or
+     * "off" (leave the voice out), its cost in dollars (null when free or unknown) and roughly how many minutes.
+     */
+    public sealed record Way(string Via, string Title, string Detail, double? Cost, double? Minutes);
+
+    /** Every way to do import [i] that can be used now, with cost and time. Same rows as Android's NoteImport.ways. */
+    public static List<Way> Ways(Settings s, Info i)
+    {
+        var secs = i.VoiceSeconds > 0 ? i.VoiceSeconds : i.Duration;
+        var billed = i.VoiceBilled > 0 ? i.VoiceBilled : Math.Max(10, secs);
+        var count = Math.Max(1, i.VoiceCount);
+        var chat = i.ChatFile != null;
+        var (groq, openai) = CloudKeys(s);
+        var list = new List<Way>();
+        if (ModelManager.Supported)
+        {
+            var localMin = secs * LocalRate(s) / 60000;
+            var learned = s.LocalRates.ContainsKey(s.LocalModel);
+            var model = ModelManager.IsReady ? "" : $", after a {ModelManager.Of(s.LocalModel).Label} download";
+            list.Add(new Way("local", "On this computer", $"Free and private · {(learned ? "about" : "roughly")} {Duration(localMin)}{model}", null, localMin));
+        }
+        var cloudMin = (count * 1.5 + secs / 60) / 60;
+        if (groq)
+        {
+            var days = GroqDays(billed, count);
+            var cost = billed / 3600 * GroqPerHour(GroqModel(s));
+            var free = days > 1 ? $"Free key: about {days} days, a bit at a time" : $"Free key: about {Duration(cloudMin)}";
+            list.Add(new Way("GROQ", "Groq", $"{free} · paid plan {Money(cost)} · a time for every word", cost, cloudMin));
+        }
+        if (openai) list.Add(new Way("OPENAI", "OpenAI", $"About {Duration(cloudMin)}", secs / 60 * OpenAiPerMinute(), cloudMin));
+        if (!groq && !openai && DictationService(s) is { } d && Catalog.SttById(d).Service is { } svc && s.Key(svc).Length > 0)
+            list.Add(new Way("keys", Catalog.SttById(d).Label + " is kept for dictation", "Pick it for voice notes and WhatsApp chats in Settings › Speech & AI to use it here, or add another key", null, null));
+        list.Add(chat ? new Way("off", "Leave the voice out", "Text only. Transcribe them later from Imports.", null, null)
+            : new Way("off", "Not now", "It waits on the Imports page.", null, null));
+        return list;
+    }
+
+    /** The row the pop-up starts on: the last pick if it's still there, else this computer (or the first row). */
+    public static string StartWay(Settings s, List<Way> ways) =>
+        ways.Any(w => w.Via == s.ImportLastPick) ? s.ImportLastPick : ways.Any(w => w.Via == "local") ? "local" : ways[0].Via;
+
+    /** Whether picking [w] needs a second yes: a paid way estimated above the limit on the Imports page. */
+    public static bool OverCap(Settings s, Way w) => s.ImportCap > 0 && (w.Cost ?? 0) > s.ImportCap;
+
+    /** The person's pick in the pop-up for import [id]. Chats and single recordings alike. */
+    public static void Choose(Settings s, long id, string via)
+    {
+        if (Get(id) is not { } i) return;
+        if (via != "off") { s.ImportLastPick = via; s.Save(); }
+        if (i.ChatFile != null) { ChooseVoice(s, id, via != "off", via == "off" ? null : via); return; }
+        if (via == "off") return; // stays on the Imports page, waiting
+        Update(id, o => o["voiceVia"] = via);
+        _ = Transcribe(s, id);
+    }
+
+    public static string Duration(double minutes) =>
+        minutes < 1.5 ? "a minute"
+        : minutes < 90 ? $"{Math.Round(minutes)} minutes"
+        : minutes < 36 * 60 ? $"{Math.Round(minutes / 60, 1)} hours"
+        : $"{Math.Round(minutes / 60 / 24)} days";
+
+    /** How long this computer's model takes per second of audio (ms), learned from past jobs; a guess until then. */
+    public static double LocalRate(Settings s) => s.LocalRates.TryGetValue(s.LocalModel, out var r) ? r : 150;
+
+    private static readonly object RateLock = new();
+    private static void LearnLocalRate(Settings s, double msPerSecond)
+    {
+        lock (RateLock)
+        {
+            s.LocalRates[s.LocalModel] = s.LocalRates.TryGetValue(s.LocalModel, out var old) ? old * 0.6 + msPerSecond * 0.4 : msPerSecond;
+            s.Save();
+        }
+    }
+
+    // ---------- what's been spent ----------
+
+    /** Adds what a cloud upload of [seconds] cost (an estimate from the prices above) to import [id] and the month. */
+    private static void Spent(Settings s, long? id, string service, string model, double seconds)
+    {
+        var cost = service switch
+        {
+            "GROQ" => Math.Max(10, seconds) / 3600 * GroqPerHour(model),
+            "OPENAI" => seconds / 60 * (model == OpenAiTimed ? 0.006 : 0.0045),
+            _ => 0,
+        };
+        if (cost <= 0) return;
+        if (id is { } nid) Update(nid, o =>
+        {
+            o["spent"] = ((double?)o["spent"] ?? 0) + cost;
+            var on = ((string?)o["spentOn"] ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries).Append(service).Distinct();
+            o["spentOn"] = string.Join(",", on);
+        });
+        lock (RateLock)
+        {
+            var month = DateTime.Now.ToString("yyyy-MM");
+            if (!s.ImportSpend.TryGetValue(month, out var m)) s.ImportSpend[month] = m = new();
+            m[service] = (m.TryGetValue(service, out var v) ? v : 0) + cost;
+            s.Save();
+        }
+    }
+
+    /** "about $1.68 used" for an import's status line, or null when nothing paid was used. */
+    public static string? SpentText(Info i)
+    {
+        var spent = (double?)i.O["spent"] ?? 0;
+        if (spent < 0.005) return null;
+        return $"about {Money(spent)} used" + ((string?)i.O["spentOn"] == "GROQ" ? " (free on a free Groq key)" : "");
+    }
+
+    /** This month's estimated import spend by service, for the Imports page. */
+    public static string? MonthSpend(Settings s)
+    {
+        if (!s.ImportSpend.TryGetValue(DateTime.Now.ToString("yyyy-MM"), out var m)) return null;
+        var parts = new[] { ("OPENAI", "OpenAI"), ("GROQ", "Groq") }.Where(p => m.TryGetValue(p.Item1, out var v) && v >= 0.005)
+            .Select(p => $"{p.Item2} about {Money(m[p.Item1])}").ToList();
+        return parts.Count > 0 ? string.Join(" · ", parts) : null;
     }
 
     /** Text dropped or pasted in (a message copied from WhatsApp, say): a note on Home. Copied WhatsApp messages are tidied. */
@@ -495,7 +689,7 @@ public static class NoteImport
                 return;
             }
             var file = AudioFile(id) ?? throw new IOException("The recording is missing");
-            var (segments, timed, duration) = await CloudTranscribe(s, file, (string?)Get(id)?.O["voiceVia"]);
+            var (segments, timed, duration) = await CloudTranscribe(s, file, (string?)Get(id)?.O["voiceVia"], id);
             var words = NoteMedia.Align(segments, timed);
             var text = NoteMedia.Text(words);
             if (text.Trim().Length == 0) throw new IOException("No speech in this recording");
@@ -523,33 +717,59 @@ public static class NoteImport
     }
 
     /**
-     * The service an import starts with: its own pick ([via] "GROQ", "OPENAI" or "local"), else the one picked for
-     * imports in Settings, else OpenAI if there's a key, otherwise this computer. Never Groq unless picked: a big chat
-     * would use up its free allowance and leave nothing for dictation until it resets.
+     * The service the person dictates with ("GROQ" or "OPENAI"), which imports leave alone unless it's picked for them:
+     * a big chat would use up its allowance (or credit) and leave nothing for dictation. Null when dictation runs here.
      */
-    private static string First(Settings s, string? via = null) => via switch
+    public static string? DictationService(Settings s) => s.Stt is "GROQ" or "OPENAI" ? s.Stt : null;
+
+    /** The import's own pick ([via] "GROQ", "OPENAI" or "local"), else the one picked for imports in Settings, else null (Automatic). */
+    private static string? Picked(Settings s, string? via) => via switch
     {
         "local" => "LOCAL",
         "GROQ" or "OPENAI" => via,
-        _ => s.ImportStt is { Length: > 0 } i ? i : s.Key(Catalog.Stt.First(o => o.Id == "OPENAI").Service).Length > 0 ? "OPENAI" : "LOCAL",
+        _ => s.ImportStt is { Length: > 0 } i ? i : null,
     };
 
-    /** Whether a Groq and an OpenAI key can be used for imports (Groq only when it's picked for them in Settings). */
-    public static (bool Groq, bool OpenAi) CloudKeys(Settings s) =>
-        (s.ImportStt == "GROQ" && s.Key(Catalog.Stt.First(o => o.Id == "GROQ").Service).Length > 0,
-            s.Key(Catalog.Stt.First(o => o.Id == "OPENAI").Service).Length > 0);
+    private static bool Usable(Settings s, string id, string? spare) =>
+        id != spare && Catalog.SttById(id).Service is { } svc && s.Key(svc).Length > 0;
+
+    /** Automatic's order: Groq first (about 7 times cheaper, and a time for every word), then OpenAI. Shelby's pick, January 2027. */
+    public static readonly string[] AutoOrder = { "GROQ", "OPENAI" };
+
+    /** The service an import starts with: its pick, else (Automatic) the first key that isn't the dictation service, Groq before OpenAI, else this computer. */
+    private static string First(Settings s, string? via = null)
+    {
+        var picked = Picked(s, via);
+        var spare = DictationService(s) is { } d && d != picked ? d : null;
+        return picked ?? AutoOrder.FirstOrDefault(id => Usable(s, id, spare)) ?? "LOCAL";
+    }
+
+    /** Whether a Groq and an OpenAI key can be used for imports (the dictation service only when it's picked for them). */
+    public static (bool Groq, bool OpenAi) CloudKeys(Settings s)
+    {
+        var spare = DictationService(s) is { } d && d != s.ImportStt ? d : null;
+        return (Usable(s, "GROQ", spare), Usable(s, "OPENAI", spare));
+    }
 
     /**
-     * Where a recording is transcribed: [First], then the other keys as backup. Groq is used only when it's picked (for
-     * imports, or for this one), never by default or as a backup, so its free allowance stays for dictation.
-     * On-device uses only this computer, never the cloud.
+     * Where a recording is transcribed: [First], then the other keys as backup, then this computer. The service used
+     * for dictation is never used unless it's the one picked (for imports, or for this one), so it stays free for
+     * dictation. On-device uses only this computer, never the cloud.
      */
     public static List<string> Order(Settings s, string? via)
     {
+        var picked = Picked(s, via);
+        var spare = DictationService(s) is { } d && d != picked ? d : null;
         var first = First(s, via);
         if (first == "LOCAL") return ModelManager.Supported ? new() { "LOCAL" } : new();
-        var cloud = new[] { first, "GROQ", "OPENAI" }.Distinct()
-            .Where(id => !(first != "GROQ" && id == "GROQ") && s.Key(Catalog.SttById(id).Service).Length > 0).ToList();
+        // Picked in the pop-up or on the Imports page: only that service, so nothing is spent on one that wasn't chosen.
+        if (via is "GROQ" or "OPENAI")
+        {
+            var only = Usable(s, via, spare) ? new List<string> { via } : new List<string>();
+            if (only.Count == 0 && ModelManager.Supported) only.Add("LOCAL");
+            return only;
+        }
+        var cloud = new[] { first }.Concat(AutoOrder).Distinct().Where(id => Usable(s, id, spare)).ToList();
         if (cloud.Count == 0 && ModelManager.Supported) cloud.Add("LOCAL");
         return cloud;
     }
@@ -563,7 +783,13 @@ public static class NoteImport
     private static async Task<List<(double Start, double End, string Text)>> LocalSegments(string file)
     {
         var samples = await Task.Run(() => LocalAudio.Decode16k(file));
-        return samples.Length == 0 ? new() : await Local.TranscribeSegments(samples, "", !Settings.Current.AutoLanguage);
+        if (samples.Length == 0) return new();
+        var t0 = DateTime.UtcNow;
+        var segs = await Local.TranscribeSegments(samples, "", !Settings.Current.AutoLanguage);
+        // Learn this computer's speed for the pop-up's time estimate. Short messages are mostly start-up time.
+        var secs = samples.Length / 16000.0;
+        if (secs >= 20) LearnLocalRate(Settings.Current, (DateTime.UtcNow - t0).TotalMilliseconds / secs);
+        return segs;
     }
 
     /**
@@ -572,7 +798,7 @@ public static class NoteImport
      * each segment's time is shared out over its words). A refused key, an account out of credit, no internet or a
      * service that's down moves on to the next one, and last to the on-device model if it's downloaded.
      */
-    private static async Task<(List<NoteMedia.Segment>, List<NoteMedia.Word>, double)> CloudTranscribe(Settings s, string file, string? via)
+    private static async Task<(List<NoteMedia.Segment>, List<NoteMedia.Word>, double)> CloudTranscribe(Settings s, string file, string? via, long? id = null)
     {
         var choices = Order(s, via);
         if (choices is ["LOCAL"])
@@ -581,29 +807,113 @@ public static class NoteImport
                 throw new IOException("Couldn't download the on-device model: " + err);
             return FromLocal(await LocalSegments(file));
         }
-        var groq = Catalog.Stt.First(o => o.Id == "GROQ");
-        var groqModel = s.SttModel(groq).StartsWith("whisper") ? s.SttModel(groq) : groq.Model;
-        var order = choices.Select(id => (Catalog.SttById(id), id == "GROQ" ? groqModel : "whisper-1")).ToList();
+        var order = choices.Where(id => id != "LOCAL").Select(Catalog.SttById).ToList();
         if (order.Count == 0)
             throw new IOException(s.ImportStt is "OPENAI" ? "Add a key for OpenAI in Settings, or pick another service for voice notes and chats"
                 : "Choose Groq for voice notes and chats and add its key in Settings to transcribe recordings");
-        var bytes = await File.ReadAllBytesAsync(file);
+        // Groq and OpenAI take at most 25 MB at a time: a longer recording goes up in pieces.
+        if (new FileInfo(file).Length > CloudMaxBytes) return await InPieces(s, file, order, id);
+        return await Cloud(s, file, null, order, await File.ReadAllBytesAsync(file), Path.GetFileName(file), GuessSeconds(file), id);
+    }
+
+    /** What Groq and OpenAI take in one upload is 25 MB; a little under, for the form around it. */
+    public const long CloudMaxBytes = 24L << 20;
+
+    /** Ten minutes of audio a piece: as 16 kHz mono FLAC that's about 10 MB. */
+    public const int PieceSeconds = 600;
+
+    /**
+     * Transcribes a recording too big to upload at once: decoded, cut into [PieceSeconds] pieces at quiet moments,
+     * each sent as FLAC, with its times moved along by where it starts.
+     */
+    private static async Task<(List<NoteMedia.Segment>, List<NoteMedia.Word>, double)> InPieces(Settings s, string file, List<SttOption> order, long? id)
+    {
+        float[] samples;
+        try { samples = await Task.Run(() => LocalAudio.Decode16k(file)); }
+        catch (Exception e) { throw new IOException("That recording is over 25 MB, more than Groq or OpenAI take at once, and Tokalot couldn't read it to split it up (" + e.Message + "). Transcribe it on this computer, or save it as a smaller file.", e); }
+        var segments = new List<NoteMedia.Segment>();
+        var words = new List<NoteMedia.Word>();
+        foreach (var (from, to) in Pieces(samples, PieceSeconds * 16000))
+        {
+            var at = from / 16000.0;
+            var piece = samples[from..to];
+            var (s1, w1, _) = await Cloud(s, null, piece, order, Flac.Encode(piece), "piece.flac", (to - from) / 16000.0, id);
+            segments.AddRange(s1.Select(g => new NoteMedia.Segment(g.Start + at, g.End + at, g.Text)));
+            words.AddRange(w1.Select(w => new NoteMedia.Word(w.Text, w.Start + at, w.End + at)));
+        }
+        return (segments, words, samples.Length / 16000.0);
+    }
+
+    /** Where to cut [a] into pieces of about [window] samples: each at the quietest 0.1 s in its last 3 seconds. */
+    public static List<(int From, int To)> Pieces(float[] a, int window)
+    {
+        var list = new List<(int, int)>();
+        var start = 0;
+        while (a.Length - start > window)
+        {
+            var end = start + window;
+            int frame = 1600, best = end;
+            var bestE = double.MaxValue;
+            for (var i = Math.Max(start + 1, end - 48000); i + frame <= end; i += frame / 2)
+            {
+                double e = 0;
+                for (var k = i; k < i + frame; k++) e += a[k] * a[k];
+                if (e < bestE) { bestE = e; best = i + frame / 2; }
+            }
+            list.Add((start, best));
+            start = best;
+        }
+        if (start < a.Length) list.Add((start, a.Length));
+        return list;
+    }
+
+    /** Models a service has said are gone (retired or unknown), so they aren't tried again until the app restarts. */
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> Gone = new();
+
+    /** OpenAI's model with a time for every word. Retired 26 February 2027; after that the dictation model is used. */
+    public const string OpenAiTimed = "whisper-1";
+
+    private static List<string> Models(Settings s, SttOption c) => (c.Id == "GROQ"
+        ? new[] { GroqModel(s), c.Model, "whisper-large-v3" }
+        : new[] { OpenAiTimed, s.SttModel(c) is { Length: > 0 } m ? m : c.Model, c.Model }).Distinct().Where(m => !Gone.ContainsKey(c.Id + "/" + m)).ToList();
+
+    /**
+     * Whether a reply means the model itself is retired or unknown, not that the recording was bad. Services word it
+     * several ways ("model_not_found", "does not exist", "has been deprecated", "decommissioned").
+     */
+    public static bool ModelGone(HttpFail e)
+    {
+        if (e.Code is not (400 or 404)) return false;
+        var m = e.Message.ToLowerInvariant();
+        return m.Contains("model") && new[] { "not found", "not_found", "does not exist", "deprecat", "decommission", "retired", "no longer", "not supported", "unknown", "invalid model" }.Any(m.Contains);
+    }
+
+    /** One upload's worth, through the keys in [order] and then the on-device model. A piece has no [file], only its [samples]. */
+    private static async Task<(List<NoteMedia.Segment>, List<NoteMedia.Word>, double)> Cloud(Settings s, string? file, float[]? samples, List<SttOption> order, byte[] bytes, string name, double length, long? id = null)
+    {
         Exception? last = null;
         HttpFail? limit = null;
         var refused = new List<string>();
-        foreach (var (c, model) in order)
+        foreach (var c in order)
         {
-            try
+            // A retired model moves on to the service's next one, so an OpenAI import keeps working after whisper-1 goes.
+            foreach (var model in Models(s, c))
             {
-                var got = Parse(await Send(c.BaseUrl, s.Key(c.Service), model, bytes, Path.GetFileName(file), !s.AutoLanguage));
-                KeyTrouble = refused.Count == 0 ? null : $"{string.Join(" and ", refused)} key refused, used {c.Label}";
-                return got;
-            }
-            catch (HttpFail e) when (e.Code == 429) { if (limit == null) limit = e; else last = e; }
-            catch (Exception e)
-            {
-                last = e;
-                if (e is HttpFail { Code: 401 or 402 or 403 }) refused.Add(c.Label);
+                try
+                {
+                    var got = Parse(await Send(c.BaseUrl, s.Key(c.Service!), model, bytes, name, !s.AutoLanguage), length);
+                    Spent(s, id, c.Id, model, got.Item3 > 0 ? got.Item3 : length);
+                    KeyTrouble = refused.Count == 0 ? null : $"{string.Join(" and ", refused)} key refused, used {c.Label}";
+                    return got;
+                }
+                catch (HttpFail e) when (e.Code == 429) { if (limit == null) limit = e; else last = e; break; }
+                catch (HttpFail e) when (ModelGone(e)) { last = e; Gone[c.Id + "/" + model] = true; }
+                catch (Exception e)
+                {
+                    last = e;
+                    if (e is HttpFail { Code: 401 or 402 or 403 }) refused.Add(c.Label);
+                    break;
+                }
             }
         }
         // Groq's limit counts for more than why the other service failed: waiting it out will work. The card still
@@ -614,11 +924,17 @@ public static class NoteImport
             else if (last != null) KeyTrouble = "backup failed: " + (last.Message.Length > 80 ? last.Message[..80] : last.Message);
             throw limit;
         }
-        // Every key failed: the on-device model, if it's downloaded.
-        if (ModelManager.IsReady)
+        // Every key failed: the on-device model. When the keys were refused or out of credit, waiting won't help, so the
+        // model is downloaded if it isn't here yet rather than leaving the recording stuck; otherwise only if downloaded.
+        if (ModelManager.IsReady || refused.Count == order.Count)
         {
             List<(double, double, string)> segs;
-            try { segs = await LocalSegments(file); }
+            try
+            {
+                if (!ModelManager.IsReady && await ModelManager.Download(new Progress<int>()) is { } err)
+                    throw new IOException("Couldn't download the on-device model: " + err);
+                segs = file != null ? await LocalSegments(file) : await Local.TranscribeSegments(samples!, "", !s.AutoLanguage);
+            }
             catch (Exception e) { throw last ?? e; }
             KeyTrouble = refused.Count > 0 ? $"{string.Join(" and ", refused)} key refused, used the on-device model" : null;
             return FromLocal(segs);
@@ -626,6 +942,25 @@ public static class NoteImport
         if (refused.Count == order.Count) KeyTrouble = $"{string.Join(" and ", refused)} key refused";
         throw last ?? new IOException("Couldn't transcribe it");
     }
+
+    /**
+     * Whether a 429 means the account is out of credit rather than busy for a moment. OpenAI has worded it several
+     * ways ("insufficient_quota", "exceeded your current quota", "You have no credits remaining"), so any mention of
+     * credit, quota or billing counts. Same as Android's NoteImport.outOfCredit.
+     */
+    public static bool OutOfCredit(string msg)
+    {
+        var m = msg.ToLowerInvariant();
+        return m.Contains("quota") || m.Contains("credit") || m.Contains("billing");
+    }
+
+    /** A stored error in plain words for a card: an out-of-credit reply says so, not the raw HTTP text. */
+    public static string PlainError(string error) =>
+        error.Length == 0 ? "unknown error"
+        : (error.StartsWith("Out of credit") || error.Contains("HTTP 429") || error.Contains("HTTP 402")) && OutOfCredit(error)
+            ? "the OpenAI key is out of credit. Add credit at platform.openai.com, or transcribe it on this computer."
+        : error.Contains("HTTP 401") || error.Contains("HTTP 403") ? "the key was refused. Check it in Settings, or transcribe it on this computer."
+        : error;
 
     private static (List<NoteMedia.Segment>, List<NoteMedia.Word>, double) FromLocal(List<(double Start, double End, string Text)> segs)
     {
@@ -645,10 +980,16 @@ public static class NoteImport
     {
         using var form = new MultipartFormDataContent();
         form.Add(new StringContent(model), "model");
-        if (english) form.Add(new StringContent("en"), "language");
-        form.Add(new StringContent("verbose_json"), "response_format");
-        form.Add(new StringContent("word"), "timestamp_granularities[]");
-        form.Add(new StringContent("segment"), "timestamp_granularities[]");
+        if (model.StartsWith("whisper"))
+        {
+            if (english) form.Add(new StringContent("en"), "language");
+            form.Add(new StringContent("verbose_json"), "response_format");
+            form.Add(new StringContent("word"), "timestamp_granularities[]");
+            form.Add(new StringContent("segment"), "timestamp_granularities[]");
+        }
+        // gpt-transcribe and the like: text only, no word times (the player shares the time out over the words), and
+        // the language left to the model, since they take it as a list rather than one code.
+        else form.Add(new StringContent("json"), "response_format");
         var content = new ByteArrayContent(audio);
         content.Headers.ContentType = new MediaTypeHeaderValue(Mime(Path.GetExtension(name).TrimStart('.')));
         form.Add(content, "file", name);
@@ -663,16 +1004,19 @@ public static class NoteImport
                 ?? (res.Headers.RetryAfter?.Date is { } d ? (d - DateTimeOffset.UtcNow).TotalSeconds : null);
             var code = (int)res.StatusCode;
             // OpenAI says 429 for an account out of credit too; waiting won't fix that, so it's treated like a refused key.
-            if (code == 429 && (body.Contains("insufficient_quota") || body.Contains("exceeded your current quota"))) code = 402;
+            if (code == 429 && OutOfCredit(body)) code = 402;
             throw new HttpFail(code, $"HTTP {(int)res.StatusCode}: {Net.ErrorMessage(body)}", wait);
         }
         return JsonNode.Parse(body) ?? throw new IOException("Empty response");
     }
 
-    /** The segments, timed words and length of a verbose_json reply. With no segments, the whole text is one. */
-    public static (List<NoteMedia.Segment>, List<NoteMedia.Word>, double) Parse(JsonNode reply)
+    /**
+     * The segments, timed words and length of a verbose_json reply. With no segments (a plain json reply), the whole
+     * text is one, lasting the reply's duration or, when it gives none, [length].
+     */
+    public static (List<NoteMedia.Segment>, List<NoteMedia.Word>, double) Parse(JsonNode reply, double length = 0)
     {
-        var duration = (double?)reply["duration"] ?? 0;
+        var duration = (double?)reply["duration"] is double d && d > 0 ? d : length;
         var segments = (reply["segments"] as JsonArray)?.Select(x => new NoteMedia.Segment(
             (double?)x?["start"] ?? 0, (double?)x?["end"] ?? 0, (string?)x?["text"] ?? "")).ToList() ?? new();
         if (segments.Count == 0) segments.Add(new NoteMedia.Segment(0, duration, (string?)reply["text"] ?? ""));

@@ -30,6 +30,8 @@ class KeyboardMenuPanel(context: Context, private val listener: Listener) : Line
         fun onMenuAllSettings()
         /** Open Tokalot itself, on its home page. */
         fun onMenuOpenApp()
+        /** Float a note over the screen (see NoteFloat). */
+        fun onMenuFloat()
         fun onMenuClose()
         fun onPress(code: Int)
     }
@@ -97,6 +99,18 @@ class KeyboardMenuPanel(context: Context, private val listener: Listener) : Line
         door("Tokalot settings", R.drawable.ic_kb_settings, false) { listener.onMenuAllSettings() }
         door("Open Tokalot", R.drawable.ic_logo, true) { listener.onMenuOpenApp() }
         list.addView(out, LayoutParams(LayoutParams.MATCH_PARENT, dp(48f)).apply { topMargin = dp(4f) })
+        // Float a note (beta): read a note or a shared message's transcript while recording a reply.
+        val floatRow = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER
+            background = card()
+            contentDescription = if (NoteFloat.isShowing) "Close the floating note" else "Float a note on screen"
+            setOnClickListener { listener.onPress(0); listener.onMenuFloat() }
+        }
+        floatRow.addView(icon(R.drawable.ic_float, t.accentText), LayoutParams(dp(20f), dp(20f)))
+        floatRow.addView(label(if (NoteFloat.isShowing) "Close the floating note" else "Float a note on screen", 15f, t.text, bold = true)
+            .apply { setPadding(dp(8f), 0, 0, 0) })
+        list.addView(floatRow, LayoutParams(LayoutParams.MATCH_PARENT, dp(48f)).apply { topMargin = dp(8f) })
 
         // --- The top bar's buttons
         heading("Top bar", "Arrows move a button, ✕ takes it off. The mic always stays.")
@@ -203,6 +217,7 @@ class KeyboardMenuPanel(context: Context, private val listener: Listener) : Line
         KeyboardToolbar.THEME -> R.drawable.ic_kb_theme
         KeyboardToolbar.NUMBERS -> R.drawable.ic_kb_numbers
         KeyboardToolbar.ONE_HAND -> R.drawable.ic_kb_one_hand
+        KeyboardToolbar.FLOAT -> R.drawable.ic_float
         else -> R.drawable.ic_kb_settings
     }
 
