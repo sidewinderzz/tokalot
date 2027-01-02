@@ -8,7 +8,7 @@ on:
     - cron: '17 9 3 * *'
   workflow_dispatch:
   push:
-    paths: ['tools/keyboard/make_casual.py', '.github/workflows/casual-words.yml']
+    paths: ['tools/keyboard/make_casual.py', 'tools/keyboard/casual_block.txt', '.github/workflows/casual-words.yml']
 
 permissions:
   contents: write

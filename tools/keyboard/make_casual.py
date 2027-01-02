@@ -11,10 +11,12 @@ Sources, both under CC BY-SA 4.0 (the output file is too; the rest of Tokalot st
   - FrequencyWords by Hermit Dave (https://github.com/hermitdave/FrequencyWords), OpenSubtitles 2018 counts:
     HOW common each one is in speech.
 
-A word goes in when Wiktionary files it as casual English and it is either in the subtitle counts or short chat
-shorthand (Internet slang, up to 6 letters). Left out: anything Wiktionary also files as vulgar, offensive,
-derogatory or a slur; capitalised words (names); words the list already has at COMMON or more; anything in
-en_US_extra.txt (hand-kept, it wins).
+A word goes in when Wiktionary files it as casual English AND people say it (it is in the subtitle counts). Left
+out: anything Wiktionary also files as vulgar, offensive, derogatory or a slur, or that the word list marks
+offensive, contains such a word, or spells one without its vowels ("fggt"); names (the list has them capitalised);
+apostrophe-less contractions ("wasnt", fixed to "wasn't"); words one slip from a common word (NEAR, "teh", "thnk"),
+so real typos still get fixed; words the list already has at COMMON or more; anything in en_US_extra.txt (hand-kept,
+it wins) or casual_block.txt (left out by hand). Texting shorthand ("tbh", "ngl") is hand-kept in en_US_extra.txt.
 """
 import argparse, gzip, json, math, os, re, sys, time, urllib.parse, urllib.request
 
@@ -26,14 +28,13 @@ UA = 'TokalotKeyboardWordlist/1.0 (https://github.com/sidewinderzz/tokalot)'
 
 CASUAL = ['English slang', 'English Internet slang', 'English internet slang', 'English pronunciation spellings', 'English eye dialect',
           'English colloquialisms', 'English informal terms', 'English text messaging slang']
-SHORTHAND = ['English Internet slang', 'English internet slang', 'English text messaging slang']
 BANNED = ['English vulgarities', 'English offensive terms', 'English derogatory terms', 'English ethnic slurs',
           'English swear words', 'English sexual slang', 'English disability slurs', 'English homophobic slurs',
           'English misogynistic terms', 'English racial slurs', 'English slurs']
 WORD = re.compile(r"^[a-z][a-z']{1,14}$")
 COMMON = 40          # the list has it this commonly already: an ordinary word, leave it to the list
+NEAR = 100           # a word one slip from a word at least this common is more likely that word mistyped
 LOW, HIGH = 60, 120  # probabilities given (0-255 scale of en_US.txt.gz)
-SHORT_PROB = 80      # chat shorthand the subtitles don't have
 
 
 def get(url):
@@ -66,16 +67,42 @@ def main():
     ap.add_argument('--out', default=os.path.join(ASSETS, 'en_US_casual.txt'))
     a = ap.parse_args()
 
-    listed = {}
+    listed, flagged, caps, apos = {}, set(), set(), set()
     for line in gzip.open(os.path.join(ASSETS, 'en_US.txt.gz'), 'rt', encoding='utf-8'):
         if line.startswith('='): break
         t = line.rstrip('\n').split('\t')
-        if len(t) >= 2 and t[1].isdigit():
-            listed[t[0]] = max(listed.get(t[0], 0), 0 if len(t) > 2 and t[2] == 'x' else int(t[1]))
+        if len(t) < 2 or not t[1].isdigit(): continue
+        w = t[0]
+        if len(t) > 2 and t[2] == 'x': flagged.add(w.lower())
+        if w[:1].isupper(): caps.add(w.lower())
+        if "'" in w: apos.add(w.lower().replace("'", ''))
+        k = w.lower().replace("'", '')
+        listed[k] = max(listed.get(k, 0), int(t[1]))
     hand = set()
     for line in open(os.path.join(ASSETS, 'en_US_extra.txt'), encoding='utf-8'):
         if line.startswith('='): break
-        if line.strip() and not line.startswith('#'): hand.add(line.split('\t')[0].lower())
+        if not line.strip() or line.startswith('#'): continue
+        t = line.rstrip('\n').split('\t')
+        hand.add(t[0].lower())
+        if len(t) > 2 and t[2] in ('x', 's'): flagged.add(t[0].lower())
+    block_path = os.path.join(HERE, 'casual_block.txt')
+    if os.path.exists(block_path):
+        hand |= {l.strip().lower() for l in open(block_path, encoding='utf-8') if l.strip() and not l.startswith('#')}
+
+    def skeleton(w): return re.sub(r'(.)\1+', r'\1', re.sub('[aeiou]', '', w))
+    bad_stems = [w for w in flagged if len(w) >= 4]
+    bad_skeletons = {skeleton(w) for w in bad_stems}
+    common = {w for w, p in listed.items() if p >= NEAR}
+    letters = 'abcdefghijklmnopqrstuvwxyz'
+
+    def near(w):
+        """One letter added, left out, changed or two swapped away from a common word."""
+        for i in range(len(w) + 1):
+            if any(w[:i] + c + w[i:] in common for c in letters): return True
+        for i in range(len(w)):
+            if len(w) > 3 and w[:i] + w[i + 1:] in common: return True
+            if any(c != w[i] and w[:i] + c + w[i + 1:] in common for c in letters): return True
+        return any(w[:i] + w[i + 1] + w[i] + w[i + 2:] in common for i in range(len(w) - 1) if w[i] != w[i + 1])
 
     text = open(a.frequency, encoding='utf-8').read() if a.frequency else get(FREQ_URL)
     rank = {}
@@ -83,24 +110,19 @@ def main():
         w = line.split(' ')[0]
         if w and w not in rank: rank[w] = i + 1
 
-    casual, short, banned = set(), set(), set()
+    casual, banned = set(), set()
     for c in CASUAL:
         got = members(c); print(f'{c}: {len(got)}', file=sys.stderr); casual.update(got)
-        if c in SHORTHAND: short.update(got)
     for c in BANNED:
         got = members(c); print(f'{c}: {len(got)}', file=sys.stderr); banned.update(got)
 
     out = {}
     for w in casual:
-        if not WORD.match(w) or w in banned or w in hand or listed.get(w, 0) >= COMMON: continue
-        r = rank.get(w)
-        if r is not None:
-            p = round(min(HIGH, max(LOW, 160 - 20 * math.log10(r))))
-        elif w in short and len(w) <= 6 and w.isalpha():
-            p = SHORT_PROB
-        else:
-            continue
-        out[w] = p
+        if not WORD.match(w) or len(w) < 3 or w not in rank: continue
+        k = w.replace("'", '')
+        if w in banned or w in hand or w in flagged or w in caps or k in apos or listed.get(k, 0) >= COMMON: continue
+        if any(s in w for s in bad_stems) or skeleton(w) in bad_skeletons or near(w): continue
+        out[w] = round(min(HIGH, max(LOW, 160 - 20 * math.log10(rank[w]))))
 
     with open(a.out, 'w', encoding='utf-8') as f:
         f.write('# Tokalot keyboard: casual English the word list lacks or barely has (slang, chat words, spoken spellings),\n'

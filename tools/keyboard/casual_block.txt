@@ -1,0 +1,20 @@
+# Words make_casual.py leaves out by hand: drugs, crude or mean terms, names it couldn't tell were names.
+# Add a word here when a monthly refresh pull request brings in one that shouldn't be on a public keyboard.
+brokeback
+roofied
+skanky
+spliff
+heinie
+keister
+doobie
+boink
+zaza
+haldol
+prashant
+grogan
+ronson
+kano
+chitti
+basha
+oxy
+sleazebag
