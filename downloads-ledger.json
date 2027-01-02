@@ -4111,7 +4111,7 @@
    "release": "desktop"
   },
   "914294724": {
-   "count": 293,
+   "count": 294,
    "name": "releases.win.json",
    "release": "desktop"
   },
@@ -4131,7 +4131,7 @@
    "release": "desktop"
   },
   "914301234": {
-   "count": 35,
+   "count": 38,
    "name": "Tokalot-v1.98.apk",
    "release": "v1.98"
   },
@@ -4184,8 +4184,33 @@
    "count": 1,
    "name": "Tokalot-linux-mobile-arm64-0.35.1.tar.gz",
    "release": "linux-v0.35.1"
+  },
+  "987129610": {
+   "count": 0,
+   "name": "Tokalot-linux-arm64-0.36.2.tar.gz",
+   "release": "linux-v0.36.2"
+  },
+  "987129613": {
+   "count": 0,
+   "name": "Tokalot-linux-x64-0.36.2.tar.gz",
+   "release": "linux-v0.36.2"
+  },
+  "987129614": {
+   "count": 0,
+   "name": "Tokalot-linux-mobile-arm64-0.36.2.tar.gz",
+   "release": "linux-v0.36.2"
+  },
+  "987133635": {
+   "count": 0,
+   "name": "TokalotSetup.exe",
+   "release": "desktop-v1.38.3"
+  },
+  "987133638": {
+   "count": 0,
+   "name": "TokalotSetup-arm64.exe",
+   "release": "desktop-v1.38.3"
   }
  },
- "total": 3238,
- "updated": "2027-01-01T23:39:21Z"
+ "total": 3242,
+ "updated": "2027-01-02T02:19:54Z"
 }
