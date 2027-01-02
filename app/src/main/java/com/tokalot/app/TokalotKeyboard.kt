@@ -516,7 +516,9 @@ class TokalotKeyboard : InputMethodService(), KeyboardView.Listener, EmojiPanel.
                     ?: GZIPInputStream(app.assets.open("keyboard/en_US.txt.gz")).bufferedReader()
                 // en_US_chat.txt (how common words are in conversation) is under CC BY-SA 4.0: see its first lines.
                 main.use { m -> app.assets.open("keyboard/en_US_extra.txt").bufferedReader().use { extra ->
-                    app.assets.open("keyboard/en_US_chat.txt").bufferedReader().use { chat -> KeyboardWords.load(m, extra, chat) }
+                    // en_US_casual.txt (slang and chat words, Wiktionary + FrequencyWords, CC BY-SA 4.0) is optional.
+                    val casual = runCatching { app.assets.open("keyboard/en_US_casual.txt").bufferedReader() }.getOrNull()
+                    app.assets.open("keyboard/en_US_chat.txt").bufferedReader().use { chat -> casual.use { c -> KeyboardWords.load(m, extra, chat, c) } }
                 }.also { loaded ->
                     // Word pairs from everyday sentences (Tatoeba, CC BY 2.0 FR): see tools/keyboard/make_pairs.py. Optional.
                     runCatching {

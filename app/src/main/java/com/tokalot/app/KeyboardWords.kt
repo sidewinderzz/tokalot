@@ -57,6 +57,10 @@ class KeyboardWords private constructor() {
         const val USER_PROB = 170
         /** A word the keyboard learned from typing counts as an ordinary word, so it doesn't start winning other typos. */
         const val LEARNED_PROB = 110
+        /** The -ing words common enough to get a dropped-g spelling ([addDroppedG]). */
+        const val DROPPED_G_SOURCE = 110
+        /** A dropped-g spelling this common in the list is a word of its own ("thin"). */
+        const val DROPPED_G_TAKEN = 40
 
         /**
          * The word list, plus the additions in each of [extras]: en_US_extra.txt (hand-kept words, "=shortcuts"
@@ -91,6 +95,8 @@ class KeyboardWords private constructor() {
             for ((form, p, x) in pending) w.add(form, p, x)
             val next = ArrayList<List<String>>()
             for (e in extras) e?.let { w.addExtra(it, next) }
+            w.addDroppedG()
+            Autocorrect.casual = w.casualForms
             // The dictionary lists next words in no useful order: commonest first.
             for ((k, list) in w.nextWords) w.nextWords[k] = list.sortedByDescending { w.probOf(it) }.toTypedArray()
             // The hand-kept ones are in order already, and go in front.
@@ -114,6 +120,29 @@ class KeyboardWords private constructor() {
         }
     }
 
+    /**
+     * Casual English typed on purpose: chat words ("c" in en_US_extra.txt: "coulda", "outta", "okie") and the
+     * -ing words with the g dropped ("goin", "nothin", [addDroppedG]). The word list comes from formal writing and
+     * barely has them, so without this they read as typos ("outta" became "puts"). [Autocorrect.deliberate].
+     */
+    val casualForms = HashSet<String>()
+
+    /**
+     * "goin", "nothin", "somethin": every common -ing word (at least [DROPPED_G_SOURCE]) also written with its g
+     * dropped, the way people text it, unless that spelling is a word of its own ("thin" isn't "thing").
+     */
+    private fun addDroppedG() {
+        val add = ArrayList<Pair<String, Int>>()
+        for (id in 0 until forms.size) {
+            val f = forms[id]
+            if (f.length < 5 || !f.endsWith("ing") || probs[id] < DROPPED_G_SOURCE || offensive[id] || !f.all { it in 'a'..'z' }) continue
+            val g = f.dropLast(1)
+            if (probOf(g) >= DROPPED_G_TAKEN || probOf(g.replaceFirstChar { it.uppercaseChar() }) >= DROPPED_G_TAKEN) continue
+            add += g to probs[id] / 2
+        }
+        for ((g, p) in add) { add(g, p, false); casualForms += g }
+    }
+
     /** Words added or made more common, and more fixed replacements, on top of the generated list. */
     private fun addExtra(reader: BufferedReader, next: MutableList<List<String>>) {
         var section = 0
@@ -126,7 +155,9 @@ class KeyboardWords private constructor() {
                 section == 1 -> if (t.size >= 3) shortcuts[t[0].lowercase()] = t[1] to (t[2].toIntOrNull() ?: 0)
                 section == 2 -> if (t.size >= 2) next += t
                 t.size >= 2 -> {
+                    if (t.size > 2 && t[2] == "c") casualForms += t[0].lowercase()
                     val id = add(t[0], t[1].toIntOrNull() ?: 0, false)
+                    if (id >= 0 && t.size > 2 && t[2] == "c") offensive[id] = false
                     if (id >= 0 && t.size > 2 && t[2] == "ok") offensive[id] = false
                     if (id >= 0 && t.size > 2 && t[2] == "x") offensive[id] = true
                     if (id >= 0 && t.size > 2 && t[2] == "s") { offensive[id] = true; swears += id }
